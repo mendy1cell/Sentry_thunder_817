@@ -1,0 +1,155 @@
+{
+  "task": 4,
+  "status": "VERIFIED_DELIVERED",
+  "baseline": {
+    "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-baseline-cache python3 -m unittest scripts.tests.test_runtime_contracts -v",
+    "exit_code": 0,
+    "tests_run": 9,
+    "observation": "Interrupted worker files already encoded most approved values, but configured_profile was accepted for hardware_smoke, semantic mutations also failed through stale digests, invalid UTF-8 leaked a traceback, and cross-file version drift omitted the digest version field path."
+  },
+  "red": {
+    "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-red-cache python3 -m unittest scripts.tests.test_runtime_contracts.RuntimeContractCliTests.test_rejects_unsafe_launch_mode_policies -v",
+    "exit_code": 1,
+    "failure": "modes.hardware_smoke.profile_requirement=configured_profile returned Runtime contract validation: PASS",
+    "reason": "The mutation changed no approved production value, proving the contract accepted a configured but unvalidated hardware profile."
+  },
+  "green": {
+    "targeted_unittest": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-refactor-cache python3 -m unittest scripts.tests.test_runtime_contracts -v",
+      "exit_code": 0,
+      "tests_run": 11
+    },
+    "repeat_unittest": {
+      "commands": [
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-repeat-a-cache python3 -m unittest scripts.tests.test_runtime_contracts -v",
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-repeat-b-cache python3 -m unittest scripts.tests.test_runtime_contracts -v"
+      ],
+      "exit_codes": [0, 0],
+      "tests_each": 11
+    },
+    "full_standard_library_suite": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-discover-cache python3 -m unittest discover -s scripts/tests -v",
+      "exit_code": 0,
+      "tests_run": 38
+    },
+    "compile": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task4-compile-cache python3 -m compileall -q scripts/runtime_contract_spec.py scripts/runtime_contract_validation.py scripts/validate_runtime_contracts.py scripts/tests/runtime_contract_test_support.py scripts/tests/test_runtime_contracts.py",
+      "exit_code": 0
+    },
+    "no_excuse": {
+      "command": "check-no-excuse-rules.py scripts/runtime_contract_spec.py scripts/runtime_contract_validation.py scripts/validate_runtime_contracts.py scripts/tests/runtime_contract_test_support.py scripts/tests/test_runtime_contracts.py",
+      "exit_code": 0,
+      "result": "no violations in 5 files",
+      "pure_loc": {
+        "scripts/runtime_contract_spec.py": 175,
+        "scripts/runtime_contract_validation.py": 235,
+        "scripts/validate_runtime_contracts.py": 71,
+        "scripts/tests/runtime_contract_test_support.py": 75,
+        "scripts/tests/test_runtime_contracts.py": 184
+      }
+    }
+  },
+  "manual": {
+    "command": "structured temporary-directory mutation driver invoking scripts/validate_runtime_contracts.py",
+    "result": "PASS",
+    "failure_cases": 31,
+    "covered": [
+      "unknown nested key",
+      "wrong lidar and IMU topics/types",
+      "wrong odometry and registered-cloud QoS/depth/frame",
+      "use_sim_time true",
+      "wrong backend enum and simultaneous policy",
+      "wrong Trigger service type",
+      "backend static TF and duplicate TF ownership",
+      "second chassis publisher, bridge subscriber, and MCU writer",
+      "watchdog zero disabled",
+      "simultaneous LIO backends",
+      "serial replay",
+      "bench mode without PTY",
+      "disabled mode motion",
+      "hardware mode without validated profile",
+      "cross-file version drift",
+      "planner, teleop, LIO, test, and Rose direct MCU paths",
+      "untrusted owner name",
+      "invalid UTF-8",
+      "stale localization digest"
+    ],
+    "assertions": "Every failure returned nonzero, named the expected dotted field path, emitted no Runtime contract validation: PASS, and left no probe directory."
+  },
+  "cli": {
+    "help_exit_code": 0,
+    "help_documents": ["contracts_dir", "--mode"],
+    "valid_modes": {
+      "super_lio": 0,
+      "small_point_lio": 0,
+      "replay": 0,
+      "bench_loopback": 0,
+      "hardware_smoke": 0,
+      "disabled": 0
+    }
+  },
+  "adversarial": {
+    "malformed_input": "PASS: syntax errors, non-mapping roots, non-string keys, unsafe YAML tags, invalid UTF-8, and missing files returned exit 2 without traceback",
+    "stale_cross_file_state": "PASS: byte-only localization drift failed at launch_modes.contract_digests.localization.sha256",
+    "dirty_worktree": "PASS: validator and two concurrent test runs passed while Task 4 files were untracked",
+    "flaky_tests": "PASS: two concurrent 11-test runs passed independently with unique temporary directories and external bytecode caches",
+    "misleading_pass": "PASS: all 31 rejected mutations were checked for absence of Runtime contract validation: PASS",
+    "untrusted_names": "PASS: ../../untrusted was rejected at control.owners.mcu_writers",
+    "machine_specific_values": "PASS: no /home path, /dev device, or literal IPv4 address in the three contracts"
+  },
+  "diagnostics": {
+    "lsp_status": "UNAVAILABLE",
+    "reason": "The task worktree is outside the request-root LSP boundary and no Python LSP server is installed.",
+    "substitute_checks": ["compileall", "standard-library unittest", "no-excuse audit", "manual CLI mutation matrix"]
+  },
+  "cleanup": {
+    "temporary_probe_directories_removed": true,
+    "external_compile_cache": true,
+    "python_bytecode_removed": true,
+    "evidence_ignored_and_unstaged": true
+  },
+  "git": {
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "remote": "mendy",
+    "commit_style": "English PLAIN with Sisyphus attribution",
+    "task4_commits": [
+      "5a14549 Define localization and control contracts",
+      "dc6ac2b Define six runtime launch modes",
+      "5c7ad7a Validate runtime localization control and launch contracts"
+    ],
+    "completed_by_this_session": "5c7ad7a",
+    "push_status": "DELIVERED",
+    "push_command": "git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=12 push mendy feat/hardware-adaptation-dual-lio",
+    "push_note": "First attempt hit GnuTLS recv error (-110); a fail-fast retry loop (lowSpeedTime=12s) delivered 9e345e5..5c7ad7a on attempt 1. origin was never touched.",
+    "local_head": "5c7ad7ac06353d8a2b9f635c053f6e7693cb8d76",
+    "remote_head": "5c7ad7ac06353d8a2b9f635c053f6e7693cb8d76",
+    "ahead_behind": "0 0",
+    "clean_worktree": true,
+    "pycache_or_probes_present": false
+  },
+  "independent_red_verification": {
+    "command": "copy contracts to /tmp, mutate modes.hardware_smoke.profile_requirement to configured_profile, run validator --mode hardware_smoke",
+    "result": "exit 1, stderr: launch_modes.modes.hardware_smoke.profile_requirement: expected 'validated_profile'",
+    "interpretation": "red confirmed: validator rejects the unvalidated-profile mutation with the exact dotted field path before the green (valid) state is restored."
+  },
+  "manual_mutation_matrix": {
+    "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/matrix_pycache python3 /tmp/opencode/task4_mutation_matrix.py",
+    "total": 39,
+    "passed": 39,
+    "failed": 0,
+    "all_pass": true,
+    "covers_all_must_do_rejections": [
+      "malformed/unknown schema",
+      "wrong normalized topic/type/QoS/depth/frame",
+      "duplicate owners/backends",
+      "backend static TF",
+      "direct teleop/planner MCU path",
+      "serial replay",
+      "bench without PTY",
+      "motion disabled",
+      "unvalidated hardware smoke",
+      "cross-file version drift"
+    ],
+    "assertion": "every rejected mutation returned nonzero, named the expected dotted field path, emitted no PASS line, and no traceback; valid baseline returned PASS exit 0"
+  }
+}

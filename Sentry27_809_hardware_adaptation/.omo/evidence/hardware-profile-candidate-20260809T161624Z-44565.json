@@ -1,0 +1,59 @@
+{
+  "collected_at_utc": "20260809T161624Z",
+  "collection_policy": "read-only observed non-secret facts; unavailable values are not inferred",
+  "configured": false,
+  "observations": {
+    "chronyd": {
+      "status": "unavailable: command exited 4",
+      "stderr": "",
+      "stdout": "inactive\n"
+    },
+    "device_nodes": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "crw-rw----+ 1 root video 81, 0  8\u6708  9 22:47 /dev/video0\ncrw-rw----+ 1 root video 81, 1  8\u6708  9 22:47 /dev/video1\ncrw-rw----+ 1 root video 81, 2  8\u6708  9 22:47 /dev/video2\ncrw-rw----+ 1 root video 81, 3  8\u6708  9 22:47 /dev/video3\n"
+    },
+    "network_addresses": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "[{\"ifindex\":1,\"ifname\":\"lo\",\"flags\":[\"LOOPBACK\",\"UP\",\"LOWER_UP\"],\"mtu\":65536,\"qdisc\":\"noqueue\",\"operstate\":\"UNKNOWN\",\"group\":\"default\",\"txqlen\":1000,\"link_type\":\"loopback\",\"address\":\"00:00:00:00:00:00\",\"broadcast\":\"00:00:00:00:00:00\",\"addr_info\":[{\"family\":\"inet\",\"local\":\"127.0.0.1\",\"prefixlen\":8,\"scope\":\"host\",\"label\":\"lo\",\"valid_life_time\":4294967295,\"preferred_life_time\":4294967295},{\"family\":\"inet6\",\"local\":\"::1\",\"prefixlen\":128,\"scope\":\"host\",\"noprefixroute\":true,\"valid_life_time\":4294967295,\"preferred_life_time\":4294967295}]},{\"ifindex\":2,\"ifname\":\"eno1\",\"flags\":[\"NO-CARRIER\",\"BROADCAST\",\"MULTICAST\",\"UP\"],\"mtu\":1500,\"qdisc\":\"fq_codel\",\"operstate\":\"DOWN\",\"group\":\"default\",\"txqlen\":1000,\"link_type\":\"ether\",\"address\":\"bc:fc:e7:90:32:56\",\"broadcast\":\"ff:ff:ff:ff:ff:ff\",\"altnames\":[\"enp3s0\"],\"addr_info\":[]},{\"ifindex\":3,\"ifname\":\"wlp4s0\",\"flags\":[\"BROADCAST\",\"MULTICAST\",\"UP\",\"LOWER_UP\"],\"mtu\":1500,\"qdisc\":\"noqueue\",\"operstate\":\"UP\",\"group\":\"default\",\"txqlen\":1000,\"link_type\":\"ether\",\"address\":\"58:02:05:c6:a9:a0\",\"broadcast\":\"ff:ff:ff:ff:ff:ff\",\"addr_info\":[{\"family\":\"inet\",\"local\":\"192.168.3.65\",\"prefixlen\":24,\"broadcast\":\"192.168.3.255\",\"scope\":\"global\",\"dynamic\":true,\"noprefixroute\":true,\"label\":\"wlp4s0\",\"valid_life_time\":86357,\"preferred_life_time\":86357},{\"family\":\"inet6\",\"local\":\"fe80::4efc:b310:3d7d:1fdd\",\"prefixlen\":64,\"scope\":\"link\",\"noprefixroute\":true,\"valid_life_time\":4294967295,\"preferred_life_time\":4294967295}]}]\n"
+    },
+    "ptp4l": {
+      "status": "unavailable: command exited 4",
+      "stderr": "",
+      "stdout": "inactive\n"
+    },
+    "ros_distro": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "jazzy\n"
+    },
+    "serial_by_id": {
+      "status": "unavailable: command exited 2",
+      "stderr": "ls: \u65e0\u6cd5\u8bbf\u95ee '/dev/serial/by-id': \u6ca1\u6709\u90a3\u4e2a\u6587\u4ef6\u6216\u76ee\u5f55\n",
+      "stdout": ""
+    },
+    "systemd_timesyncd": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "active\n"
+    },
+    "timedatectl": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "NTP=yes\nNTPSynchronized=yes\nTimeUSec=Mon 2026-08-10 00:16:24 CST\n"
+    },
+    "udevadm": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "255\n"
+    },
+    "uname": {
+      "status": "available",
+      "stderr": "",
+      "stdout": "Linux ben-TX-Gaming-FA608UM-FA608UM 7.0.0-28-generic #28~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 15:50:57 UTC 2 x86_64 x86_64 x86_64 GNU/Linux\n"
+    }
+  },
+  "production_eligible": false,
+  "schema_version": 1
+}

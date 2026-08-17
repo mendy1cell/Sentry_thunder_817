@@ -1,0 +1,34 @@
+# Sentry_thunder_817 monorepo — generated & local artifacts
+
+# ROS 2 colcon build outputs (both workspaces, any depth)
+**/build/
+**/install/
+**/log/
+
+# Python
+**/__pycache__/
+*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+*.egg-info/
+
+# Tooling / IDE / caches
+.codegraph
+**/.codegraph
+**/.cache/
+**/.vscode/
+
+# Agent work areas (keep verification evidence & plans tracked, like Sentry27's own .gitignore)
+.omo/*
+**/.omo/*
+!**/.omo/evidence/
+!**/.omo/plans/
+!**/.omo/start-work/
+
+# Recorded data
+*.db3
+*.mcap
+bags/
+
+# OS
+.DS_Store

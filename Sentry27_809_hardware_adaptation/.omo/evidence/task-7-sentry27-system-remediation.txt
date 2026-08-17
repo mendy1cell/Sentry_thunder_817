@@ -1,0 +1,138 @@
+TASK 7 EVIDENCE — sentry27-system-remediation
+==============================================
+Title: Bridge: bind serial open to validated identity + bounded watchdog + stop-flood
+Plan:   .omo/plans/sentry27-system-remediation.md task 7
+Worker: Sisyphus-Junior (implementation worker, this task only)
+Date:   2026-08-16
+
+SCOPE OF CHANGE
+---------------
+(a) interfaces/sentry_hardware_bridge/src/posix_transport.cpp
+    - validate_device now RETURNS the validated target stat (dev/inode/rdev)
+      via a new ValidatedDevice struct + std::variant result.
+    - open_posix_serial opens the CANONICALIZED target (never the symlink
+      string), then re-validates post-open: fstat the fd, require S_ISCHR and
+      st_dev/st_ino/st_rdev == validated stat, else identity_changed (new
+      TransportErrorCode). NO O_NOFOLLOW added (fd fstat is authoritative).
+    - The sysfs identity walk is re-run on /sys/dev/char/<major>:<minor>,
+      SCOPED to the by-id/identity path (gated on mode != bench_loopback),
+      mirroring the bench early return in validate_device.
+    - tcflush(descriptor, TCIOFLUSH) added after termios config.
+    - SystemDeviceFilesystem + sysfs identity walk helpers moved to a new
+      translation unit src/posix_device_filesystem.cpp (keeps posix_transport
+      under the 250-LOC ceiling; exposes detail::system_device_filesystem()).
+    - interfaces/sentry_hardware_bridge/src/posix_transport_internal.hpp:
+      new injectable detail::DeviceFilesystem interface (canonical/stat/lstat/
+      tty_identity/char_device_identity/open/fstat/close) + open_posix_serial_with
+      + system_device_filesystem(); used by tests to simulate the TOCTOU race.
+    - interfaces/sentry_hardware_bridge/include/.../transport.hpp: new
+      TransportErrorCode::identity_changed.
+(b) interfaces/sentry_hardware_bridge/src/runtime_config.cpp
+    - kHardwareMaximumWatchdogSeconds = 1.0 (bench parity). Hardware watchdog
+      now requires finite_positive AND <= 1.0 (unsafe_limits), placed AFTER
+      checked_milliseconds so the existing ms-overflow case stays invalid_field.
+    - planning/fake_vel_transform/src/profile_config.cpp: mirror
+      kMaximumHardwareWatchdog = 1.0 on chassis.watchdog_timeout (which feeds
+      both command and reference timeouts) -> unsafe_limits.
+(c) interfaces/sentry_hardware_bridge/src/hardware_bridge_node.cpp (+.hpp)
+    - timer_callback publishes stopped diagnostics immediately on the latch
+      transition, then at most 1 Hz (stop_diagnostics_published_ flag + a
+      1000 ms timestamp gate), instead of every 5 ms tick. Active-state 100 ms
+      cadence unchanged.
+
+UNTOUCHED (per Must NOT do)
+---------------------------
+- MCU wire format, baud (B115200), write timeout (kWriteTimeout{20}),
+  latch-stop policy (safe_stop / rejected_command path) all unchanged.
+- No O_NOFOLLOW added (per plan: protects only the final path component).
+- No thirdparty tree touched. No .omo/plans edits. bench_loopback open path
+  behavior unchanged (validated by existing + new bench tests).
+
+TESTS ADDED
+-----------
+- test/test_posix_identity.cpp (NEW gtest binary test_posix_identity):
+    OpensCanonicalTargetAndAcceptsStableIdentity   (open path == canonical)
+    FailsClosedWhenDeviceSwapsBetweenValidateAndOpen  (fstat inode mismatch)
+    FailsClosedWhenCharDeviceIdentityChangesAfterOpen (sysfs re-walk mismatch)
+    BenchLoopbackSkipsSysfsIdentityRewalk          (scoping guard: no walk)
+- test/test_strict_runtime_config.cpp: RuntimeConfig.BoundsHardwareWatchdogTimeoutAtBenchParityMaximum
+    (1.0 -> 1000 ms accepted; 1.0001/2.0/60.0/1000000000.0 -> unsafe_limits)
+- test/test_hardware_bridge_pty.cpp: HardwareBridgePty.StoppedDiagnosticsAreRateLimitedAfterLatchStop
+    (measured /diagnostics count over 2.5 s window; asserts rate <= 2 Hz AND
+     >=1 message, so it counts real messages, not log absence)
+- planning/fake_vel_transform/test/test_profile.cpp:
+    ProfileConfig.BoundsHardwareWatchdogTimeoutAtBridgeParityMaximum
+    (1.0 -> command/reference 1000 ms; 1.5/60.0 -> unsafe_limits)
+
+TDD: RED (pre-fix) -> GREEN (post-fix)
+--------------------------------------
+Build: source /opt/ros/jazzy/setup.bash; colcon build --packages-select
+<sentry_hardware_bridge|fake_vel_transform> --build-base /tmp/opencode/t7-bridge
+[|/t7-fvt]/build --install-base .../install (no Release flag; matches reference
+prebuilt fvt-t8 config — Release -O3 trips a pre-existing GCC13
+-Wmaybe-uninitialized false positive in test_bridge_mapping.cpp, out of scope).
+
+RED runs (pre-fix):
+  test_transport_profile --gtest_filter='PosixTransport.*':
+     OpensCanonicalTargetAndAcceptsStableIdentity ... FAILED (open_failed <02>)
+     FailsClosedWhenDeviceSwapsBetweenValidateAndOpen ... FAILED (open_failed, expected identity_changed)
+     FailsClosedWhenCharDeviceIdentityChangesAfterOpen ... FAILED (open_failed, expected identity_changed)
+     BenchLoopbackSkipsSysfsIdentityRewalk ... OK (regression guard)
+     3 FAILED
+  test_transport_profile --gtest_filter='RuntimeConfig.BoundsHardwareWatchdogTimeoutAtBenchParityMaximum':
+     "watchdog 1.0001 must be rejected" ... FAILED (accepted today)
+  test_hardware_bridge_pty --gtest_filter='...StoppedDiagnosticsAreRateLimitedAfterLatchStop':
+     Expected rate_hz <= 2.0, actual: 200 vs 2; "counted 500 diagnostics messages in 2.5 s"
+  fake_vel_transform/test_profile --gtest_filter='...BoundsHardwareWatchdogTimeoutAtBridgeParityMaximum':
+     "watchdog 1.5 must be rejected" ... FAILED (accepted today)
+
+GREEN runs (post-fix) — final full suite:
+  colcon test --packages-select sentry_hardware_bridge: 12/12 gtest binaries
+  passed (100%: test_crc, test_decode_fixtures, test_encode, test_mapping,
+  test_malformed_fuzz, test_source_contract, test_transport_profile,
+  test_posix_identity, test_bridge_core, test_bridge_mapping,
+  test_hardware_bridge_pty, test_runtime_source_contract).
+  colcon test-result: Summary: 33 tests, 0 errors, 0 failures, 0 skipped.
+  colcon test --packages-select fake_vel_transform: 9/9 passed.
+  colcon test-result: Summary: 34 tests, 0 errors, 0 failures, 0 skipped.
+  (ROS_DOMAIN_ID=77 for all ROS-node test runs.)
+
+MUTATION SELF-CHECK (adversarial: misleading_success_output)
+-----------------------------------------------------------
+Removed the post-open fstat dev/ino/rdev comparison from open_serial (kept
+S_ISCHR only) and rebuilt:
+  test_posix_identity.FailsClosedWhenDeviceSwapsBetweenValidateAndOpen ... FAILED
+  (holds_alternative<TransportError>(opened) false — the swap went undetected,
+   transport was returned). Restored the comparison; test green again.
+=> The swap test provably depends on the fstat comparison; it is not vacuous.
+The rate test asserts actual message count (500 msgs pre-fix vs >=1 post-fix)
+over a measured wall-clock window, not log absence (hung-command class: writes
+keep their existing kWriteTimeout; unchanged).
+
+ADVERSARIAL CLASSES PROBED
+--------------------------
+- stale_state: TOCTOU swap between validate and open exercised via the fake
+  DeviceFilesystem (inode shift + sysfs identity flip), fail-closed identity_changed.
+- malformed input: watchdog 1000000000.0 / 60.0 / 1.5 / 1.0001 / 0 (existing)
+  / NaN (existing strict_finite_double) all rejected.
+- misleading_success_output: rate test counts messages; mutation check proves
+  the identity test bites.
+- hung commands: write timeouts untouched.
+
+LOC (post-write review)
+-----------------------
+  posix_transport.cpp 231 | posix_device_filesystem.cpp 77 | runtime_config.cpp 227
+  hardware_bridge_node.cpp 163 | test_posix_identity.cpp 160 |
+  test_posix_transport.cpp 171 | test_strict_runtime_config.cpp 240 (warning band)
+  All touched files <= 250 pure LOC.
+LSP: clangd has no compile_commands.json for these ROS packages, so lsp_diagnostics
+reports only bogus include-resolution errors; the authoritative -Werror build
+(-Wall -Wextra -Wpedantic -Werror on every touched target) is clean.
+
+MANUAL QA
+---------
+smoke_modes bench_loopback is DEFERRED to the QA lane per plan (task 7 accepts
+"PTY open path unchanged" via unit/node gtests). Bench PTY open path proven
+unchanged by: PosixTransport.ConfiguresPtyAndRejectsSecondWriter (real PTY),
+PosixIdentity.BenchLoopbackSkipsSysfsIdentityRewalk (no sysfs walk),
+HardwareBridgePty.RunsCommandAndWatchdogEndToEndOnPty (end-to-end node on PTY).

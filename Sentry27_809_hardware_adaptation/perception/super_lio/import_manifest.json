@@ -1,0 +1,263 @@
+{
+  "import_manifest_version": 1,
+  "source": "sentry_526night (superlio) rm_navigation_526/Super-LIO-ros2/src",
+  "authoritative_commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+  "packages": [
+    "basic",
+    "super_lio"
+  ],
+  "license": "GPLv3",
+  "file_count": 60,
+  "files": [
+    {
+      "path": "basic/CMakeLists.txt",
+      "sha256": "e1c95d6937dae45396c1c59c024eeda770a495cb6c9a9b455100c24dfa985f72"
+    },
+    {
+      "path": "basic/include/basic/Manifold.h",
+      "sha256": "4f8dee6c0215bde6826806568e0e469ed267a8c7de70d7f2875fc8fcf58dbedc"
+    },
+    {
+      "path": "basic/include/basic/alias.h",
+      "sha256": "c903a56b36b1b1fd0eb6761491566394cb461d5c8a466a1e68bee9c7667e75c2"
+    },
+    {
+      "path": "basic/include/basic/buffer/LatestOnlyBuffer.hpp",
+      "sha256": "5b7a4f5cf2d16f25274070580da5145ab89da08dee2784ed1b00fa356faf2a1d"
+    },
+    {
+      "path": "basic/include/basic/buffer/MultiSourceLatestBuffer.hpp",
+      "sha256": "3789bfe5d656fb363a636c202828dfabc41be00a5af1ca81edd2234ff4bf550e"
+    },
+    {
+      "path": "basic/include/basic/buffer/RingBuffer.hpp",
+      "sha256": "c805765ead99844d54b83713cd8117fea1a7914a8c9caaedfaf3ea55d37c525a"
+    },
+    {
+      "path": "basic/include/basic/ds.h",
+      "sha256": "55dff9951b454fa2c429effba14759ec6dee41948f4c3c16647dd0fb5b994ef5"
+    },
+    {
+      "path": "basic/include/basic/logs.h",
+      "sha256": "6a5009392743a3f7f5ab7a5b54a47a536bc40160c8ac2cc69682a817c090bbbf"
+    },
+    {
+      "path": "basic/include/basic/math.h",
+      "sha256": "dfd0e2d900281bbd43c45f4ffcc23a53631400b90f99990353d9d21cb1a4b387"
+    },
+    {
+      "path": "basic/package.xml",
+      "sha256": "b36158155e1482257be658e443cbb9e8d50f24cef9ceb3ab7c49711364b51714"
+    },
+    {
+      "path": "basic/src/Manifold.cpp",
+      "sha256": "b411e2ffaf37cdd7d475fb72c0d9349b6616bf19ca5452fee4f7edf8e2d04deb"
+    },
+    {
+      "path": "basic/src/logs.cpp",
+      "sha256": "1fc154f5ead855bb2ea29c324a3f75db002bec3c20e9e7a9b85f08fa38539890"
+    },
+    {
+      "path": "super_lio/3rdparty/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "super_lio/CMakeLists.txt",
+      "sha256": "62210c31a826f26b6c2c7575ad7f94265ad3cd010d439ea8b43302672ab3d9ad"
+    },
+    {
+      "path": "super_lio/config/M2DGR.yaml",
+      "sha256": "b0dc810e6b9dcfb95fefa45bdca951d4106f663796e9c3df1b56ed4e3dbe5e51"
+    },
+    {
+      "path": "super_lio/config/MCD_ATH.yaml",
+      "sha256": "cab0fe467fae69358f699edd406c87053f50ead2c703c2e5a7a4dbcedea1a254"
+    },
+    {
+      "path": "super_lio/config/NCLT.yaml",
+      "sha256": "fb18005dcd65d241662ec47f0584b34928b46c51f13bd30b3cbfdc7cb8f8dcfa"
+    },
+    {
+      "path": "super_lio/config/NTU.yaml",
+      "sha256": "77aae0b62f0b141e7ad1a40bbb52a846692ba05832387e71d1518d5634c4a96b"
+    },
+    {
+      "path": "super_lio/config/hesai.yaml",
+      "sha256": "2d0569adad65281e1ecfbeacbe32c92f1bd3c259dcd43c69ff8742c4cf88a7b0"
+    },
+    {
+      "path": "super_lio/config/livox_360.yaml",
+      "sha256": "fc8ac1871ae86d56fdb3eafe2a13d89a1e97651edb6fffdf5b927061e5c9d30e"
+    },
+    {
+      "path": "super_lio/config/r3live.yaml",
+      "sha256": "09b9ba9f05ef8315b4e5bf7ec07837442f855286bff87e629aacadeb3bc1a59e"
+    },
+    {
+      "path": "super_lio/config/relocation.yaml",
+      "sha256": "eba5d900b331f9efee771afe192548d2fc277a510dfb7974ef265bb5001e9643"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/HKNN_list60_gem.h",
+      "sha256": "0ad75b1da97a79b9420f79976df286fddd5bdc509aaa66e15f2a53f81e58c86f"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/OctVoxMap.hpp",
+      "sha256": "5e06f56f96bf35b4866234b21b6b1088d4d1e35d7dec1d4273285edc7616a0f9"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/VoxelGridFilter.h",
+      "sha256": "542f5437e1da0ea67de6615810bc53dc9cd636524dd348d0c82c15615491708e"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/output/.gitignore",
+      "sha256": "973f8ca8e448fc0d6ddea65cd9bcaa53c8beb712307aca4c422454efe2856e24"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/tsl/robin_growth_policy.h",
+      "sha256": "db8e3a693a220f227207a8616c5dd68b7e6e3002025b4a31418d9bdf6df9f6b8"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/tsl/robin_hash.h",
+      "sha256": "c68eb9cac91221246a2bc6edc63cee7bae382ae5b2d345f0af3216ae28dd397c"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/tsl/robin_hood.h",
+      "sha256": "ac6260e8070d1252fc993f3c95aefd0a52674cb5a1bad67539ead15b4614696b"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/tsl/robin_map.h",
+      "sha256": "23bf96fe93dc5aea9b1e002d0df1cb91fa24cccbfa74ce0573f44bba865d20ab"
+    },
+    {
+      "path": "super_lio/include/OctVoxMap/tsl/robin_set.h",
+      "sha256": "1cfb73344b604c60cec68e21c67796945985f0924d79b145f151d717704c7f54"
+    },
+    {
+      "path": "super_lio/include/common/ds.h",
+      "sha256": "d7278662c763c7e87eaf4e7d90aa5489d06c9a8a82bfa334a9cea81f5f3960a4"
+    },
+    {
+      "path": "super_lio/include/common/timer.h",
+      "sha256": "5aa82b42495588f89d061e8fab43931c2de007309a2e1ad0cb5fa7557aa1b4ff"
+    },
+    {
+      "path": "super_lio/include/lio/ESKF.h",
+      "sha256": "a6dd015dd219bd179bd87a81cbde45e277bf90a3baa1f06f10cce32528c2ca66"
+    },
+    {
+      "path": "super_lio/include/lio/params.h",
+      "sha256": "1ba09590f5d277b12843ef139cbe216565fc0e9771b319e8f24c7d2bfedac082"
+    },
+    {
+      "path": "super_lio/include/lio/super_lio.h",
+      "sha256": "c6235be1155afc53ffa110a6d26cf7c49eee4efe6bd8af4f18745e672a1c35aa"
+    },
+    {
+      "path": "super_lio/include/lio/super_lio_reloc.h",
+      "sha256": "4af49111ee77ca3c7c110e85c070fcac4a2c8c541a9b1de3b47b1c71ad0b3999"
+    },
+    {
+      "path": "super_lio/include/ros/ROSWrapper.h",
+      "sha256": "472e1e78f58ba2d51bcd7294b14da8430d371aa2d97e89fc105f155d2d84d7ef"
+    },
+    {
+      "path": "super_lio/launch/Livox_mid360.py",
+      "sha256": "92ecd6e7932480173d97aacf8970f2b4e49d148d9d16e8c677482fa55f39169b"
+    },
+    {
+      "path": "super_lio/launch/M2DGR.py",
+      "sha256": "cf9816654f5711f11073e2293aa5a51f12ac7e9413e27c29b40ba0c8f6a6b58d"
+    },
+    {
+      "path": "super_lio/launch/MCD_ATH.py",
+      "sha256": "451e88f031e239274ccbc66cdb9010790fb1eba37e51e7eff072be32c2da3358"
+    },
+    {
+      "path": "super_lio/launch/NCLT.py",
+      "sha256": "c900be36dda2b1b8b1c6b3d43b936d35a0d1268fde9b89291766bf5fd09cacd3"
+    },
+    {
+      "path": "super_lio/launch/NTU.py",
+      "sha256": "b9285dd4e3d9e52641c12b53f551098ad02fbde687b6b59398abb91a1076648c"
+    },
+    {
+      "path": "super_lio/launch/hesai.py",
+      "sha256": "bb37529eb0986aeb0b480ed07f10476134b24585de315f28033abf2cff3ef8ec"
+    },
+    {
+      "path": "super_lio/launch/r3live.py",
+      "sha256": "507570c2e7c8ad75e85e666d559fba0732d7f79ba17742dac95d79920a6444ca"
+    },
+    {
+      "path": "super_lio/launch/relocation.py",
+      "sha256": "9bd1249f7208575e6f08e9415413d50818f127602b541e9f8d25fe48cd5592eb"
+    },
+    {
+      "path": "super_lio/logs/.gitignore",
+      "sha256": "79e81fa3bb6452612511b469702f4078dbe849c35297b08933d3fca8eeacde64"
+    },
+    {
+      "path": "super_lio/map/.gitignore",
+      "sha256": "0750030cefb7ddaf2d812edd741eb1f34490594b13390f4258a4b40988739f69"
+    },
+    {
+      "path": "super_lio/msg/CloudPose.msg",
+      "sha256": "9ce98afb8b7549817512011000e28eb5fc77133c721266ed69070a9efa57564d"
+    },
+    {
+      "path": "super_lio/msg/CloudPose2.msg",
+      "sha256": "832c006fb96af0e1aee159be995452c85bb18b12958cdaaac5e7dbea8f6b3216"
+    },
+    {
+      "path": "super_lio/package.xml",
+      "sha256": "2221e5867dab450b33701a08a29a6acff2f1ee8eaf5c53652a8237bcd0492f2a"
+    },
+    {
+      "path": "super_lio/rviz/lio.rviz",
+      "sha256": "95ef39dda58b5c303bfe2b8c1dd98f6c97dd8babc97129fe0b45c0db2912d940"
+    },
+    {
+      "path": "super_lio/rviz/relocation.rviz",
+      "sha256": "d8957b68a85f3d8857644b6e9b86e94e11a20381d2fe66f036fad8ec667d941d"
+    },
+    {
+      "path": "super_lio/src/apps/relocation_node.cpp",
+      "sha256": "b12fb8053da5ba3b0f4489998c5b433db55fc91281de4879df209ab74a91ba2b"
+    },
+    {
+      "path": "super_lio/src/apps/super_lio_node.cpp",
+      "sha256": "3720cf654eb2f8fbd83ae7535d0016493c62c6f2cc425cb0d87a88b5b8acb547"
+    },
+    {
+      "path": "super_lio/src/lio/ESKF.cpp",
+      "sha256": "0687eeb508d1ecb791f16a9efce80338311ec70507bbb67d38982d8764bd1438"
+    },
+    {
+      "path": "super_lio/src/lio/params.cpp",
+      "sha256": "afad0bb2126e7cc081cafec645d7f475281cef7ec9e2d97c5c420b248117b56f"
+    },
+    {
+      "path": "super_lio/src/lio/super_lio.cpp",
+      "sha256": "4cba4220ddac469fda065694e2c0a1e72c5fe9d1eb92829e5591b49771034453"
+    },
+    {
+      "path": "super_lio/src/lio/super_lio_reloc.cpp",
+      "sha256": "8ff7759bf24e8b074498c21d2a97190ee6fab082c8d885bf8875109d85240486"
+    },
+    {
+      "path": "super_lio/src/ros/ROSWrapper.cpp",
+      "sha256": "85ca08f2743438ffc12795069bf6736978229d00da2c88ad37be11f2cbda0125"
+    }
+  ],
+  "adaptation": {
+    "super_lio/CMakeLists.txt": "d07526a0c991eb5e243b2561922ea034464473b5745ddde3db246f63fa86b9bd",
+    "super_lio/config/hero_normalized.yaml": "ff76b9c2482e715138b85f9112ec8fda8ba4be0d2d6c5c123f902dfa5e0e0938",
+    "super_lio/include/ros/ROSWrapper.h": "0a111db77f1a93a14661955bb3aaacead911ce06f415bee1ad62c1027790250b",
+    "super_lio/launch/hero_super_lio.launch.py": "8f65076e8967fc66399fc21fc948c941ffb86c8a8ceb9fc318e6a5ecf6f83e7c",
+    "super_lio/package.xml": "d1aa17b64d064f8a0b9e83d0c9495b44848f076aacd0cbc684fc99b2fe0d343a",
+    "super_lio/src/apps/super_lio_node.cpp": "a8beeef9f9a9bd63f0797a3545c2dfb41dc43e77ac18cb0858df0c6f1eb8fcbe",
+    "super_lio/src/ros/ROSWrapper.cpp": "ad08b1996eb2a4e9b9994947e53bf06d7bb2cf4fd332b7519596704077888bda",
+    "super_lio/test/test_std_msg_handler.cpp": "e5b66565bf52c9cde84abb68fa4b5be0b8722c668d60afea47633fae4d23a9cf"
+  }
+}

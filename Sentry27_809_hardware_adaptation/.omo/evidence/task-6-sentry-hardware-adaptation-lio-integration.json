@@ -1,0 +1,146 @@
+{
+  "task": 6,
+  "status": "REMEDIATED_VERIFIED_DELIVERED",
+  "summary": "Froze the owner-approved actual-robot MCU source wire schema before codec implementation and remediated independent verifier ses_013cb0e62ffevlGPRHnZ12biHu: strict typed parsing at every schema level, Task 22 manifest-bound provenance with optional live hashing, independent exhaustive HERO mapping semantics, typed fixture validity enforcement, unique fixture identity, and clean type/lint gates. ABI/schema/fixture/docs bytes remain unchanged. This is deployed-source evidence, not a firmware-binary identity or captured physical serial traffic; Task 3 live identity remains required for production.",
+  "baseline": {
+    "head_before": "f4c6145fa231ea825b832d484b9d448a1f63853e",
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "upstream": "mendy/feat/hardware-adaptation-dual-lio",
+    "manifest": "docs/hardware/actual-robot-source-manifest.json",
+    "manifest_task": 22,
+    "manifest_sha256": "05f61e269194a3d454cbf137b4fcdef7660740c7e5ae592cdd5b950e14a10ede",
+    "authoritative_commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+    "owner_assertion": "sentry_526night (副本) is the actual deployed car implementation and is byte-equivalent to the authoritative Git tree at f7997ba"
+  },
+  "red": {
+    "command": "python3 -m unittest scripts.tests.test_mcu_protocol_contract",
+    "result": "FAILED as intended: missing protocol schema interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml; the failure was artifact absence, not import or syntax."
+  },
+  "abi_probe": {
+    "command": "g++ -std=c++17 -Wall -Wextra -Werror -I<tree>/rm_vision_526/rm_serial_driver/include /tmp/opencode/task6_mcu_abi_probe.cpp <tree>/rm_vision_526/rm_serial_driver/src/crc.cpp",
+    "trees": [
+      "/home/ben/VSG/sentry_526night (副本)",
+      "/home/ben/VSG/sentry_526night (superlio)"
+    ],
+    "identical_stdout": true,
+    "stdout": [
+      "bool_size=1",
+      "vision_state size=28 roll=2 checksum=26 flags=0x07",
+      "gimbal_state size=24 roll=2 checksum=22 flags=0x01",
+      "all_robot_hp size=35 red_1=1 blue_base=31 checksum=33",
+      "game_status size=6 progress=1 stage=2 checksum=4",
+      "robot_status size=10 id=1 hp=2 heat=4 team=6 attacked=7 checksum=8",
+      "vision_target size=52 x=2 dz2=46 checksum=50 flags=0x99",
+      "chassis_twist size=27 linear_x=1 angular_z=21 checksum=25",
+      "rune_command size=24 yaw=1 fire=21 checksum=22",
+      "robot_control size=8 stop=1 spin=2 checksum=6"
+    ],
+    "bit_order": "least-significant-bit first within the one-byte packed flags field",
+    "fixture_cross_check": "All nine explicit Python struct.pack('<...') nonzero frames matched the C++ probe hex byte-for-byte, including CRC bytes."
+  },
+  "source_digests": {
+    "packet.hpp": "e53e9c4911a03324c6083f4de1173a22995e987c7f8efe476824634c91a953e7",
+    "crc.cpp": "5fcf054a699858723cddb9be3848e273378dff9ea69e3fabe7736fba0cde9a8c",
+    "rm_serial_driver.cpp": "2983c43412ec519a519c516c129c5f172c12fc616ba2e37d66c9afdc8fff58ff"
+  },
+  "fixtures": {
+    "container": "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin",
+    "bytes": 241,
+    "sha256": "c7cdfe7bf85a103c9e0368dfebf59eba78bb6b01cfdd9ff43d2328a7f40f60a6",
+    "slices": {
+      "vision_state_nonzero": "9bb1deb492534c0cfb4adae1f8bb681639bc6da9383b0bb9ed3f9816d9fa6411",
+      "gimbal_state_nonzero": "ab54c65db304f52c7e2e64e175792620b2bf45f35b735b4b9ab184f45a3e3e09",
+      "all_robot_hp_nonzero": "4827932df5757c07b9ce4f7b02226cd6de72a679afea400d84a03c6a5948ede2",
+      "game_status_nonzero": "dbb24cfdea855efc6f3141a0ebfb1d843ebd8671f6c16d3c7730f59176294ead",
+      "robot_status_nonzero": "f0ec150401fd32ef3a6a660a450f7b6f56faade8132ff232778502f67abcf2f7",
+      "vision_target_nonzero": "887df9a0b787f1209964bbbfeb3a932bfb81917dba08797f2eff8df01ce34f4b",
+      "chassis_twist_nonzero": "6a394e51af58aa516bce2bf3cd302f16089977f4480d2f7c0640e09a0c00f03e",
+      "rune_command_nonzero": "b155ac7c0270cd820bfa4ed4e8f596cf66c4ad488796b9ed7258e7d5af8cd71b",
+      "robot_control_nonzero": "be86112d795930bc167b25f7e632a812a4770feab05d69090b06a96eb9afea50",
+      "chassis_twist_watchdog": "8f9f4be5bb7f5bb4c4246c02361737d77e6501d66ca0b92e8254afabdee390d5"
+    },
+    "watchdog": "six exact finite +0.0 float32 values; valid CRC"
+  },
+  "mapping": {
+    "current_ros_fields": 62,
+    "supported": 12,
+    "unsupported": 50,
+    "supported_exact": [
+      "game_status.stage_remain_time -> Refree.stage_time",
+      "robot_status.robot_id -> Refree.robot_id",
+      "robot_status.current_hp -> Refree.current_hp",
+      "team-dependent all_robot_hp -> seven friend HP fields plus enemy outpost/base HP",
+      "geometry_msgs/Twist six components -> chassis_twist six components"
+    ],
+    "unsupported_highlights": [
+      "game_status.game_progress -> Refree.competition_stage: enum semantics not proved identical",
+      "robot_status.shooter_heat/team_color/is_attacked: no exact current Refree destination; internal only",
+      "Radar.robot_1_position and trigger_point: unsupported_by_source_protocol",
+      "all six Tovision legacy decision fields: not equivalent to vision_target/robot_control",
+      "every remaining Refree field: unsupported_by_source_protocol"
+    ],
+    "publication_policy": "No unsupported field publication or silent zero/default. Team-dependent HP remains unavailable until robot_status.team_color is known; never publish a partially misleading Refree mapped subset."
+  },
+  "verification": {
+    "direct": "41 passed twice via python3 -m unittest scripts.tests.test_mcu_protocol_basics scripts.tests.test_mcu_protocol_contract scripts.tests.test_mcu_protocol_hardening",
+    "full_scripts": "141 passed, 2 skipped twice via python3 -m pytest scripts/ -q",
+    "compileall": "PYTHONPYCACHEPREFIX=/tmp/opencode/task6_compileall python3 -m compileall -q scripts: exit 0",
+    "yaml": "PyYAML parse: source-schema-e53e9c4911a03324, 9 packets, 10 fixtures",
+    "cli": "--help exit 0; --check-doc prints MCU protocol validation: PASS",
+    "no_excuse": "no violations in all 17 touched Task 6 Python modules; every module is at or below 250 pure LOC",
+    "type_and_lint": "uvx basedpyright: 0 errors, 0 warnings; uvx ruff check: all checks passed",
+    "lsp": "workspace LSP could not address this external worktree; uvx basedpyright strict substitute completed with 0 errors and 0 warnings"
+  },
+  "mutations": [
+    "CRC spec", "fixture CRC", "header", "length", "schema/fixture version", "endian",
+    "byte offset overlap", "bit overlap", "width", "signedness", "scale", "unit",
+    "source digest", "fixture slice", "unsupported mapping omission", "duplicate destination",
+    "watchdog nonzero", "watchdog negative zero", "watchdog NaN", "watchdog infinity",
+    "authority path traversal", "valid lowercase digest not in Task 22 manifest",
+    "supported wrong source", "HP gate omission", "unsupported to internal status",
+    "duplicate Twist source", "omitted Twist source", "duplicate fixture name",
+    "unknown top-level key", "unknown nested key", "non-watchdog infinity with corrected integrity",
+    "bool value 2 with corrected integrity"
+  ],
+  "independent_verifier_remediation": {
+    "session": "ses_013cb0e62ffevlGPRHnZ12biHu",
+    "before": "9 malicious mutations accepted; basedpyright 190 errors/63 warnings; ruff 14 findings",
+    "after": "all 9 independently accepted mutations reject at exact locations; 5 additional edge cases pass; basedpyright and ruff clean",
+    "matrix": [
+      {"mutation": "supported_wrong_source", "before": "accepted", "after": "hero_mapping.Refree.stage_time.source rejected"},
+      {"mutation": "hp_gate_omission", "before": "accepted", "after": "hero_mapping.Refree.friend_hero.publication_gate rejected"},
+      {"mutation": "valid_but_wrong_status", "before": "accepted", "after": "hero_mapping.Refree.competition_type.status rejected"},
+      {"mutation": "twist_duplicate_source", "before": "accepted", "after": "hero_mapping.chassis_twist rejected"},
+      {"mutation": "authority_path_traversal", "before": "accepted", "after": "authority.source_files.packet.hpp.path rejected"},
+      {"mutation": "nonwatchdog_infinity", "before": "accepted", "after": "fixture.vision_state_nonzero.roll rejected after corrected CRC and hashes"},
+      {"mutation": "invalid_bool_value", "before": "accepted", "after": "fixture.robot_status_nonzero.team_color rejected after corrected CRC and hashes"},
+      {"mutation": "duplicate_fixture_name", "before": "accepted", "after": "fixture.vision_state_nonzero.name rejected"},
+      {"mutation": "unknown_top_level_key", "before": "accepted", "after": "schema.unknown rejected"}
+    ],
+    "additional": [
+      "valid-but-wrong lowercase manifest digest rejected without live sources",
+      "omitted Twist component rejected",
+      "unknown nested validity key rejected",
+      "watchdog negative zero rejected",
+      "SENTRY27_VERIFY_ROBOT_SOURCES=1 hashes all three sources in both approved trees"
+    ]
+  },
+  "source_integrity": {
+    "actual_and_authoritative_digests_unchanged": true,
+    "actual_and_authoritative_mtimes_unchanged": true,
+    "initial_and_final_stat": {
+      "packet.hpp": "1779556078|3320",
+      "crc.cpp": "1771609122|4047",
+      "rm_serial_driver.cpp": "1779556818|42332"
+    },
+    "source_files_written": false
+  },
+  "commits": {
+    "functional": "d2a7011a083913f1b5d95e501ce4be2461974beb Freeze actual-robot MCU wire contract",
+    "documentation": "60e938e734ce9159cd6f4f19558ea339597f1751 Document HERO MCU field mapping",
+    "corrective": "64b421d Harden MCU protocol contract validation",
+    "remote": "mendy only; origin untouched",
+    "delivery": "Git smart HTTPS through the packaged Git/GnuTLS transport failed with recv -110. SSH lacked a key. Git Data API exact-object recreation was rejected before ref update because API timezone normalization changed the commit SHA. A disposable OpenSSL curl client then used GitHub's git-receive-pack protocol with git pack-objects, verified advertised old SHA f4c6145, and received unpack ok plus ref ok for exact SHA 60e938e. GitHub API confirms remote==local==60e938e."
+  },
+  "done_claim": "Task 6 DONE after independent-verifier remediation: source-schema-e53e9c4911a03324 and its 241-byte fixture/docs remain byte-identical; strict typed parsing rejects unknown keys at every schema level; Task 22 path+SHA provenance is manifest-bound with optional live hashing of both source trees; all 62 HERO fields and six Twist pairs are checked against an independent semantic contract; every fixture value is checked against finite/allowed/min/max/bool constraints before expected comparison; fixture identities are unique. All prior mutations and all 9 verifier-accepted attacks reject at exact locations, with additional digest, omitted-Twist, nested-key, and watchdog-negative-zero coverage. Fresh C++ probes against both source trees produced identical ABI output and exact nine-frame bytes. Direct 41 passed x2; full scripts 141 passed/2 skipped x2; basedpyright 0 errors/0 warnings; ruff, compileall, YAML, CLI help/valid/doc/live/no-traceback, no-excuse all pass. Corrective commit 64b421d is attributed and delivered only to mendy; origin untouched; worktree clean."
+}

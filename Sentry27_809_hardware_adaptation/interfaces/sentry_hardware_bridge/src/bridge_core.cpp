@@ -1,0 +1,144 @@
+// Copyright 2026 HERO Sentry maintainers
+// Licensed under the Apache License, Version 2.0
+
+#include "sentry_hardware_bridge/bridge_core.hpp"
+
+#include <string_view>
+#include <utility>
+#include <variant>
+
+#include "sentry_hardware_bridge/encoder.hpp"
+
+namespace sentry_hardware_bridge {
+namespace {
+
+constexpr std::chrono::milliseconds kWriteTimeout{20};
+
+std::optional<std::vector<std::uint8_t>>
+zero_frame(const std::string_view schema_version) {
+  const auto encoded = encode_watchdog_zero(schema_version);
+  if (std::holds_alternative<ProtocolError>(encoded)) {
+    return std::nullopt;
+  }
+  return std::get<EncodedFrame>(encoded).bytes;
+}
+
+} // namespace
+
+BridgeCore::BridgeCore(RuntimeConfig config,
+                       std::unique_ptr<FrameTransport> transport)
+    : config_(std::move(config)), transport_(std::move(transport)),
+      parser_(config_.schema_version) {}
+
+bool BridgeCore::start(const TimePoint now) {
+  if (state_ != BridgeState::starting || !transport_ ||
+      !transport_->is_open()) {
+    return false;
+  }
+  const auto frame = zero_frame(config_.schema_version);
+  ++counters_.startup_zero_attempts;
+  if (!frame || transport_->write_frame(*frame, kWriteTimeout)) {
+    ++counters_.transport_faults;
+    safe_stop(StopReason::startup_write, false);
+    return false;
+  }
+  last_command_ = now;
+  state_ = BridgeState::active;
+  return true;
+}
+
+bool BridgeCore::handle_command(const ChassisTwist &command,
+                                const TimePoint now) {
+  if (state_ != BridgeState::active) {
+    return false;
+  }
+  const auto encoded =
+      encode(command, config_.command_limits, config_.schema_version);
+  if (std::holds_alternative<ProtocolError>(encoded)) {
+    ++counters_.rejected_commands;
+    safe_stop(StopReason::rejected_command, true);
+    return false;
+  }
+  const auto &frame = std::get<EncodedFrame>(encoded).bytes;
+  if (transport_->write_frame(frame, kWriteTimeout)) {
+    ++counters_.transport_faults;
+    safe_stop(StopReason::command_write, true);
+    return false;
+  }
+  ++counters_.command_frames;
+  last_command_ = now;
+  return true;
+}
+
+void BridgeCore::tick(const TimePoint now) {
+  if (state_ != BridgeState::active) {
+    return;
+  }
+  auto read = transport_->read_available();
+  if (std::holds_alternative<TransportError>(read)) {
+    ++counters_.transport_faults;
+    parser_.finish_truncated();
+    safe_stop(StopReason::read_fault, true);
+    return;
+  }
+  handle_packets(parser_.push(std::get<std::vector<std::uint8_t>>(read)));
+  if (now - last_command_ >= config_.watchdog_timeout) {
+    safe_stop(StopReason::watchdog, true);
+  }
+}
+
+void BridgeCore::shutdown() {
+  if (state_ == BridgeState::active) {
+    safe_stop(StopReason::shutdown, true);
+  } else if (transport_) {
+    transport_->close();
+  }
+}
+
+BridgeSnapshot BridgeCore::snapshot() const {
+  return {state_,       stop_reason_,  counters_, parser_.counters(),
+          game_status_, robot_status_, team_hp_};
+}
+
+void BridgeCore::safe_stop(const StopReason reason, const bool attempt_zero) {
+  if (state_ == BridgeState::stopped) {
+    return;
+  }
+  if (attempt_zero && transport_ && transport_->is_open()) {
+    ++counters_.safety_zero_attempts;
+    const auto frame = zero_frame(config_.schema_version);
+    if (frame) {
+      transport_->write_frame(*frame, kWriteTimeout);
+    }
+  }
+  if (transport_) {
+    transport_->close();
+  }
+  stop_reason_ = reason;
+  state_ = BridgeState::stopped;
+}
+
+void BridgeCore::handle_packets(const std::vector<Packet> &packets) {
+  for (const auto &packet : packets) {
+    if (const auto *game = std::get_if<GameStatus>(&packet)) {
+      game_status_.emplace(map_game_status(*game));
+      continue;
+    }
+    if (const auto *robot = std::get_if<RobotStatus>(&packet)) {
+      robot_status_.emplace(map_robot_status(*robot));
+      const auto next = observe_robot_status(MappingState{team_color_}, *robot);
+      team_color_ = next.team_color;
+      continue;
+    }
+    if (const auto *hp = std::get_if<AllRobotHp>(&packet)) {
+      const auto mapped = map_team_hp(MappingState{team_color_}, *hp);
+      if (std::holds_alternative<TeamHpPatch>(mapped)) {
+        team_hp_.emplace(std::get<TeamHpPatch>(mapped));
+      } else {
+        ++counters_.hp_unavailable;
+      }
+    }
+  }
+}
+
+} // namespace sentry_hardware_bridge

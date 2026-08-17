@@ -1,0 +1,135 @@
+# Task 6 Evidence — super_lio/replay: empty-cloud guard + off-cutoff fixture radius
+
+Plan: .omo/plans/sentry27-system-remediation.md (task 6)
+Worker scope: T6 only. Build prefixes: /tmp/opencode/t6-superlio (ASAN), /tmp/opencode/t6-rel (Release).
+git was BROKEN per environment rules; no commits made. QA smoke gates (smoke_super_lio_backend.py,
+smoke_modes.py replay) are DEFERRED to the QA lane per plan.
+
+## Changed files
+1. perception/super_lio/super_lio/src/ros/ROSWrapper.cpp
+   - HESAI16 branch: `if (pl_orig.empty()) { LOG(WARNING) ...; return; }` before `pl_orig.points[0].timestamp`
+     (was deref of empty vector).
+   - VELO16/VELO32 branch: `if (lidar_data.pc->empty()) end_time = start_time; else end_time = start_time + pc->points.back().offset_time`
+     (was unconditional `pc->points.back().offset_time` — UB on empty filtered cloud).
+   - No change to validPoint/blind/maxrange/filter predicate.
+2. perception/super_lio/super_lio/include/ros/ROSWrapper.h
+   - Added `friend struct ROSWrapperTestPeer;` test seam (no public API change).
+3. perception/super_lio/super_lio/test/test_std_msg_handler.cpp  (NEW)
+   - gtest `test_std_msg_handler` — 4 cases (see below).
+4. perception/super_lio/super_lio/CMakeLists.txt
+   - `if(BUILD_TESTING)` block: find_package(ament_cmake_gtest) + ament_add_gtest(test_std_msg_handler ... SKIP_LINKING_MAIN_LIBRARIES).
+5. perception/super_lio/super_lio/package.xml
+   - Added `<test_depend>ament_cmake_gtest</test_depend>`.
+6. planning/sentry_bench_nodes/src/replay_source.cpp
+   - Ring fixture radius `2.0 -> 5.0` (2.0 == blind 2.0 was the off-cutoff bug; 5.0 is strictly inside (2.0, 60.0]).
+
+## Test seam (least invasive, documented)
+stdMsgHandler is private and imuHandler requires a live ESKF (`eskf_->Predict`), so driving the
+public ROS API + sync_measure from a test would need a full node + ESKF + executor. Chosen seam: a
+`friend struct ROSWrapperTestPeer` in namespace LI2Sup (matching the friend declaration) that invokes
+`stdMsgHandler` directly and reads/clears the private `lidar_buffer_`. No public API surface change;
+production code never references it.
+
+## TDD: failing-first (RED) — ASAN scratch build
+Build: `colcon build --packages-select basic super_lio --build-base /tmp/opencode/t6-superlio/build
+--install-base /tmp/opencode/t6-superlio/install --cmake-args -DCMAKE_CXX_FLAGS='-fsanitize=address -g'
+-DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address' -DCMAKE_SHARED_LINKER_FLAGS='-fsanitize=address'`
+Run env: source /tmp/opencode/t6-superlio/install/setup.bash; ROS_DOMAIN_ID=76;
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:detect_odr_violation=0;
+LD_LIBRARY_PATH stripped of /opt/MVS (libpcl_io otherwise binds /opt/MVS/lib/64/libusb-1.0.so.0
+which lacks libusb_set_option — same trick the repo smoke scripts use).
+
+RED result — HESAI16 zero-point case crashes deterministically:
+
+    [ RUN      ] StdMsgHandlerTest.VeloZeroPointCloudDoesNotCrashAndPushesEmptySafeLidarData
+    [       OK ] ... (53 ms)   <-- UB passed coincidentally (see note below)
+    [ RUN      ] StdMsgHandlerTest.HesaiZeroPointCloudIsSkipped
+    [pcl::fromPCLPointCloud2] No data to copy.
+    ==276179==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000018
+        #0 ... LI2Sup::ROSWrapper::stdMsgHandler(...) .../src/ros/ROSWrapper.cpp:537
+    SUMMARY: AddressSanitizer: SEGV ... ROSWrapper.cpp:537 in LI2Sup::ROSWrapper::stdMsgHandler(...)
+    ==276179==ABORTING
+    EXIT=1
+
+Note on VELO empty-`back()`: the plan acknowledges "the back()-on-empty UB may manifest as crash or
+garbage". In the RED run the two VELO empty-cloud cases did NOT crash: the UB read (`points.back()`
+after `reserve(...)` on a freshly allocated Eigen aligned buffer) happened to read zero offset_time,
+so `end_time` coincidentally equalled `start_time` and the assertions passed. This is the
+"misleading_success_output" adversarial class in the flesh — UB that silently produces the expected
+value. The HESAI16 SEGV (a clean null-ish deref of `pl_orig.points[0]` on a truly empty vector with
+no reserve) is the deterministic RED proof, and both empty sites are guarded by the same fix.
+
+## GREEN — after fix
+ASAN run (same env):
+
+    [==========] 4 tests from 1 test suite ran. (73 ms total)
+    [  PASSED  ] 4 tests.
+    EXIT=0
+
+Release `colcon test` (acceptance gate):
+
+    colcon test --packages-select super_lio --build-base /tmp/opencode/t6-rel/build \
+        --install-base /tmp/opencode/t6-rel/install --event-handlers console_direct+
+    1/1 Test #1: test_std_msg_handler .............   Passed    0.25 sec
+    100% tests passed, 0 tests failed out of 1
+    Finished <<< super_lio
+    EXIT=0
+
+## gtest cases (assertion design — anti "misleading_success_output")
+All assertions check LidarData contents (start_time/end_time values, pc nullness, pc size), not
+merely "no crash":
+- VeloZeroPointCloudDoesNotCrashAndPushesEmptySafeLidarData: data.size()>=10, width=0 (zero-point).
+  Asserts buffer size 1, pc non-null, pc empty, end_time == start_time == stamp.
+- VeloAllBlindFilteredCloudPushesEmptySafeLidarData: 64 pts at radius 1.0 (unambiguously inside
+  blind 2.0 — radius 2.0 is NOT used because float rounding pushes some d^2 slightly above 4.0 and
+  the cloud would not be "all-filtered"). Asserts empty pc, end_time == start_time.
+- HesaiZeroPointCloudIsSkipped: width=0, data.size()>=10. Asserts buffer empty (skip push).
+- VeloValidRingCloudStillProducesPoints: 64 pts at radius 5.0. Asserts pc size 64 (guard does not
+  over-filter the valid path), end_time == start_time (xyz-only msg -> offset_time 0).
+
+## Adversarial classes probed
+- malformed input: zero-point cloud (data.size()>=10 but width=0) — HESAI16 + VELO16 covered.
+- all-blind cloud: 64 pts at radius 1.0, all rejected by validPoint — VELO16 covered.
+- data.size()>=10-but-width-0: explicit assertion `ASSERT_GE(msg->data.size(), 10U)` before each feed.
+- flaky tests: no timing/executor dependence (direct handler invocation), deterministic contents.
+- misleading_success_output: assertions pin end_time==start_time and pc contents; RED run demonstrated
+  the UB "garbage" case is NOT relied upon for the VELO empty deref (HESAI16 SEGV is the deterministic
+  red; both sites share the fix).
+
+## Fixture radius verification
+planning/sentry_bench_nodes/src/replay_source.cpp: `const double radius = 2.0;` -> `5.0`.
+Built clean: `colcon build --packages-select sentry_bench_nodes ...` => Finished <<< sentry_bench_nodes, EXIT=0.
+5.0 is strictly inside the VELO blind (2.0) and maxrange (60.0); no z-offset needed since d^2 == 25.0
+sits far from both cutoffs with float margin.
+
+## Manual QA
+- ASAN gtest binary directly: /tmp/opencode/t6-superlio/build/super_lio/test_std_msg_handler — 4/4 PASS (exit 0).
+- Release colcon test --packages-select super_lio — 1/1 test PASS (exit 0).
+- HESAI16 empty guard emits: "HESAI16: empty point cloud (0x0), skip" (seen in colcon test console).
+- QA smoke gates (smoke_super_lio_backend.py, smoke_modes.py replay) explicitly DEFERRED to QA lane per plan.
+
+## Risks / notes
+- VELO empty-`back()` is UB that ASAN does not always trip on (Eigen aligned allocator redzones);
+  the guard makes the behavior deterministic regardless. Documented rather than papered over.
+- The friend seam is the only production-header change; it adds no public API and is compile-time inert.
+- No blind/maxrange/filter-predicate semantics changed (verified by VeloValidRingCloudStillProducesPoints).
+
+## Provenance regression fix (post-T6 verifier follow-up)
+Import manifest `perception/super_lio/import_manifest.json` refreshed for the T6-owned files:
+- `adaptation` digests updated to current content:
+  - super_lio/CMakeLists.txt        -> d07526a0c991eb5e243b2561922ea034464473b5745ddde3db246f63fa86b9bd
+  - super_lio/include/ros/ROSWrapper.h -> 0a111db77f1a93a14661955bb3aaacead911ce06f415bee1ad62c1027790250b
+  - super_lio/package.xml           -> d1aa17b64d064f8a0b9e83d0c9495b44848f076aacd0cbc684fc99b2fe0d343a
+  - super_lio/src/ros/ROSWrapper.cpp -> ad08b1996eb2a4e9b9994947e53bf06d7bb2cf4fd332b7519596704077888bda
+- `adaptation` gained the new test source (brand-new, not in the authoritative tree, so it lives in
+  `adaptation` rather than `files` — `files` is re-hashed against the 526night source by live_errors):
+  - super_lio/test/test_std_msg_handler.cpp -> e5b66565bf52c9cde84abb68fa4b5be0b8722c668d60afea47633fae4d23a9cf
+- Unrelated hashes (hero_normalized.yaml, hero_super_lio.launch.py, super_lio_node.cpp) and all 60
+  `files` entries + `file_count` preserved unchanged.
+- Generated `perception/super_lio/log/` already removed (confirmed absent); tracked `logs/` and `map/`
+  `.gitignore` dirs untouched.
+
+Verification (added to this evidence):
+- `PYTHONPATH=. python3 -m unittest scripts.tests.test_lio_imports -v` => Ran 9 tests, OK.
+- `PYTHONPATH=. python3 -m unittest discover -s scripts/tests -p 'test_*.py'`
+  => Ran 226 tests, OK (skipped=2).

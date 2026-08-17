@@ -1,0 +1,47 @@
+{
+  "task": 11,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "package": "perception/super_lio/super_lio",
+    "adapted_files": [
+      "super_lio/CMakeLists.txt",
+      "super_lio/package.xml",
+      "super_lio/include/ros/ROSWrapper.h",
+      "super_lio/src/ros/ROSWrapper.cpp",
+      "super_lio/src/apps/super_lio_node.cpp",
+      "super_lio/launch/hero_super_lio.launch.py",
+      "super_lio/config/hero_normalized.yaml"
+    ],
+    "estimator_math_unchanged": true
+  },
+  "normalization": {
+    "inputs": "/sensors/lidar + /sensors/imu via launch arguments",
+    "outputs": "/lio/odom remapped to /localization/odometry; /lio/cloud_world remapped to /localization/cloud_registered (launch-level remap, zero estimator edits)",
+    "frames": "world_frame=map, imu_frame=base_link via hero_normalized.yaml parameters (real-car odom_robo identity makes the estimator robot output the base pose)",
+    "tf_ownership": "publish_tf=true; the selected backend alone owns the dynamic map->base_link TF; Task 15 must ensure robot_state_publisher does not publish it",
+    "services": "/localization/save_map (std_srvs/Trigger, wired to SuperLIO::saveMap via process-thread flag, honest failure when lio.map.save_map=false) and /localization/reset (exists; honest fail-closed response until a safe in-place reset exists; relocation mode is the upstream reset path)",
+    "use_sim_time": "false fixed by launch default",
+    "livox_gap": "recorded Jazzy gap fixed: SENTRY_LIVOX_DRIVER CMake option (default OFF) guards the CustomMsg input path; lidar_type=LIVOX on a build without the path throws 'livox input path not compiled' before subscriptions are created; livox_ros_driver2 remains exec_depend for real-car runtime"
+  },
+  "verification": {
+    "clean_build": "colcon build basic+super_lio on Jazzy without livox_ros_driver2: PASS (super_lio 46.8s clean rebuild)",
+    "contract_tests": "17 tests OK: launch remaps/AST gating, normalized frames/tf config, services in source, livox fail-closed source, estimator math hashes match import manifest, adaptation-digest mutations rejected, math-file adaptation attempt rejected",
+    "runtime_smoke": "scripts/smoke_super_lio_backend.py PASS: /super_lio node appears, /localization/odometry + /localization/cloud_registered + sensor subscriptions visible, both services listed, disabled backend launches nothing and logs, enabled node shuts down cleanly, LIVOX request exits nonzero with the exact error",
+    "import_validation": "portable PASS; live dual-source PASS; math files (super_lio*.cpp, ESKF*, params*, common/*) byte-identical to f7997ba",
+    "broad_scripts_suite": "151 collected: 149 passed, 2 skipped",
+    "environment_note": "host LD_LIBRARY_PATH puts /opt/MVS/lib/64 first, shadowing system libusb 1.0.27 and breaking libpcl_io; the smoke script sanitizes /opt/MVS entries for its subprocesses"
+  },
+  "honest_bounds": [
+    "no synthetic estimator replay was executed: the offline contract proves build, graph, remaps, services, and fail-closed startup; actual odometry output requires real or recorded sensor data (Task 17/18 scope)",
+    "/localization/reset returns an explicit failure response on this backend; no fake reset is claimed",
+    "the real-car MID360 LIVOX path requires SENTRY_LIVOX_DRIVER=ON plus livox_ros_driver2 at build time (hardware bringup scope)"
+  ],
+  "cleanup": {
+    "build_artifacts": "isolated under /tmp/opencode/fvt-t11",
+    "ros_logs_removed": true,
+    "worktree": "clean after commits",
+    "source_trees_modified": false
+  }
+}

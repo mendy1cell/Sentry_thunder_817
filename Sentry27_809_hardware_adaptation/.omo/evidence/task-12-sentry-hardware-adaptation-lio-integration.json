@@ -1,0 +1,44 @@
+{
+  "task": 12,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "package": "perception/small_point_lio",
+    "reference": "batch and small point lio plus @ ad527217ccc0b065b63cf1d9645a26968994ea5c",
+    "extracted": "src/lm (15 files), src/utils minus pc_pub/atomic_vec (8 files), 3rdparty/ankerl + liblzf (6 files), config/mid360_lm.yaml, LICENSE.txt",
+    "excluded": [
+      "src/map",
+      "src/planner",
+      "src/utils/pc_pub.hpp (small_gicp)",
+      "src/utils/atomic_vec.hpp",
+      "3rdparty/backward-cpp",
+      "rose_map/rose_planner config+launch",
+      "OSQP/OsqpEigen/small_gicp/OpenCV build deps"
+    ]
+  },
+  "verification": {
+    "manifest": "32 verbatim files byte-identical to reference commit; portable + live validation PASS",
+    "contract_tests": "9 tests OK: math sources unadapted, no forbidden deps/tokens, PCD output moved to runtime dir, launch has no identity static TF, digest/planner-injection/forbidden-dep/math-adaptation mutations rejected",
+    "build": "colcon build --packages-select small_point_lio on Jazzy: PASS (36.4s); component library + node installed",
+    "runtime_smoke": "scripts/smoke_small_point_lio.py PASS: node starts with livox_pointcloud2 adapter, /livox/lidar + /livox/imu subscriptions and /map_save + /reset services visible, clean shutdown, disabled mode launches nothing",
+    "fail_closed": "default livox_custom_msg config on a build without SENTRY_LIVOX_DRIVER exits cleanly with 'livox_custom_msg requested but not available!'",
+    "broad_scripts_suite": "160 collected: 158 passed, 2 skipped"
+  },
+  "local_adaptations": [
+    "src/param_deliver.h.in: ROOT_DIR now resolves SENTRY27_LIO_OUTPUT_DIR or ~/.ros/small_point_lio instead of the package source tree",
+    "launch/mid360_lm.launch.py: rewritten without the identity static TF base_link->livox_frame; backend enabled|disabled gate and lidar_type override added",
+    "package.xml/CMakeLists.txt: new build description (MIT, no OpenCV/OSQP/small_gicp); livox adapter optional via SENTRY_LIVOX_DRIVER mirroring upstream HAVE_LIVOX_DRIVER QUIET find"
+  ],
+  "honest_bounds": [
+    "topics/frames/QoS remain upstream (Task 13 normalizes to the HERO contract)",
+    "services are upstream names /map_save and /reset (Task 13 maps to /localization/*)",
+    "no synthetic estimator replay executed in this task"
+  ],
+  "cleanup": {
+    "build_artifacts": "isolated under /tmp/opencode/fvt-t12",
+    "ros_logs_removed": true,
+    "worktree": "clean after commits",
+    "reference_tree_modified": false
+  }
+}

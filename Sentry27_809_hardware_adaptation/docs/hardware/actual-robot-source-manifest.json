@@ -1,0 +1,156 @@
+{
+  "schema": "sentry-hardware-adaptation-lio-integration/actual-robot-source-manifest",
+  "schema_version": 1,
+  "collected_at": "2026-08-10T12:37:08Z",
+  "purpose": "Hash-addressed record of the 15 hardware-facing source files that constitute the actual Sentry27 robot implementation. Pinned by relative path and SHA-256 so Task 23 (and later adaptation steps) consume an immutable, offline contract instead of re-reading mutable on-disk sources. Sources are treated as read-only evidence; this manifest captures static implementation structure, not live device state.",
+  "owner_assertion": {
+    "actual_robot_implementation": "The owner-provided directory 'sentry_526night (副本)' is the actual robot implementation: a no-Git filesystem snapshot of the code that runs on the car. It is the source of truth for what is deployed.",
+    "acceptable_legacy_equivalence": "The owner asserts the no-Git snapshot is equivalent to the authoritative Git source 'sentry_526night (superlio)' at commit f7997ba, so static implementation evidence may be drawn from either tree. The 15 files below are byte-identical across both trees (verified live during Task 22 collection)."
+  },
+  "sources": {
+    "actual": {
+      "kind": "no_git_snapshot",
+      "path": "/home/ben/VSG/sentry_526night (副本)",
+      "is_git_repository": false
+    },
+    "authoritative": {
+      "kind": "git",
+      "path": "/home/ben/VSG/sentry_526night (superlio)",
+      "commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+      "is_git_repository": true
+    }
+  },
+  "policy": {
+    "read_only_source": true,
+    "source_files_only": true,
+    "static_implementation_evidence": true,
+    "not_live_device_enumeration": true,
+    "exclusions": [
+      "build artifacts (build/, install/, log/)",
+      "recorded data (bags/, *.db3, *.mcap)",
+      "map and point-cloud artifacts (maps/, *.pcd)"
+    ]
+  },
+  "files": [
+    {
+      "path": "rm_vision_526/rm_serial_driver/config/serial_driver.yaml",
+      "sha256": "001900fe103b958e2e825496a34d47513d218d2586577d2fa8a999f7d2fc98d8",
+      "evidence": [
+        "category: vision-serial-config",
+        "static fact: serial driver runtime parameters (device path, baudrate, protocol timeouts) for the lower-board link"
+      ]
+    },
+    {
+      "path": "rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp",
+      "sha256": "e53e9c4911a03324c6083f4de1173a22995e987c7f8efe476824634c91a953e7",
+      "evidence": [
+        "category: vision-serial-packet",
+        "static fact: CRC-protected wire-format struct for the C-board serial packet"
+      ]
+    },
+    {
+      "path": "rm_vision_526/rm_serial_driver/src/crc.cpp",
+      "sha256": "5fcf054a699858723cddb9be3848e273378dff9ea69e3fabe7736fba0cde9a8c",
+      "evidence": [
+        "category: vision-serial-crc",
+        "static fact: CRC implementation guarding serial frame integrity"
+      ]
+    },
+    {
+      "path": "rm_vision_526/rm_serial_driver/src/rm_serial_driver.cpp",
+      "sha256": "2983c43412ec519a519c516c129c5f172c12fc616ba2e37d66c9afdc8fff58ff",
+      "evidence": [
+        "category: vision-serial-driver",
+        "static fact: serial driver node exchanging target, gimbal, and referee data with the lower board"
+      ]
+    },
+    {
+      "path": "tools/系统管理/create_udev_rules.sh",
+      "sha256": "fb52dd3ca4e8b825cab602fea0cc0e50fbadca5c12ccfad202eb44c94670de50",
+      "evidence": [
+        "category: device-permission",
+        "static fact: udev rule granting dialout-group access to the RoboMaster C-board serial device"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_nav_bringup/config/reality/MID360_config.json",
+      "sha256": "c03a25f0afc7b1d67aad06eaef1e32371ef868f5cedcf3bc2900dece1578b640",
+      "evidence": [
+        "category: lidar-extrinsic-config",
+        "static fact: Livox MID360 lidar extrinsic transform and IMU axis mapping for the real mount"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_nav_bringup/config/reality/measurement_params_real.yaml",
+      "sha256": "b53a83f05f5ef4174b2d21e5cc692fcd9d16b44c9a88252e83d7c877b8fb7da9",
+      "evidence": [
+        "category: navigation-measurement-config",
+        "static fact: real-mode measurement and calibration parameters consumed by the localization chain"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_nav_bringup/config/reality/nav2_params_real.yaml",
+      "sha256": "5010a36b333574cd5644e2eb2aa62f8d8b0a4c591d0ab922c2e353495e28e08a",
+      "evidence": [
+        "category: navigation-nav2-config",
+        "static fact: Nav2 real-mode controller, planner, and costmap parameters"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_nav_bringup/config/reality/super_lio_mid360_real.yaml",
+      "sha256": "bb1a66b228116c91ef5ff7c6b684b9b173b1fe35de29ee0561469cf2105340cd",
+      "evidence": [
+        "category: lio-config",
+        "static fact: Super-LIO real-mode localization parameters for the Livox MID360"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_nav_bringup/launch/motion_real.launch.py",
+      "sha256": "3bfc7dba4df12aea1296273ba9922fec046ea7a12a33eda4022b22f91989ec51",
+      "evidence": [
+        "category: launch-graph",
+        "static fact: real-mode motion bringup launch graph wiring localization, planning, and control"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_navigation/fake_vel_transform/src/fake_vel_transform.cpp",
+      "sha256": "8ac977958f17714c7a425fab3d2f02450a4e0d851e1a5728387932283092c73f",
+      "evidence": [
+        "category: control-adapter",
+        "static fact: velocity frame transform adapter between Nav2 output and the chassis frame"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/src/rm_nav_bringup/urdf/sentry_robot_real.xacro",
+      "sha256": "e3e55d0b948c294fcc71fa9a6dad51ee5503122e2ecf89ed2276ee0dd3827fb7",
+      "evidence": [
+        "category: robot-model",
+        "static fact: real robot URDF/Xacro mechanical and sensor model used for TF"
+      ]
+    },
+    {
+      "path": "rm_navigation_526/Super-LIO-ros2/src/super_lio/config/livox_360.yaml",
+      "sha256": "fc8ac1871ae86d56fdb3eafe2a13d89a1e97651edb6fffdf5b927061e5c9d30e",
+      "evidence": [
+        "category: lio-config",
+        "static fact: Super-LIO Livox MID360 lidar configuration (fields, lines, scan rate)"
+      ]
+    },
+    {
+      "path": "rm_vision_526/rm_vision_bringup/config/launch_params.yaml",
+      "sha256": "a7f7cbc39af50e3a8670e2221ff124ad3e5a7006f0f4645105238cecc74fd305",
+      "evidence": [
+        "category: vision-launch-config",
+        "static fact: vision bringup launch parameters selecting detector and tracker backends"
+      ]
+    },
+    {
+      "path": "rm_vision_526/rm_vision_bringup/config/node_params.yaml",
+      "sha256": "973a4911eb00fa07eff59a54a647a35340ca947934331a1ffa07e4c55afb69ee",
+      "evidence": [
+        "category: vision-node-config",
+        "static fact: vision node runtime parameters for detector, tracker, and solver stages"
+      ]
+    }
+  ]
+}

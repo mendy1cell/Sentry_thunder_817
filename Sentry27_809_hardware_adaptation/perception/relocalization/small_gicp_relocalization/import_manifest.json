@@ -1,0 +1,72 @@
+{
+  "import_manifest_version": 1,
+  "source": "sentry_526night (superlio) rm_navigation_526/src/rm_localization/small_gicp_relocalization",
+  "authoritative_commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+  "license": "Apache-2.0 (upstream: SMBU-PolarBear-Robotics-Team/small_gicp_relocalization)",
+  "file_count": 14,
+  "files": [
+    {
+      "path": "CMakeLists.txt",
+      "sha256": "21d3a4b1bbc5e0d2979d2c259e37dfdd71e5e2c6419e68946951737c2dcfacbe"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "sha256": "a12f05a2deffbd0692fe206bb0b325d7b8eeac37c6aa0cb763550978a2706dbc"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "include/small_gicp_relocalization/ground_constraint.hpp",
+      "sha256": "a99ec5c771cb471a5ca40115e1c5c4b3d20dea7e9515a1ace09cdbd0b7a8c3dc"
+    },
+    {
+      "path": "include/small_gicp_relocalization/prior_map_transform.hpp",
+      "sha256": "2be1618b5e4330f9c5f5fb76fdb2c2d5e340bc5d38a8d1e84c9d7d6870756fae"
+    },
+    {
+      "path": "include/small_gicp_relocalization/small_gicp_relocalization.hpp",
+      "sha256": "b91349893ed388d69fb5c9f26e17a853a4bebfaeea647896c3ff1c2aba53c830"
+    },
+    {
+      "path": "launch/small_gicp_relocalization_launch.py",
+      "sha256": "670dc69cd1d478fc37b20527519d8fcbccc5a1091e4f9a29896fe80a7da4b07e"
+    },
+    {
+      "path": "package.xml",
+      "sha256": "4f54c4af6445791daa9ffd5e2353aa262296a4037d62a6561d43ee8e3c9a4a42"
+    },
+    {
+      "path": "src/ground_constraint.cpp",
+      "sha256": "bbda6724f5b9b1015ca7caa27c727976fbc5c0718e638b869bd9c62c68afe0a2"
+    },
+    {
+      "path": "src/prior_map_transform.cpp",
+      "sha256": "5b62b28002e2f01e7b143f1fdcc6630b60a2c313517c082b9bb736ff50fcb260"
+    },
+    {
+      "path": "src/seed_input.cpp",
+      "sha256": "d78cda967f110f647c824eb550d9f8dff7f81cc33e648c87c961b69d5ecb7565"
+    },
+    {
+      "path": "src/small_gicp_relocalization.cpp",
+      "sha256": "2031471d07db64cc6827ab3ac5e8f3956f12116751d452f79c1b4da6ba959a05"
+    },
+    {
+      "path": "test/test_ground_constraint.cpp",
+      "sha256": "25d200e16bb2682f686baefe6685696fe29601393ac15bb73366754fc17b8b8f"
+    },
+    {
+      "path": "test/test_prior_map_transform.cpp",
+      "sha256": "f7a9a240a3664eb54eb8af10b35879314a8f77ca5d407e3ac65b16cec772eff4"
+    }
+  ],
+  "adaptation": {
+    "CMakeLists.txt": "ae27b61aa5504f67c4e01ae70eb3151b9fc0a96435e4736a2f1c95c3f3c2a10a",
+    "config/hero_normalized.yaml": "cd747ecc6d1bdaeaa4d85f93703ebebfcecc35b930d4646883bd3ac72dcafd2e",
+    "launch/hero_small_gicp.launch.py": "0a50425321f8fd12cc8449298296a315159a8dffe768c2b1cda8d6864210a381",
+    "src/small_gicp_relocalization.cpp": "32cea555dca24378f74562fc3dabefeee640a2fed50ae10a5e671917ed1c0f0b",
+    "include/small_gicp_relocalization/small_gicp_relocalization.hpp": "428c9bc7a5478c20f827e3bbda6d524f02990619dcda0e5084c720651a3e9b7d"
+  }
+}

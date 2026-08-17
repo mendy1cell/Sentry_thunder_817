@@ -1,0 +1,30 @@
+{
+  "task": 14,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "selector": "planning/hero2025_nav_bringup/launch/lio_bringup.launch.py",
+    "backends": ["super_lio", "small_point_lio", "disabled"],
+    "default": "disabled"
+  },
+  "design": {
+    "exclusivity": "single lio_backend string argument; exactly one IncludeLaunchDescription can match; OpaqueFunction validation raises RuntimeError before node activation for unknown values",
+    "normalization": "selector includes only the normalized hero launches (hero_super_lio.launch.py / hero_small_point_lio.launch.py) with backend:=enabled; never the upstream demo launches",
+    "disabled": "LogInfo only; no node, no sensor input",
+    "hardware_policy": "selector never launches hardware_bridge or any serial transport; hardware_smoke wiring is Task 16 scope"
+  },
+  "verification": {
+    "contract_tests": "5 tests OK: only normalized launches included, validation present, default disabled, exactly three backend conditions, no hardware/serial actions",
+    "runtime_gate": "scripts/smoke_lio_selector.py PASS: super_lio -> /super_lio node with exactly one /localization/odometry and one /localization/cloud_registered publisher and no second backend; small_point_lio -> /small_point_lio with the same exclusivity; disabled -> no backend nodes; lio_backend:=both -> nonzero exit with 'unsupported lio_backend' and no node activated",
+    "broad_scripts_suite": "173 collected: 171 passed, 2 skipped"
+  },
+  "honest_bounds": [
+    "graph ownership (one dynamic map->base_link TF owner) is enforced by construction: exactly one backend node runs; robot_state_publisher static-only ownership is wired in Task 15",
+    "replay-mode sensor policy is enforced by Task 16 mode composition; the selector itself is backend-only"
+  ],
+  "cleanup": {
+    "ros_logs_removed": true,
+    "worktree": "clean after commits"
+  }
+}

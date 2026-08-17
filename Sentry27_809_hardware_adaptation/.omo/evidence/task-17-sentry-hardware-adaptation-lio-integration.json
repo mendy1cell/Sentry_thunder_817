@@ -1,0 +1,39 @@
+{
+  "task": 17,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "extended": [
+      "scripts/verification/analyze_nav_bag.py",
+      "scripts/verification/nav_report_extras.py (new)",
+      "scripts/verification/nav_bag_reader.py (new)",
+      "scripts/verification/check_nav_acceptance.py",
+      "scripts/verification/verify_replay.sh",
+      "scripts/verification/verify_acceptance.sh",
+      "scripts/verification/README.md",
+      "scripts/verification/tests/test_safety_acceptance.py (new)"
+    ]
+  },
+  "extensions": {
+    "dual_backend": "report records backend label (super_lio|small_point_lio); acceptance --backend gate fails on mismatch; analyzer --backend validated by choices",
+    "timing": "odometry receive-interval statistics (min/max/mean/max gap seconds) in report.timing",
+    "tf_ownership": "distinct odometry (frame_id -> child_frame_id) pairs in report.frames for map->base_link ownership evidence",
+    "command_safety": "non-finite command count, max |linear| and |angular|, and per-step jumps in report.command_safety; acceptance fails on any non-finite command and on --max-command-speed violation",
+    "corrupt_fixture": "garbage metadata or broken storage rejects with exit 2 and 'cannot open bag'; corrupt stream rejects with 'corrupt bag'; analyzer returns int exit codes"
+  },
+  "verification": {
+    "verification_suite": "18 tests OK (10 new gates: backend mismatch/match, non-finite rejection, speed limit reject/accept, missing-section safe default, garbage-bag and broken-db rejection, dual-backend report sections)",
+    "broad_scripts_suite": "187 collected: 185 passed, 2 skipped",
+    "shell_syntax": "bash -n clean on both scripts",
+    "compileall": "clean",
+    "module_size": "analyze 183, reader 110, extras 132, checker 125, new tests 113 pure LOC (all <=250)"
+  },
+  "honest_bounds": [
+    "no representative real bag exists in this environment; the corrupt-fixture rejection and safety gates are proven on synthetic reports and injected garbage, and a real-bag replay remains Task 18/bounded hardware scope"
+  ],
+  "cleanup": {
+    "ros_logs_removed": true,
+    "worktree": "clean after commits"
+  }
+}

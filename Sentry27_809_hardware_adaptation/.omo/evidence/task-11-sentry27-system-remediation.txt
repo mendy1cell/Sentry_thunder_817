@@ -1,0 +1,53 @@
+Task 11 non-simulation integration verification on 2026-08-17.
+
+Unified Release prefix:
+- /tmp/opencode/t11-full/install
+- packages: basic, livox_ros_driver2, super_lio, small_point_lio, shinji,
+  small_gicp_relocalization, relocalization_supervisor, sentry_bench_nodes,
+  fake_vel_transform, sentry_hardware_bridge, hero2025_nav_bringup.
+
+Package functional tests:
+- sentry_hardware_bridge CTest: PASS.
+- fake_vel_transform CTest: PASS (9/9).
+- shinji gtests: PASS (shinji_query_test 6/6; static extractor 8/8).
+- small_point_lio test_reset_concurrency: PASS in the Release matrix; the
+  authoritative TSAN run is recorded in task-5 evidence.
+- super_lio CTest: PASS.
+- relocalization_supervisor gtest: PASS.
+- small_gicp_relocalization CTest: PASS.
+- shinji and small_point_lio colcon summaries retain pre-existing ament lint
+  failures (copyright/cpplint/flake8/lint_cmake/uncrustify); their functional
+  gtests passed and no lint issue was changed or suppressed in this work.
+
+Static and Python gates:
+- PYTHONPATH=. python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+  -> 232 passed, 2 skipped.
+- PYTHONPATH=. python3 scripts/validate_runtime_contracts.py
+  planning/hero2025_nav_bringup/config/contracts -> PASS.
+
+Runtime smoke gates (serial, unified install via SENTRY_MATRIX_INSTALL where
+applicable):
+- scripts/smoke_modes.py -> PASS.
+- scripts/smoke_relocalization.py -> PASS.
+- scripts/smoke_shinji.py -> PASS.
+- scripts/smoke_super_lio_backend.py -> PASS.
+- scripts/smoke_small_point_lio.py -> PASS, including exactly one /tf_static
+  publisher in mode:=small_point_lio.
+- scripts/smoke_lio_selector.py -> PASS.
+
+Documentation truth pass:
+- STARTUP.md now invokes validate_runtime_contracts.py with the required
+  contracts directory and correctly names six smoke gates.
+- relocalization.md distinguishes Shinji TF ownership in shinji vs auto mode
+  and documents asynchronous/rate-limited supervisor service triggering.
+- sentry27-bringup.md documents the explicit bench_fixture:=true hardware
+  smoke fixture while retaining the blocked real-hardware status.
+- fake_vel_transform README documents latch/no-timeout/explicit-zero spin
+  behavior plus angular clamp and NaN fail-close.
+
+User-directed exclusions:
+- scripts/run_sim.sh was not run.
+- T8-L3 Gazebo model-level spin proof remains explicitly unverified; its
+  harness finding (FVT emits safety zeros under the simulation load) is not
+  treated as a production behavior claim.
+- No real hardware serial or motion procedure was run.

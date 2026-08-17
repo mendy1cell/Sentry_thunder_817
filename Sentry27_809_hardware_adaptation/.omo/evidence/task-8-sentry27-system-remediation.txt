@@ -1,0 +1,40 @@
+Task 8 spin evidence rebuilt directly on 2026-08-16.
+
+Commands:
+source /opt/ros/jazzy/setup.bash
+colcon build --packages-select fake_vel_transform --build-base /tmp/opencode/t8-fake/build --install-base /tmp/opencode/t8-fake/install
+colcon test --packages-select fake_vel_transform --build-base /tmp/opencode/t8-fake/build --install-base /tmp/opencode/t8-fake/install --event-handlers console_direct+
+
+Results:
+- Build: exit 0.
+- CTest: 9/9 executables passed.
+- `test_core_rotation`: spin policy and saturation passed.
+- `test_node_periodic_zero`: pre/post-discovery periodic zero behavior and <=50 Hz backup bound passed.
+- `test_node_delivery_metrics`: twenty late-discovery samples and bounded unsafe rate/CPU passed.
+- `test_node_stale_timing`: command, odometry, and plan deadline cases passed across 100 runs each.
+
+L1 current-contract observation:
+- `PeriodicZeroTest.SpinIsLatchedUntilTheNextNavigationCommand` passed in the
+  rebuilt `test_node_periodic_zero` binary.
+- A spin `0.5` update produced no chassis publication while inputs remained
+  fresh; after fresh odometry and plan inputs, the next navigation command
+  produced angular.z `0.5`.
+- The command-before-reference test was synchronized on its expected blocked
+  zero to remove ROS callback-order flakiness. The final full CTest rerun
+  passed 9/9 executables.
+
+Bench readiness:
+- Rebuilt `sentry_bench_nodes` and `hero2025_nav_bringup` into
+  `/tmp/opencode/t8-bench/install` after the older smoke overlay lacked
+  `bench_reference_source`.
+- `PYTHONPATH=. python3 scripts/smoke_modes.py`: PASS.
+- This proves the bench command/reference chain starts and carries a nonzero
+  chassis command. A raw PTY capture of a spin update remains required for
+  the bridge-level evidence layer.
+
+Bridge-level observation:
+- The bench smoke publishes one `/control/spin_cmd` Float32 `0.5` after the
+  command chain is live, then observes `0.5` on
+  `/control/chassis_cmd_vel.angular.z` while the fixture continues navigation
+  commands.
+- The augmented `PYTHONPATH=. python3 scripts/smoke_modes.py` gate passed.

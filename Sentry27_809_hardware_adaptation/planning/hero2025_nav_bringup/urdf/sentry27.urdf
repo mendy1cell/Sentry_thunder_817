@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- Sentry27 robot description generated from the Task 23 profile static
+     transforms (navigation_config evidence):
+       base_link -> lidar_link  [0, 0, 0.66]
+       base_link -> imu_link    [-0.011, -0.02329, 0.70412]
+     robot_state_publisher publishes ONLY these static transforms on
+     /tf_static. The selected localization backend alone owns the dynamic
+     map -> base_link transform. -->
+<robot name="sentry27">
+  <link name="base_link"/>
+  <link name="lidar_link"/>
+  <link name="imu_link"/>
+
+  <joint name="base_to_lidar" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0 0 0.66" rpy="0 0 0"/>
+  </joint>
+
+  <joint name="base_to_imu" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="-0.011 -0.02329 0.70412" rpy="0 0 0"/>
+  </joint>
+</robot>

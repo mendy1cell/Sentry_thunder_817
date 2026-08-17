@@ -1,0 +1,151 @@
+TASK 4 evidence — sentry27-system-remediation
+Modes launch: supply FVT references and command sources per mode
+Worker: Sisyphus-Junior (deepseek-v4-pro)
+Date: 2026-08-16
+Repo: /home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation (ROS 2 Jazzy)
+
+==============================================================================
+SCOPE / CHANGED FILES
+==============================================================================
+ 1. planning/sentry_bench_nodes/src/bench_reference_source.cpp        (NEW node)
+ 2. planning/sentry_bench_nodes/CMakeLists.txt                        (register exe + nav_msgs)
+ 3. planning/sentry_bench_nodes/package.xml                           (nav_msgs dep)
+ 4. planning/hero2025_nav_bringup/launch/modes_launch.py              (wiring + bench_fixture arg)
+ 5. planning/hero2025_nav_bringup/config/contracts/launch_modes.yaml  (permitted/allowlist)
+ 6. scripts/runtime_contract_spec.py                                  (MODE_SPECS + TRUSTED_OWNERS)
+ 7. scripts/tests/test_modes_launch_contract.py                       (AST+yaml assertions)
+ 8. scripts/smoke_modes.py                                            (nonzero chassis echo hook)
+NOT touched: sentry_hardware_bridge, fake_vel_transform, super_lio/small_point_lio/shinji,
+             .omo/plans/*, docs/*, MCU protocol, watchdog/limits values.
+
+==============================================================================
+TDD — failing-first artifacts
+==============================================================================
+
+--- (1) PRE-CHANGE state: original contract test (before any edit) ---
+Ran the untouched test: 11 tests, all pass. The original test asserted only
+string-in-file presence (e.g. assertIn("test_command_source", source)); it
+did NOT assert the bench_reference_source fixture node in the launch graph,
+so it "fails" to cover the required topology (the prior-analysis "currently
+failing" = coverage gap, not an erroring test).
+
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_modes_launch_contract -v
+... Ran 11 tests in 0.009s
+OK
+
+--- (2) NEW assertions RED (added before any launch/node/yaml change) ---
+Added 4 assertions encoding the required topology (node present in the launch
+graph, gating on bench_fixture with default off, and yaml permitted lists).
+Expected failure output:
+
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_modes_launch_contract -v
+FAIL: test_bench_fixture_argument_defaults_off
+  AssertionError: None != 'false' : bench_fixture launch argument must default to 'false'
+FAIL: test_bench_reference_source_node_in_graph
+  AssertionError: [] is not true : bench_reference_source node missing from the launch graph
+FAIL: test_contract_yaml_lists_bench_fixture
+  AssertionError: 'bench_reference_source' not found in ['test_command_source', 'fake_vel_transform', 'hardware_bridge']
+FAIL: test_hardware_smoke_bench_fixture_gated
+  AssertionError: Items in the second set but not the first: 'bench_reference_source' 'test_command_source'
+Ran 15 tests ... FAILED (failures=4)
+
+--- (3) GREEN after implementation ---
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_modes_launch_contract -v
+Ran 15 tests ... OK
+
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_runtime_contracts -v
+Ran 11 tests ... OK
+
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_modes_launch_contract scripts.tests.test_runtime_contracts
+Ran 26 tests ... OK
+
+==============================================================================
+STANDALONE NODE VERIFICATION (scratch prefix /tmp/opencode/t4-bench)
+==============================================================================
+Build (only sentry_bench_nodes; -Werror enforced by package CMakeLists):
+$ source /opt/ros/jazzy/setup.bash
+$ colcon build --packages-select sentry_bench_nodes --cmake-args -DCMAKE_BUILD_TYPE=Release
+  Starting >>> sentry_bench_nodes
+  Finished <<< sentry_bench_nodes [5.91s]
+  Summary: 1 package finished [6.01s]
+
+Run (ROS_DOMAIN_ID=74), self-contained script, node killed at end:
+$ ros2 run sentry_bench_nodes bench_reference_source
+
+node list:
+  /bench_reference_source
+
+topic list:
+  /local_plan
+  /localization/odometry
+  /parameter_events
+  /rosout
+
+topic hz (>=10 Hz requirement):
+  /localization/odometry: average rate 20.001 / 20.000 / 20.000 / 20.000 (window up to 83)
+  /local_plan:            average rate 20.001 / 20.000 / 20.000 / 20.000 (window up to 84)
+
+echo --once /localization/odometry (field check):
+  header.frame_id: map
+  child_frame_id: base_link
+  pose.pose.orientation: x:0.0 y:0.0 z:0.0 w:1.0   <-- identity (w=1)
+
+echo --once /local_plan (field check):
+  header.frame_id: map
+  poses: 4 entries, each header.frame_id=map, orientation x:0 y:0 z:0 w:1.0
+         (identity; plan_reference_index selects quarter-path pose = valid yaw)
+
+Adversarial-class coverage:
+  stale_state: node publishes on a fixed wall timer + one immediate publish in
+    the constructor; no external-input gating. Confirmed by topic hz > 0 within
+    first seconds (20 Hz steady state).
+  malformed_input: frames are exactly map / base_link (identity odom) and map
+    (path); verified via captured echo, NOT process liveness. A wrong frame
+    would make FVT emit zero (velocity_transform_core update_odometry/
+    update_plan_reference validity gating).
+  misleading_success_output: asserted topic hz > 0 (20 Hz) AND field values via
+    echo capture; not "process is alive".
+
+==============================================================================
+RUNTIME CONTRACT CLI (all 6 modes)
+==============================================================================
+$ PYTHONPATH=. python3 scripts/validate_runtime_contracts.py planning/hero2025_nav_bringup/config/contracts --mode <m>
+  super_lio: PASS
+  small_point_lio: PASS
+  replay: PASS
+  bench_loopback: PASS
+  hardware_smoke: PASS
+  disabled: PASS
+
+==============================================================================
+CONTRACT DELTA SUMMARY (launch_modes.yaml + runtime_contract_spec.py in sync)
+==============================================================================
+bench_loopback:
+  nodes.allowlist/required += bench_reference_source
+  publishers.permitted += bench_reference_source -> /localization/odometry
+                        += bench_reference_source -> /local_plan
+hardware_smoke:
+  nodes.allowlist += test_command_source, bench_reference_source (fixture, optional)
+  publishers.permitted += test_command_source -> /control/nav_cmd_vel
+                        += bench_reference_source -> /localization/odometry
+                        += bench_reference_source -> /local_plan
+  publishers.forbidden += test_command_source -> /control/chassis_cmd_vel
+                        += test_command_source -> mcu
+TRUSTED_OWNERS += bench_reference_source
+
+launch wiring (modes_launch.py):
+  bench_reference_source  -> condition mode == 'bench_loopback'   (always on)
+  smoke_test_command_source + smoke_bench_reference_source
+                         -> condition mode=='hardware_smoke' AND bench_fixture in ['true','1']
+  new DeclareLaunchArgument('bench_fixture', default_value='false')  (zeros-only default preserved)
+
+DEFERRED to QA lane (per environment rules): full smoke_modes.py matrix run and
+the bench_loopback end-to-end nonzero-chassis observation. The assertion CODE is
+in place (scripts/smoke_modes.py run_bench_loopback -> chassis_contract echoes
+/control/chassis_cmd_vel --field linear.x for 10 s and requires a nonzero value).
+
+==============================================================================
+CLEANUP / ARTIFACTS
+==============================================================================
+Scratch: /tmp/opencode/t4-bench (colcon prefix + src symlink + verify.sh + node.log)
+         — ephemeral under /tmp, left in place for QA lane reuse.

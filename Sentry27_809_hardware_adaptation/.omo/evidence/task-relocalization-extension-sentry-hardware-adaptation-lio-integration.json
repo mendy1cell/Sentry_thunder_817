@@ -1,0 +1,29 @@
+{
+  "task": "relocalization-extension",
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE (offline; convergence needs field data)",
+  "scope": {
+    "first_tier": "perception/relocalization/small_gicp_relocalization (Apache-2.0, verbatim from f7997ba; small_gicp vendored from koide3 8a2d373; prior-map fail-closed; /localization/map_to_odom_seed + accept/reject status publisher)",
+    "second_tier": "perception/global_localization/shinji (GPL-3.0, verbatim from reference 8195e77; teaser++ rebuilt in-tree; $ORIGIN RPATH; globalmap fail-closed; /localization/relocalize remap)",
+    "supervisor": "perception/relocalization/relocalization_supervisor (gradient escalation: N consecutive GICP rejects -> freshest shinji result republished as seed; stale results never escalate)",
+    "bringup": "modes_launch relocalization:=none|small_gicp|shinji|auto (default none = zero behavior change); prior_map required when != none; backend world_frame odom in non-none modes; contract relocalization section with map_to_odom ownership"
+  },
+  "verification": {
+    "small_gicp": "colcon build+test 10 records 0 failures (incl. upstream 6 gtests); vendored small_gicp replaces FetchContent",
+    "shinji": "teaser++ 4 libs built in-tree; clean build 38.4s; real install RUNPATH $ORIGIN verified; 8 contract tests",
+    "supervisor": "5 escalation state-machine gtests; node builds warning-clean",
+    "relocalization_gate": "smoke_relocalization.py PASS: small_gicp/shinji/auto node sets correct, fail-closed prior_map rejection, backend world_frame switch",
+    "regression": "six-mode gate PASS; runtime contracts PASS (relocalization section + digests); scripts suite green (202 collected)",
+    "import_provenance": "all four manifests portable+live validated; registration math hash-pinned; CRLF byte-exactness preserved via -text"
+  },
+  "honest_bounds": [
+    "actual TEASER++/GICP convergence quality on the RMUC field requires the field's prior map and real scans (hardware scope, Task 3/18 BLOCKED list)",
+    "synthetic-map smoke proves graph/wiring/fail-closed only",
+    "GPL-3.0 shinji kept as an isolated vendor component with documented obligations"
+  ],
+  "cleanup": {
+    "worktree": "clean after commits; local == mendy",
+    "ros_logs_removed": true
+  }
+}

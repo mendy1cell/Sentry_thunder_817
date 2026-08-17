@@ -1,0 +1,157 @@
+{
+  "task": 7,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "package": "interfaces/sentry_hardware_bridge",
+    "language": "C++17",
+    "runtime_dependencies": ["ament_cmake"],
+    "excluded": [
+      "device I/O",
+      "serial transport",
+      "ROS node",
+      "ROS publication",
+      "profile identity fallback"
+    ]
+  },
+  "contract": {
+    "supported_schema_version": "source-schema-e53e9c4911a03324",
+    "version_boundary": "explicit out-of-band argument; the wire contains no version byte",
+    "packet_types": 9,
+    "fixture_slices": 10,
+    "fixture_container_bytes": 241,
+    "crc16": {
+      "polynomial": "0x8408 reflected",
+      "initial": "0xffff",
+      "final_xor": 0,
+      "storage": "low byte then high byte"
+    }
+  },
+  "tdd": {
+    "red": {
+      "command": "colcon build --symlink-install --packages-select sentry_hardware_bridge && colcon test --packages-select sentry_hardware_bridge --event-handlers console_direct+",
+      "observed": "Crc16.ComputesFrozenVisionStateChecksum failed: actual 0, expected 0x18ff",
+      "reason": "behavioral CRC stub was reached by the test"
+    },
+    "green": {
+      "normal_test_results": "20 tests, 0 errors, 0 failures, 0 skipped",
+      "sanitizer_test_results": "20 tests, 0 errors, 0 failures, 0 skipped"
+    }
+  },
+  "public_api": {
+    "input_view": "ByteView pointer plus size, C++17 compatible",
+    "packet_result": "std::variant<Packet, ProtocolError>",
+    "encode_result": "std::variant<EncodedFrame, ProtocolError>",
+    "packet_payloads": [
+      "VisionState",
+      "GimbalState",
+      "AllRobotHp",
+      "GameStatus",
+      "RobotStatus",
+      "VisionTarget",
+      "ChassisTwist",
+      "RuneCommand",
+      "RobotControl"
+    ],
+    "error_codes": [
+      "unsupported_version",
+      "invalid_byte_view",
+      "empty_frame",
+      "unknown_header",
+      "length_mismatch",
+      "bad_crc",
+      "invalid_bool",
+      "reserved_bits_set",
+      "nonfinite_value",
+      "out_of_range"
+    ],
+    "error_context": ["code", "packet_kind", "header", "field", "context"]
+  },
+  "fixtures_and_encoding": {
+    "decoded_nonzero_packet_types": 9,
+    "watchdog_fixture": "exact finite positive-zero chassis frame",
+    "tx_exact_byte_matches": 5,
+    "round_trip": "all four TX packet types and watchdog decode after encode",
+    "chassis_limits": "caller-supplied per component, inclusive boundary accepted, next float over rejected"
+  },
+  "mapping": {
+    "supported_hero_fields": 12,
+    "unsupported_hero_fields": 50,
+    "team_hp_gate": "no TeamHpPatch until valid RobotStatus.team_color is observed",
+    "direct_patches": ["stage_time", "robot_id", "current_hp"],
+    "chassis_pairs": 6,
+    "unsupported_capability": "trigger_point",
+    "unsupported_reason": "unsupported_by_source_protocol",
+    "ros_messages_instantiated": 0
+  },
+  "malformed_matrix": [
+    "unsupported and empty schema version",
+    "empty and null byte view",
+    "unknown header",
+    "header-only partial frame",
+    "truncation",
+    "extra byte",
+    "bad CRC",
+    "reserved bit mutation",
+    "bool value 2",
+    "NaN",
+    "infinity",
+    "length mismatch",
+    "nonfinite command",
+    "invalid vision bit range",
+    "invalid command limits",
+    "limit boundary and just-over"
+  ],
+  "fuzz": {
+    "seed": "0x27a809",
+    "all_lengths": "0..68 inclusive",
+    "random_frames": 50000,
+    "total_decoder_calls": 50069,
+    "versions": ["source-schema-e53e9c4911a03324", "unsupported"],
+    "result": "no crash or throw; every result typed; accepted TX frames re-encoded exactly; no publication surface exists"
+  },
+  "verification": {
+    "clean_build": "colcon build --symlink-install --packages-select sentry_hardware_bridge: exit 0",
+    "test": "colcon test --packages-select sentry_hardware_bridge: exit 0",
+    "test_result": "20 tests, 0 errors, 0 failures, 0 skipped",
+    "direct_binaries": "all six gtest executables passed; malformed/fuzz completed in 49-52 ms",
+    "repeat": "normal and sanitizer suites repeated after final public API change",
+    "sanitizers": "ASan+UBSan Debug build and tests: 20 tests, 0 errors, 0 failures",
+    "task6_validator": "uv run scripts/validate_mcu_protocol.py --check-doc: PASS",
+    "task6_unit_tests": "41 passed",
+    "full_scripts_suite": "141 passed, 2 skipped",
+    "compiler_warnings": "-Wall -Wextra -Wpedantic -Werror clean",
+    "format": "clang-format --dry-run --Werror clean",
+    "ast": "ast-grep found zero reinterpret_cast expressions and zero throw expressions in production",
+    "source_contract": "no packed attributes, ROS/serial/I/O/reconnect dependencies, or warning suppressions",
+    "module_size": "all C++ files <=250 physical lines; production maximum 175",
+    "installed_data": [
+      "share/sentry_hardware_bridge/config/mcu_protocol.yaml",
+      "share/sentry_hardware_bridge/fixtures/mcu_golden_frames.bin",
+      "share/sentry_hardware_bridge/README.md"
+    ]
+  },
+  "unchanged_task6_hashes": {
+    "interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml": "000be27283edace21eaa196f2f6d4d0b17ad65088b42b25de4f6be5b321e20a8",
+    "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin": "c7cdfe7bf85a103c9e0368dfebf59eba78bb6b01cfdd9ff43d2328a7f40f60a6",
+    "docs/hardware/mcu-field-map.md": "f7ce96dd16837af8d1e8202955f1ec95d78602437eca032b5de38fc31a2ae8fb"
+  },
+  "cleanup": {
+    "generated_sanitizer_trees_removed": true,
+    "python_bytecode_removed": true,
+    "push_remote": "mendy",
+    "push_result": "pushed with command-scoped HOSTALIASES after ordinary HTTP/1.1 retry failed; temporary alias file removed",
+    "push_errors": [
+      "GnuTLS recv error (-110): TLS connection was non-properly terminated",
+      "push timed out after 120 seconds without a remote update",
+      "Failed to connect to github.com port 443 after 134866 ms"
+    ],
+    "history_rewrite": false,
+    "final_tree": "clean",
+    "local_remote_parity": true,
+    "verified_implementation_head_before_blocker_record": "d69d875469860449a09b4933f3fd8d1038a820d6",
+    "remote_head_before_blocker_update": "64b421d5472115515858d5c6853bc4b6e99f112e",
+    "delivered_head": "31741a6823e4b5f47c90c36b5d910fdebeca8e32"
+  }
+}

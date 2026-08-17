@@ -1,0 +1,152 @@
+TASK 10 EVIDENCE — sentry27-system-remediation
+==============================================
+Title: Nav2: route composed behavior_server through velocity smoother
+Plan:   .omo/plans/sentry27-system-remediation.md task 10
+Worker: Sisyphus-Junior (implementation worker, this task only)
+Date:   2026-08-16
+
+SCOPE OF CHANGE
+---------------
+1. planning/hero2025_nav_bringup/launch/navigation_launch.py
+   - Composed branch (LoadComposableNodes): behavior_server remap changed from
+       ("cmd_vel", "/control/nav_cmd_vel")   # BYPASS -> direct publish
+     to
+       ("cmd_vel", "cmd_vel_controller")      # routed through velocity_smoother
+   - Non-composed branch: bt_navigator inert cmd_vel remap removed and replaced
+     with a comment (plan explicitly allows: "keep bt_navigator's inert remap
+     as-is or remove it with a comment"). This is required so that "only
+     velocity_smoother publishes /control/nav_cmd_vel" holds in BOTH branches.
+2. scripts/tests/test_navigation_remapping.py (NEW, follows test_modes_launch_contract.py
+   conventions: ast.parse of the launch source, REPO-relative path, unittest).
+   - Parses navigation_launch.py with ast; identifies the two composition modes
+     by container type: GroupAction (non-composed) and LoadComposableNodes (composed).
+   - Reads the launch file LIVE from disk in setUp() on every run (no cached parse).
+   - Supports pointing at an arbitrary launch file via NAV_LAUNCH_PATH env var
+     (used by the mutation self-check).
+   - Assertions:
+     * both branches remap behavior_server cmd_vel output to cmd_vel_controller
+     * only velocity_smoother remaps to /control/nav_cmd_vel (normalized compare)
+     * behavior_server remap tables are identical across the two branches
+     * controller_server / velocity_smoother remaps unchanged (guardrail)
+
+UNTOUCHED (per Must NOT do)
+---------------------------
+- controller_server remaps (lines 146, 240)
+- velocity_smoother remaps (lines 212-213, 281-282)
+- lifecycle_nodes set
+- planning/hero2025_nav_bringup/config/nav2_params.yaml
+
+FINAL REMAP STATE IN navigation_launch.py (post-fix, `grep -n cmd_vel`)
+-----------------------------------------------------------------------
+146:  non-composed controller_server:  ("cmd_vel", "cmd_vel_controller")        [unchanged]
+177:  non-composed behavior_server:    ('/cmd_vel', '/cmd_vel_controller')      [unchanged, already correct]
+188:  non-composed bt_navigator:       inert remap removed (comment added)
+212:  non-composed velocity_smoother:  ("cmd_vel", "cmd_vel_controller")        [unchanged]
+213:  non-composed velocity_smoother:  ("cmd_vel_smoothed", "/control/nav_cmd_vel") [unchanged]
+240:  composed controller_server:      ("cmd_vel", "cmd_vel_controller")        [unchanged]
+260:  composed behavior_server:        ("cmd_vel", "cmd_vel_controller")        [CHANGED - the fix]
+281:  composed velocity_smoother:      ("cmd_vel", "cmd_vel_controller")        [unchanged]
+282:  composed velocity_smoother:      ("cmd_vel_smoothed", "/control/nav_cmd_vel") [unchanged]
+
+Document-only verification (acceptance criterion): composed and non-composed
+behavior_server remap tables are identical once leading slashes are normalized
+(strip leading '/'; empty namespace makes 'cmd_vel' == '/cmd_vel' and
+'cmd_vel_controller' == '/cmd_vel_controller'):
+  composed:     [("cmd_vel", "cmd_vel_controller")]
+  non_composed: [("cmd_vel", "cmd_vel_controller")]
+Both normalize to the same set. Asserted by
+test_behavior_remap_tables_identical_across_branches.
+
+================================================================
+RUN 1 — RED (TDD, test against PRE-FIX code) — must FAIL
+================================================================
+Pre-fix launch file reconstructed verbatim at /tmp/opencode/t10-red/navigation_launch.py
+(composed behavior_server -> /control/nav_cmd_vel; bt_navigator inert remap present).
+
+$ NAV_LAUNCH_PATH=/tmp/opencode/t10-red/navigation_launch.py \
+    PYTHONPATH=. python3 -m unittest scripts.tests.test_navigation_remapping -v
+
+FAIL: test_behavior_remap_tables_identical_across_branches
+FAIL: test_both_branches_remap_behavior_output_to_cmd_vel_controller (branch='composed')
+      -> "composed behavior_server must emit cmd_vel_controller"
+FAIL: test_only_velocity_smoother_remaps_to_control_nav_cmd_vel (branch='composed')
+      -> Lists differ: ['behavior_server', 'velocity_smoother'] != ['velocity_smoother']
+FAIL: test_only_velocity_smoother_remaps_to_control_nav_cmd_vel (branch='non_composed')
+      -> Lists differ: ['bt_navigator', 'velocity_smoother'] != ['velocity_smoother']
+
+Ran 4 tests in 0.006s
+FAILED (failures=4)
+
+=> The test bites on the CURRENT (unfixed) code: the composed branch bypass
+   (/control/nav_cmd_vel) and the bt_navigator inert remap are both caught.
+
+================================================================
+RUN 2 — GREEN (after applying the fix) — must PASS
+================================================================
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_navigation_remapping -v
+
+test_behavior_remap_tables_identical_across_branches ... ok
+test_both_branches_remap_behavior_output_to_cmd_vel_controller ... ok
+test_controller_and_smoother_remaps_unchanged ... ok
+test_only_velocity_smoother_remaps_to_control_nav_cmd_vel ... ok
+
+Ran 4 tests in 0.005s
+OK
+
+================================================================
+RUN 3 — MUTATION SELF-CHECK (adversarial: misleading_success_output) — must FAIL
+================================================================
+Scratch copy at /tmp/opencode/t10-mutation/navigation_launch.py with ONE remap
+flipped back to the original bypass:
+    composed behavior_server: ("cmd_vel", "cmd_vel_controller")  ->  ("cmd_vel", "/control/nav_cmd_vel")  # MUTATED: bypass restored
+
+$ NAV_LAUNCH_PATH=/tmp/opencode/t10-mutation/navigation_launch.py \
+    PYTHONPATH=. python3 -m unittest scripts.tests.test_navigation_remapping -v
+
+FAIL: test_behavior_remap_tables_identical_across_branches
+FAIL: test_both_branches_remap_behavior_output_to_cmd_vel_controller (branch='composed')
+FAIL: test_only_velocity_smoother_remaps_to_control_nav_cmd_vel (branch='composed')
+      -> Lists differ: ['behavior_server', 'velocity_smoother'] != ['velocity_smoother']
+
+Ran 4 tests in 0.009s
+FAILED (failures=3)
+
+=> Restoring the bypass makes the suite FAIL: the test provably detects the
+   regression (a test that cannot fail proves nothing). stale_state guarded
+   against: setUp() re-reads the file from disk each run, so the mutation was
+   observed through NAV_LAUNCH_PATH, not through a cached parse.
+
+================================================================
+ACCEPTANCE SUITES
+================================================================
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_runtime_contracts -v
+Ran 11 tests in 3.226s
+OK
+
+$ PYTHONPATH=. python3 -m unittest scripts.tests.test_modes_launch_contract -v
+Ran 11 tests in 0.008s
+OK
+
+$ PYTHONPATH=. python3 -m unittest discover -s scripts/tests -p "test_*.py"
+Ran 218 tests in 7.390s
+OK (skipped=2)
+
+================================================================
+LINT
+================================================================
+basedpyright on test_navigation_remapping.py: remaining diagnostics identical to
+the pre-existing accepted baseline in scripts/tests/test_modes_launch_contract.py
+(reportImplicitOverride on setUp, setUp-assigned attribute annotations,
+unittest.main() result) — repo-conventional for test files. All genuine errors
+introduced by this file were fixed (ast.Call narrowing, optional iteration,
+unused loop var, implicit string concatenation).
+
+================================================================
+CONTEXT REFERENCE (plan)
+================================================================
+- :177 non-composed behavior -> /cmd_vel_controller (kept as-is)
+- :188-190 bt_navigator inert remap (removed with comment, allowed by plan)
+- :211-214 / :280-283 velocity_smoother in/out remaps (unchanged)
+- :259-261 composed behavior -> /control/nav_cmd_vel BYPASS (this is the fix)
+- control.yaml:16 nav_command_publishers allowlist excludes behavior_server
+  (consistent: behavior_server output must not land directly on /control/nav_cmd_vel)

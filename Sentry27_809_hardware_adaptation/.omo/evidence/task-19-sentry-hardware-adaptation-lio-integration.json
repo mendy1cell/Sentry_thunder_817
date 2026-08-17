@@ -1,0 +1,164 @@
+{
+  "task": 19,
+  "status": "VERIFIED_DELIVERED",
+  "summary": "Repaired the pre-existing undefined Target[] references in interfaces messages without inventing a new schema. TrackerOutput.msg now uses GlobalTarget[] (the only consumer reads id/position) and Gimbaldecision.msg now uses TargetSwitch[] (its documented payload is type/priority/distance). One direct source contract test per message; no Target.msg introduced; no message fields changed; no consumer or build code touched.",
+  "baseline": {
+    "head": "76a1d202de5cef539d960c353200d8a98e1d67c4",
+    "root_cause": {
+      "file": "interfaces/interfaces/msg/TrackerOutput.msg:2",
+      "line": "Target[] targets",
+      "symptom": "rosidl_generator_type_description raises FileNotFoundError on interfaces/msg/Target.json during `colcon build --packages-select interfaces`; interfaces fails and transitively aborts serial_interfaces (recorded as Task 5 external_blocker_a).",
+      "verification": "Target.msg never existed in git history (git log --all -- '*Target.msg' empty; only GlobalTarget.msg/GlobalTargetArray.msg/TargetSwitch.msg/TargetSwitchs.msg exist in tree)."
+    },
+    "root_cause_2": {
+      "file": "interfaces/interfaces/msg/Gimbaldecision.msg:8",
+      "line": "Target[] targets",
+      "symptom": "Same undefined Target type reference; Gimbaldecision.msg is generated in the same interfaces package, so it fails together with TrackerOutput."
+    },
+    "consumer_semantics_tracker": {
+      "file": "perception/nav_cv_bridge/src/autoaim_tracker.cpp:61-88",
+      "verification": "autoaimCallback reads only msg->header.stamp, target.id, target.position from TrackerOutput.targets. GlobalTarget.msg declares exactly `string id` and `geometry_msgs/Point position`. No other consumer of TrackerOutput.targets exists in the repo (rg over cpp/hpp/h/cc/py)."
+    },
+    "consumer_semantics_gimbal": {
+      "file": "decision/bt/include/behavior_node.hpp:340-359",
+      "verification": "AutoAimManagerNode::tick fills std::vector<interfaces::msg::TargetSwitch> with target.type/priority/distance parsed from the JSON targets port. TargetSwitch.msg declares exactly `string type`, `uint8 priority`, `float32 distance`. Comment in Gimbaldecision.msg documents the array as the self-aim target priority list (type/priority/distance)."
+    },
+    "precedent_in_package": {
+      "verification": "GlobalTargetArray.msg already uses `GlobalTarget[] targets` and TargetSwitchs.msg already uses `TargetSwitch[] ts`, proving the same-package unqualified type reference is the established working pattern in this package (both build fine on HEAD)."
+    }
+  },
+  "red": {
+    "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-red-cache python3 -m unittest scripts.tests.test_tracker_output_contract scripts.tests.test_gimbaldecision_contract -v",
+    "exit_code": 1,
+    "tests_run": 10,
+    "failures": 2,
+    "errors": 0,
+    "failing_tests": [
+      "test_tracker_output_uses_global_target_array: AssertionError 'Target' != 'GlobalTarget'",
+      "test_gimbaldecision_uses_target_switch_array: AssertionError 'Target' != 'TargetSwitch'"
+    ],
+    "note": "Exactly the two undefined Target[] references fail; the 8 remaining tests (message existence, consumer field schema, generation-list membership, no speculative Target.msg) pass on the broken source, isolating the regression to the type token."
+  },
+  "green": {
+    "direct_tests": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-green-cache python3 -m unittest scripts.tests.test_tracker_output_contract scripts.tests.test_gimbaldecision_contract -v",
+      "exit_code": 0,
+      "tests_run": 10
+    },
+    "repeat_direct_tests": {
+      "commands": [
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-flake1 python3 -m unittest scripts.tests.test_tracker_output_contract scripts.tests.test_gimbaldecision_contract",
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-flake2 python3 -m unittest scripts.tests.test_tracker_output_contract scripts.tests.test_gimbaldecision_contract"
+      ],
+      "exit_codes": [0, 0],
+      "tests_each": 10,
+      "note": "Deterministic across two consecutive runs (0.001s and 0.000s)."
+    },
+    "full_standard_library_suite": {
+      "commands": [
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-suite-cache python3 -m unittest discover -s scripts/tests -v",
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-suite-cache2 python3 -m unittest discover -s scripts/tests"
+      ],
+      "exit_codes": [0, 0],
+      "tests_run_each": 55,
+      "note": "Full scripts/tests suite (55 tests) passes twice; no pre-existing failures observed."
+    },
+    "compileall": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task19-compile-cache python3 -m compileall -q scripts/tests/test_tracker_output_contract.py scripts/tests/test_gimbaldecision_contract.py",
+      "exit_code": 0
+    },
+    "jazzy_build": {
+      "command": "source /opt/ros/jazzy/setup.bash && colcon build --symlink-install --packages-select interfaces serial_interfaces",
+      "exit_code": 0,
+      "packages_finished": ["interfaces (10.9s)", "serial_interfaces (13.3s)"],
+      "note": "Interfaces builds with zero errors after the type fix; serial_interfaces (which depends on interfaces' type description generation path being intact) also builds. This is the exact build that failed in Task 5."
+    },
+    "generated_type_inspection": {
+      "method": "python3 with install/interfaces/lib/python3.12/site-packages on sys.path; instantiate TrackerOutput/Gimbaldecision, append default elements, print element type module + fields; rosidl_runtime_py message_to_ordereddict.",
+      "tracker_output": {
+        "element_type": "interfaces.msg._global_target.GlobalTarget",
+        "fields": ["id", "position"],
+        "json": "{\"header\": {\"stamp\": {\"sec\": 0, \"nanosec\": 0}, \"frame_id\": \"\"}, \"targets\": [{\"id\": \"\", \"position\": {\"x\": 0.0, \"y\": 0.0, \"z\": 0.0}}], \"tracker_id\": \"\"}"
+      },
+      "gimbaldecision": {
+        "element_type": "interfaces.msg._target_switch.TargetSwitch",
+        "fields": ["type", "priority", "distance"],
+        "json": "{\"is_auto_aim\": 0, \"auto_aim_mode\": 0, \"targets\": [{\"type\": \"\", \"priority\": 0, \"distance\": 0.0}], \"is_gimbal_patrol\": 0, \"yaw_degrees\": 0.0, \"is_reached\": 0}"
+      },
+      "idl": {
+        "tracker_output": "build/interfaces/rosidl_adapter/interfaces/msg/TrackerOutput.idl: sequence<interfaces::msg::GlobalTarget> targets;",
+        "gimbaldecision": "build/interfaces/rosidl_adapter/interfaces/msg/Gimbaldecision.idl: sequence<interfaces::msg::TargetSwitch> targets;"
+      },
+      "serial_interfaces": "import serial_interfaces.msg.SerialReceive succeeds (SerialReceive instantiable)."
+    }
+  },
+  "manual": {
+    "mutation_tracker": {
+      "action": "Temporarily rewrote TrackerOutput.msg back to 'Target[] targets' (backup in /tmp/opencode/tracker_backup.msg), ran the direct suite, restored.",
+      "result": "FAILED (failures=1): test_tracker_output_uses_global_target_array rejects the undefined reference even though the previously built install/ still contained the fixed GlobalTarget[] artifacts - proving the test reads source, not generated output (stale-build immune)."
+    },
+    "mutation_gimbal": {
+      "action": "Temporarily rewrote Gimbaldecision.msg back to 'Target[] targets', ran the direct suite, restored.",
+      "result": "FAILED (failures=1): test_gimbaldecision_uses_target_switch_array rejects it. Restored file verified byte-identical to the fixed version."
+    },
+    "no_speculative_target_msg": {
+      "verification": "find . -name 'Target.msg' (excluding .git) returns nothing; interfaces/interfaces/msg/ contains only the 10 pre-existing messages."
+    }
+  },
+  "adversarial": {
+    "malformed_type": {
+      "action": "Rewrote TrackerOutput.msg to 'NonexistentType[] targets' (an undefined type different from the original bug), ran direct suite, restored.",
+      "result": "FAILED (failures=1): the contract test rejects any undefined array element type, not just the literal 'Target' string."
+    },
+    "stale_generated_build": {
+      "verification": "The contract tests read only interfaces/interfaces/msg/*.msg and CMakeLists.txt (rg confirms no build/, install/, colcon, or ros2 references outside the 'standard-library only' docstring). The mutation test ran against a tree whose install/ still held the fixed types and still failed on the reverted source - tests cannot be fooled by stale build output."
+    },
+    "dirty_worktree": {
+      "verification": "All test invocations used PYTHONPYCACHEPREFIX under /tmp/opencode, so no __pycache__ entered the worktree; git status before commit shows exactly the 4 intended paths (2 modified .msg, 2 new test files)."
+    },
+    "misleading_build_output": {
+      "verification": "colcon build exit code captured via PIPESTATUS (EXIT=0), not inferred from log text; log tail inspected for '2 packages finished' consistency."
+    },
+    "flaky_tests": {
+      "verification": "Direct suite run twice (both OK, ~0.001s), full suite run twice (both OK, 55 tests, ~5s each). No sleeps, no wall clock, no order dependence: tests are pure filesystem reads with no shared mutable state."
+    }
+  },
+  "diagnostics": {
+    "field_preservation": "git diff shows only the type token changed per message: 'Target[] targets' -> 'GlobalTarget[] targets' (TrackerOutput.msg:2) and 'Target[] targets' -> 'TargetSwitch[] targets' (Gimbaldecision.msg:8). All other fields, comments, and ordering byte-identical.",
+    "no_consumer_changes": "git status confirms no consumer/code files modified; only interfaces messages and their tests.",
+    "no_cmake_changes": "interfaces/interfaces/CMakeLists.txt already lists GlobalTarget.msg and TargetSwitch.msg in the same rosidl_generate_interfaces call (lines 36-38), so no dependency or CMake edits were needed."
+  },
+  "cleanup": {
+    "build_install_log_removed": true,
+    "pycache": "PYTHONPYCACHEPREFIX=/tmp/opencode/* (outside worktree, not committed)",
+    "mutation_backups": "/tmp/opencode/tracker_backup.msg, /tmp/opencode/gimbal_backup.msg (outside worktree)",
+    "git_diff_check": "git status --porcelain shows exactly: M interfaces/interfaces/msg/Gimbaldecision.msg, M interfaces/interfaces/msg/TrackerOutput.msg, ?? scripts/tests/test_gimbaldecision_contract.py, ?? scripts/tests/test_tracker_output_contract.py"
+  },
+  "git": {
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "remote": "mendy",
+    "commit_style": "English PLAIN, Title Case, no period, Sisyphus attribution",
+    "commits": [
+      {
+        "subject": "Repair TrackerOutput message type reference",
+        "files": [
+          "interfaces/interfaces/msg/TrackerOutput.msg",
+          "scripts/tests/test_tracker_output_contract.py"
+        ]
+      },
+      {
+        "subject": "Repair Gimbaldecision message type reference",
+        "files": [
+          "interfaces/interfaces/msg/Gimbaldecision.msg",
+          "scripts/tests/test_gimbaldecision_contract.py"
+        ]
+      }
+    ],
+    "split_rationale": "Each message fix is paired with its own direct contract test in one atomic commit (implementation + its test stay together, satisfying the file-count rule: 2 files per commit). The two messages are independent repairs with independent tests, so they are two commits."
+  },
+  "observations": [
+    "serial_interfaces' CMakeLists.txt depends on geometry_msgs only; it builds cleanly once interfaces no longer aborts during type-description generation.",
+    "Task 20 (remove dead PointInQuadrilateralCondition registration in decision/bt) remains open; interfaces now builds, which is its prerequisite.",
+    "No tests in this task assert prompt/prose text; the contract tests assert machine-parseable message schema tokens."
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "task": 15,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "rewired": [
+      "planning/hero2025_nav_bringup/config/nav2_params.yaml",
+      "planning/dog_map/config/cfg.yaml",
+      "perception/hero_lidar_scan/config/params.yaml",
+      "planning/hero2025_nav_bringup/launch/navigation_launch.py"
+    ],
+    "removed": "perception/lidar_merge/config/cfg_odin.yaml (Odin-era duplicate)"
+  },
+  "rewiring": {
+    "nav2_params.yaml": "bt_navigator/controller_server/minco_smoother/velocity_smoother odom_topic /odin1/odometry_highfreq -> /localization/odometry (5 places); dog_map_node odin_topic /odin1/cloud_slam -> /localization/cloud_registered; dog_map_node map_yaml_path absolute -> ''; local_costmap global_frame odom -> map; behavior_server local_frame odom -> map",
+    "dog_map_cfg": "odom_topic /odometry/filtered -> /localization/odometry; cloud_topic -> /localization/cloud_registered; map_yaml_path -> ''",
+    "hero_lidar_scan_params": "odom_topic -> /localization/odometry (inactive legacy node, kept consistent)",
+    "navigation_launch.py": "final Nav2 command output (bt_navigator cmd_vel and velocity_smoother cmd_vel_smoothed) remapped to /control/nav_cmd_vel in both launch sections",
+    "preserved": "fast_layer/UpdateStaticLayer plugins and /rog_map/* topics are HERO's own dog_map outputs (not Rose); algorithms and plugin ownership unchanged; no estimator/serial code touched"
+  },
+  "active_inactive": {
+    "active": ["nav2_params.yaml", "dog_map/cfg.yaml"],
+    "inactive_legacy": ["hero_lidar_scan (two-lidar fusion, Sentry27 has one MID360)", "lidar_merge (unreferenced; cfg.yaml retains IP-laden topics but is recorded, never silently activated)"]
+  },
+  "verification": {
+    "audit_tests": "7 tests OK: active configs free of /odin1/|odometry_highfreq|/home/|/root/|192.168.; normalized topics present; legacy configs recorded outside the active set; costmap frames map-only; no duplicate lidar_merge blocks; navigation output lands on /control/nav_cmd_vel",
+    "runtime_contracts": "six modes exit 0",
+    "lio_selector_gate": "PASS (regression)",
+    "broad_scripts_suite": "180 collected: 178 passed, 2 skipped",
+    "builds": "no code changed; configs are runtime data (packages already built green in earlier tasks)"
+  },
+  "honest_bounds": [
+    "static config audit only; the end-to-end replay graph (HERO mapping/planning/controller with normalized inputs/outputs) is Task 16's runtime deliverable",
+    "dog_map internal identifiers (odin_topic parameter name, LOG_OCC_HIT_odin1) are legacy names with normalized semantics; renaming them is cosmetic and risks estimator-adjacent code, so they are documented rather than renamed",
+    "hero_lidar_scan/lidar_merge remain inactive; activating them later requires re-audit"
+  ],
+  "cleanup": {
+    "ros_logs_removed": true,
+    "worktree": "clean after commits"
+  }
+}

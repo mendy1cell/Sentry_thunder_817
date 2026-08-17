@@ -1,0 +1,43 @@
+{
+  "task": 13,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "package": "perception/small_point_lio",
+    "adapted": [
+      "src/lm/small_point_lio.cpp (wrapper I/O only: world_frame/topics/QoS/services parameters; ESKF math untouched)",
+      "config/hero_normalized.yaml (new)",
+      "launch/hero_small_point_lio.launch.py (new)"
+    ]
+  },
+  "normalization": {
+    "inputs": "/sensors/lidar (PointCloud2, livox_pointcloud2 adapter, SensorDataQoS best_effort) + /sensors/imu (SensorDataQoS best_effort)",
+    "outputs": "/localization/odometry (reliable, depth 10) + /localization/cloud_registered (best_effort, depth 1), both parameterized topics and QoS depths",
+    "frames": "world_frame=map for odometry header, dynamic TF header, cloud header, and path header; child frames base_link from profile-consistent config",
+    "tf_ownership": "backend publishes only the dynamic map->base_link TF on odometry output; no static TF publisher exists in the package (contract-tested)",
+    "services": "/localization/save_map and /localization/reset (upstream had genuine estimator reset via estimator_->reset())",
+    "imu_units": "acc_norm=1.0 with gravity 9.810 scales g-unit Livox acceleration to m/s^2 via estimator imu_acceleration_scale = |g|/acc_norm; gyroscope rad/s native",
+    "gated_outputs": "publish_odom_path=false and publish_marker=false in the normalized config remove /odom_path and /lm_marker; marker publish is nullptr-guarded",
+    "pcd_output": "runtime directory via SENTRY27_LIO_OUTPUT_DIR or ~/.ros/small_point_lio (Task 12 adaptation)",
+    "tbb": "h_batch_threads parameter retained (4)"
+  },
+  "verification": {
+    "build": "colcon build small_point_lio clean rebuild PASS (35.8s)",
+    "contract_tests": "17 adapter+extraction tests OK: world_frame wiring, normalized services, config contract (topics/frames/QoS/extrinsics/acc_norm), hero launch gating without static TF, estimator math files unadapted, hardcoded-odom-frame and math-adaptation mutations rejected",
+    "runtime_smoke": "PASS for both launches: hero node /small_point_lio subscribes /sensors/lidar + /sensors/imu, publishes /localization/odometry (RELIABLE) + /localization/cloud_registered (BEST_EFFORT), services /localization/save_map + /localization/reset present, zero legacy topics with active publishers, disabled mode silent; upstream launch still works with renamed services",
+    "import_validation": "portable + live reference validation PASS with 5 adaptation entries",
+    "broad_scripts_suite": "168 collected: 166 passed, 2 skipped"
+  },
+  "honest_bounds": [
+    "end-to-end estimator initialization was not driven: no recorded MID360/IMU fixture exists in this environment; initialization gating (both IMU and lidar deques required) is upstream estimator behavior preserved unchanged",
+    "frame values are proven at source+parameter level; observing actual map->base_link TF values requires sensor data (Task 17/18 scope)",
+    "robo_to_lidar_dynamic remains false (static extrinsic path), matching the profile's static base->lidar transform evidence"
+  ],
+  "cleanup": {
+    "build_artifacts": "isolated under /tmp/opencode/fvt-t12",
+    "ros_logs_removed": true,
+    "worktree": "clean after commits",
+    "reference_tree_modified": false
+  }
+}

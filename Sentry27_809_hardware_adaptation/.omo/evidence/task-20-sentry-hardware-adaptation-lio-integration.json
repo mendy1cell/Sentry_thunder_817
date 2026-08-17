@@ -1,0 +1,82 @@
+{
+  "task": 20,
+  "status": "VERIFIED_DELIVERED",
+  "summary": "Removed the dead, undefined factory.registerNodeType<PointInQuadrilateralCondition>(\"PointInQuadrilateral\") registration from decision/bt/src/refree_subscriber_node.cpp. No PointInQuadrilateralCondition class is declared anywhere in the repository, so the registration referenced an undefined symbol and was a hard compile blocker for the bt package (decision_node). Proved via a direct standard-library regression test that no installed behavior-tree XML carries an active <PointInQuadrilateral> element: the single historical occurrence in RM_2.xml lives inside an XML comment block and is invisible to the parser after comment removal. No speculative class was implemented; no other node registration or tree logic changed. bt now compiles to completion and decision_node reaches the 'BT nodes registered' log stage. One atomic commit (cpp + direct test).",
+  "baseline": {
+    "head": "7b16145ef2146d1f083411ee03c5d6a39b83641c",
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "upstream": "mendy/feat/hardware-adaptation-dual-lio",
+    "root_cause": {
+      "file": "decision/bt/src/refree_subscriber_node.cpp:129-130",
+      "removed_lines": [
+        "    factory.registerNodeType<PointInQuadrilateralCondition>(",
+        "        \"PointInQuadrilateral\");"
+      ],
+      "symptom": "compiling bt fails with 'PointInQuadrilateralCondition was not declared in this scope' / 'template argument 1 is invalid' at refree_subscriber_node.cpp:129, aborting the bt package build (recorded as the Task 5 external_blocker that remained after Task 19 unblocked interfaces).",
+      "verification": "grep -rn 'class PointInQuadrilateralCondition|struct PointInQuadrilateralCondition' over the whole repo (excluding build/install/log) returns no match; the only reference to the token is the registration call itself. No header among decision/bt/include/*.hpp (behavior_node.hpp, bt_node.hpp, attack_rune_nodes.hpp, cruiser_node.hpp, guard_with_attack_node.hpp, thread_node.hpp, color_info_map.hpp) declares or includes it."
+    },
+    "active_xml_proof": {
+      "scope": "decision/bt/config/xml/*.xml (47 files; the config DIRECTORY is installed verbatim via CMakeLists.txt:104 install(DIRECTORY launch config)).",
+      "raw_occurrences": "grep -rln 'PointInQuadrilateral' decision/bt/config/xml/ returns exactly one file: RM_2.xml (line 42).",
+      "comment_placement": "RM_2.xml: the <PointInQuadrilateral> token at line 42 sits inside the XML comment block opened at line 41 ('<!-- <Sequence>') and closed at line 60 ('</Sequence> -->'). Line 40 ('<!-- <Fallback>   -->') is a separate self-contained single-line comment.",
+      "after_comment_removal": "Applying the standard-library regex re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL) to every config XML yields ZERO files containing an active '<PointInQuadrilateral' start-tag. The node is therefore never resolved against the factory registry at runtime."
+    }
+  },
+  "red": {
+    "command": "python3 -m unittest scripts.tests.test_bt_point_in_quadrilateral_contract -v",
+    "exit_code": 1,
+    "tests_run": 5,
+    "failures": 1,
+    "errors": 0,
+    "failing_test": "test_no_bt_source_registers_point_in_quadrilateral_condition: AssertionError offender list ['decision/bt/src/refree_subscriber_node.cpp'] != [] (registration present before the edit).",
+    "passing_on_broken_source": [
+      "test_point_in_quadrilateral_condition_not_declared_in_bt_package (proves no class definition exists)",
+      "test_no_active_point_in_quadrilateral_element_in_installed_xml (proves no active XML element)",
+      "test_rm2_occurrence_is_commented_not_active (pins the RM_2 comment)",
+      "test_comment_stripper_distinguishes_active_from_commented (helper self-test)"
+    ],
+    "note": "Exactly the registration guard fails; the four XML/declaration guards pass on the broken source, isolating the regression to the single dead registration token."
+  },
+  "green": {
+    "direct_test_command": "python3 -m unittest scripts.tests.test_bt_point_in_quadrilateral_contract -v",
+    "direct_test_result": "Ran 5 tests ... OK (run twice; identical).",
+    "full_suite_command": "python3 -m unittest discover -s scripts/tests -p 'test_*.py'",
+    "full_suite_result": "Ran 60 tests ... OK (run twice; identical). No regression in any pre-existing contract test.",
+    "bytecode_hygiene": "python3 -m compileall -q scripts/tests -> exit 0 (no stale bytecode; pycache removed before commit)."
+  },
+  "build": {
+    "command": "source /opt/ros/jazzy/setup.bash && colcon build --symlink-install --packages-select interfaces serial_interfaces bt",
+    "result": "Summary: 3 packages finished [41.8s]. Finished <<< bt [28.3s].",
+    "stderr": "bt emitted warnings only: [-Wunused-result] on blackboard->get() in attack_rune_nodes.hpp:161 and bt_node.hpp:126, and [-Wdeprecated-declarations] on blackboard->getAny() in bt_node.hpp:216. All are PRE-EXISTING warnings in headers NOT touched by this task. No 'PointInQuadrilateralCondition not declared' error; the blocker is gone.",
+    "artifact": "install/bt/lib/bt/decision_node -> build/bt/decision_node (symlink under --symlink-install); install/bt/share/bt/config/xml/RM_2.xml installed."
+  },
+  "manual_qa": {
+    "surface": "ros2 run bt decision_node (live ROS 2 jazzy process, no robot devices/motion required).",
+    "factory_stage": "[INFO] [refree_sub]: 行为树节点登记成功 ('BT nodes registered successfully') — refree_subscriber_node.cpp:135 logs AFTER the full factory.registerNodeType block completes. This stage previously could not be reached because the package did not compile. Registration stage confirmed passing.",
+    "later_boundary_a": "createTreeFromFile (refree_subscriber_node.cpp:136) throws BT::RuntimeError XML_ERROR_FILE_NOT_FOUND for the DEFAULT xml_config_path value 'src/decision/bt/config/xml/RMUC_test3.xml'. The 'src/' prefix does not match this worktree's layout (actual path is decision/bt/config/xml/RMUC_test3.xml). This is a runtime-config default-path issue, not a factory registration or build issue, and is outside Task 20 scope.",
+    "later_boundary_b": "With a valid installed XML supplied (install/bt/share/bt/config/xml/RM_2.xml), the node reaches registration success and proceeds to parse the tree; it then throws BT::RuntimeError 'a port with name [is_auto_aim] is found in the XML (<AutoAimManager>, line 20) but not in the providedPorts() of its registered node type.' This is a pre-existing AutoAimManager port-registration mismatch in RM_2.xml, unrelated to PointInQuadrilateral. Crucially, the commented <PointInQuadrilateral> block (RM_2.xml:41-60) is never reached/evaluated by the parser — confirming comment-stripping correctness at runtime.",
+    "conclusion": "The factory registration stage no longer fails; the task scope is satisfied. The two later boundaries are separate runtime-config / port-schema issues."
+  },
+  "probes": {
+    "malformed_xml": "The regression test operates on raw text (regex comment-strip), not ElementTree, so legacy config files that are not well-formed XML do not cause false failures.",
+    "commented_vs_active": "Covered by test_comment_stripper_distinguishes_active_from_commented (single-line and multi-line comments) and test_rm2_occurrence_is_commented_not_active (the real RM_2 block).",
+    "stale_build": "Fresh colcon build from a clean worktree (no pre-existing build/install/log); result reproduced the registration success. No stale artifacts.",
+    "dirty_worktree": "Pre-commit git status showed build/install/log gitignored; scripts/**/__pycache__ untracked byproducts removed before commit. Final commit contains exactly 2 files.",
+    "misleading_success": "bt build warnings (unused-result, deprecated) were inspected and confirmed unrelated to the change; they are not errors and do not indicate a PointInQuadrilateral regression.",
+    "flaky_tests": "Direct test and full suite each run twice with identical OK results; no time/order dependence (pure text-file assertions)."
+  },
+  "commit": {
+    "commit_style": "English PLAIN, Title Case, no period, Sisyphus attribution (matches Task 19 convention).",
+    "files": [
+      "decision/bt/src/refree_subscriber_node.cpp",
+      "scripts/tests/test_bt_point_in_quadrilateral_contract.py"
+    ],
+    "split_rationale": "Implementation (remove the dead registration) + its direct regression test in one atomic commit. Two files, satisfying the file-count rule: the test asserts exactly the registration removal and would fail if the dead registration returns."
+  },
+  "observations": [
+    "decision/bt/src/refree_subscriber_node.cpp:21 default xml_config_path 'src/decision/bt/config/xml/RMUC_test3.xml' does not match this worktree's layout (no src/ root); it aborts at createTreeFromFile when run via ros2 run without an explicit -p xml_config_path override. Separate runtime-config issue.",
+    "RM_2.xml:20 <AutoAimManager is_auto_aim=...> uses port 'is_auto_aim' that AutoAimManagerNode::providedPorts() does not declare; the tree fails to build from RM_2.xml at runtime. Separate node-port-schema issue.",
+    "attack_rune_nodes.hpp:161, bt_node.hpp:126 and bt_node.hpp:216 emit -Wunused-result / -Wdeprecated-declarations warnings under BehaviorTree.CPP v4 (jazzy). Pre-existing, unrelated to this task; left untouched per scope discipline."
+  ],
+  "done_claim": "Task 20 COMPLETE: the dead undefined PointInQuadrilateralCondition registration is removed from decision/bt/src/refree_subscriber_node.cpp (exact 2-line deletion, no other change), a direct standard-library regression test (scripts/tests/test_bt_point_in_quadrilateral_contract.py) proves no source registers the symbol and no installed XML carries an active <PointInQuadrilateral> element (red-first, then green twice; full 60-test suite green twice), colcon build --packages-select interfaces serial_interfaces bt finishes all three packages with the bt blocker eliminated, and decision_node reaches the 'BT nodes registered' stage at runtime. One atomic commit (cpp + test) with PLAIN message + Sisyphus attribution pushed to mendy/feat/hardware-adaptation-dual-lio. No speculative class implemented; no other BT/message/launch logic changed. Later runtime boundaries (default xml_config_path src/ prefix; AutoAimManager is_auto_aim port mismatch in RM_2.xml) are separate pre-existing issues outside Task 20 scope and reported here for follow-up."
+}

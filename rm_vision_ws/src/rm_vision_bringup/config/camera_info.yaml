@@ -1,0 +1,84 @@
+# image_width: 1440
+# image_height: 1080
+# camera_name: narrow_stereo
+# camera_matrix:
+#   rows: 3
+#   cols: 3
+#   data: [1774.223036, 0.000000, 740.431218,
+#         0.000000, 1772.694834, 569.488977,
+#         0.000000, 0.000000, 1.000000]
+# distortion_model: plumb_bob
+# distortion_coefficients:
+#   rows: 1
+#   cols: 5
+#   data: [-0.134265, 0.143253, 0.002130, -0.000347, 0.000000]
+# rectification_matrix:
+#   rows: 3
+#   cols: 3
+#   data: [1.000000, 0.000000, 0.000000,
+#         0.000000, 1.000000, 0.000000,
+#         0.000000, 0.000000, 1.000000]
+# projection_matrix:
+#   rows: 3
+#   cols: 4
+#   data: [1739.616455, 0.000000, 740.206293, 0.000000,
+#         0.000000, 1750.185425, 570.672600, 0.000000,
+#         0.000000, 0.000000, 1.000000, 0.000000]
+
+
+#8mm
+image_width: 1440
+image_height: 1080
+camera_name: narrow_stereo
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [2430.28575,    0.     ,  749.5614 ,
+            0.     , 2431.0286 ,  554.57439,
+            0.     ,    0.     ,    1.     ]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.071367, 0.133634, -0.000746, 0.000536, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0.,
+         0., 1., 0.,
+         0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [2415.6604 ,    0.     ,  749.64211,    0.     ,
+            0.     , 2420.96924,  553.87375,    0.     ,
+            0.     ,    0.     ,    1.     ,    0.     ]
+
+
+
+# image_width: 1440
+# image_height: 1024
+# camera_name: narrow_stereo
+# camera_matrix:
+#   rows: 3
+#   cols: 3
+#   data: [2120.00407,    0.     ,  894.70205,
+#             0.     , 2073.41563,  525.54263,
+#             0.     ,    0.     ,    1.     ]
+# distortion_model: plumb_bob
+# distortion_coefficients:
+#   rows: 1
+#   cols: 5
+#   data: [-0.082605, 0.077176, -0.004176, 0.020191, 0.000000]
+# rectification_matrix:
+#   rows: 3
+#   cols: 3
+#   data: [1., 0., 0.,
+#          0., 1., 0.,
+#          0., 0., 1.]
+# projection_matrix:
+#   rows: 3
+#   cols: 4
+#   data: [2075.64014,    0.     ,  912.08413,    0.     ,
+#             0.     , 2073.97485,  522.98218,    0.     ,
+#             0.     ,    0.     ,    1.     ,    0.     ]

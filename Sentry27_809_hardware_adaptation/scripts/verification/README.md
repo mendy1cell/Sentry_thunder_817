@@ -1,0 +1,39 @@
+# 验证工具
+
+回放分析、验收门禁与五个运行时冒烟脚本。全部从工作区根目录执行。
+
+## 回放与验收
+
+```bash
+scripts/verification/verify_replay.sh <bag> --backend super_lio
+scripts/verification/verify_acceptance.sh <bag> \
+  --expect-dynamic --backend super_lio --max-command-speed 2.4
+```
+
+报告含：backend 标签、里程计接收间隔 timing、里程计 (frame→child) 对、
+命令安全统计（非有限数/峰值/跳变）。坏 bag/坏报告干净拒绝（exit 2）。
+
+## 运行时门禁（提交前一键全跑）
+
+```bash
+python3 scripts/smoke_super_lio_backend.py    # Super-LIO 归一契约
+python3 scripts/smoke_small_point_lio.py      # Small Point LIO 归一契约
+python3 scripts/smoke_lio_selector.py         # 后端互斥选择器
+python3 scripts/smoke_shinji.py               # 全局重定位节点
+python3 scripts/smoke_modes.py                # 六模式图
+python3 scripts/smoke_relocalization.py       # 冷启动四值 + QoS/TF 所有权
+```
+
+## 静态契约
+
+```bash
+python3 scripts/runtime_contract_validation.py
+python3 scripts/validate_mcu_protocol.py --check-doc
+python3 scripts/validate_lio_imports.py --live
+python3 scripts/validate_small_point_lio_imports.py --live
+python3 scripts/validate_shinji_imports.py --live
+python3 scripts/validate_relocalization_imports.py --live
+python3 scripts/audit_plan_evidence.py
+```
+
+详见 `STARTUP.md` 第 4 节。

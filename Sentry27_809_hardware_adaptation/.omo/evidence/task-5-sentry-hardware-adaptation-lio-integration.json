@@ -1,0 +1,140 @@
+{
+  "task": 5,
+  "status": "VERIFIED_DELIVERED",
+  "summary": "Removed three verified HERO machine-specific build/startup blockers from decision/bt and guarded them with a standard-library contract test. The bt source change compiles error-free in the ROS2 Jazzy toolchain; the contract test and full standard-library suite pass; runtime fail-closed behavior was exercised manually.",
+  "baseline": {
+    "head": "5c7ad7ac06353d8a2b9f635c053f6e7693cb8d76",
+    "blocker_1_dead_include": {
+      "file": "decision/bt/include/thread_node.hpp:23",
+      "line": "#include \"feasibility_calculate_node.hpp\"",
+      "verification": "feasibility_calculate_node* does not exist anywhere in the repo (rg empty); no C++ symbol it would provide is referenced; the include is a hard compile failure for decision_node. FeasibilityCalculate/NavPathFeasibility references are BT XML node tags in config/xml only and are not registered in any header, so removing the include cannot affect registered nodes."
+    },
+    "blocker_2_hero_include_dir": {
+      "file": "decision/bt/CMakeLists.txt:28",
+      "line": "/home/dji/projects/hero2025_sentinel_ws/src/serial/boost_asio/include",
+      "verification": "Path does not exist on this machine (ls exit 2). No source includes a boost/asio header (rg for boost/asio|boost_asio|serial_port found only this CMake line and the commented find_package). serial_interfaces is the real serial dependency and is present in the workspace."
+    },
+    "blocker_3_color_map_defaults": {
+      "file": "decision/bt/include/thread_node.hpp:653-654",
+      "lines": "declare_parameter color_map_yaml_path/color_map_path defaulting to /home/z/Downloads/read/contour_mapfast_lio_latest_map_contour.{yaml,pgm}",
+      "verification": "No fail-closed guard existed before ColorMapModel construction; on a non-HERO machine the files are absent and ColorMapModel silently leaves color_map_ null (later GetColorMapInfo would dereference null)."
+    },
+    "task16_evidence_only": {
+      "file": "planning/hero2025_nav_bringup/launch/bringup_launch.py",
+      "observation": "No slam/localization/lio/nav2/map_server/amcl references (rg empty). Recorded as evidence for Task16 scope; NOT modified by Task 5.",
+      "action": "record only"
+    }
+  },
+  "red": {
+    "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task5-red-cache python3 -m unittest scripts.tests.test_bt_build_blockers -v",
+    "exit_code": 1,
+    "tests_run": 7,
+    "failures": 6,
+    "passes_before_fix": 1,
+    "note": "6 of 7 tests failed on the unmodified code (the 7th, test_feasibility_calculate_header_does_not_exist_in_repo, passed because the file is genuinely absent). All three blockers were detected."
+  },
+  "green": {
+    "targeted_unittest": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task5-green2-a python3 -m unittest scripts.tests.test_bt_build_blockers -v",
+      "exit_code": 0,
+      "tests_run": 7
+    },
+    "repeat_unittest": {
+      "commands": [
+        "PYTHONPYCACHEPREFIX=/tmp/opencode/task5-green2-b python3 -m unittest scripts.tests.test_bt_build_blockers -v"
+      ],
+      "exit_codes": [0],
+      "tests_each": 7
+    },
+    "full_standard_library_suite": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task5-suite-cache python3 -m unittest discover -s scripts/tests -v",
+      "exit_code": 0,
+      "tests_run": 45
+    },
+    "compile": {
+      "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task5-compile2-cache python3 -m compileall -q scripts/tests/test_bt_build_blockers.py",
+      "exit_code": 0
+    },
+    "cpp_toolchain_compile_evidence": {
+      "method": "Throwaway build: temporarily added interfaces/interfaces/msg/Target.msg (minimal) to make the pre-existing-defective interfaces package buildable, then colcon build --packages-select bt against ROS2 Jazzy.",
+      "result": "bt decision_node TU compiled with ZERO errors in the changed regions (no feasibility_calculate_node.hpp error, no color_map/ColorMapModel/stdexcept error). The only bt compile error was PointInQuadrilateralCondition not declared (refree_subscriber_node.cpp:129), a separate pre-existing undefined-symbol defect (see external_blockers).",
+      "reverted": "All throwaway changes reverted; git status shows only the three intended files."
+    }
+  },
+  "manual": {
+    "method": "Built decision_node via the throwaway-target workaround with AdjustPositions temporarily uncommented, then ran the binary with ROS2 params.",
+    "missing_params": {
+      "command": "decision_node (no color_map params; defaults now empty)",
+      "exit_code": 134,
+      "assertions": [
+        "nonzero exit (SIGABRT via std::terminate after the uncaught runtime_error)",
+        "[FATAL] message: 'Required color map parameters are not set: provide color_map_yaml_path and color_map_path.'",
+        "what(): 'color_map_yaml_path and color_map_path must be provided'"
+      ],
+      "result": "PASS"
+    },
+    "valid_params": {
+      "command": "decision_node --ros-args -p color_map_path:=/tmp/.../map.pgm -p color_map_yaml_path:=/tmp/.../map.yaml (synthetic minimal valid map)",
+      "assertions": [
+        "color-map gate did NOT fire (no color_map FATAL, no color_map runtime_error)",
+        "'位置判定器已创建' logged -> AdjustPositions constructor completed past the guard and constructed ColorMapModel"
+      ],
+      "later_failure": "Exited 134 on a subsequent, unrelated error: XML_ERROR_FILE_NOT_FOUND for the default relative xml_config_path (src/decision/bt/config/xml/RMUC_test3.xml). This is a separate pre-existing default and is out of Task 5 scope.",
+      "result": "PASS (gate verified; later failure documented)"
+    }
+  },
+  "external_blockers": {
+    "note": "Two pre-existing defects in the HERO base prevent a clean end-to-end `colcon build --packages-select interfaces bt` without throwaway workarounds. Neither is a HERO machine-specific blocker and neither is in Task 5 scope; both are documented for follow-up.",
+    "blocker_a_interfaces_undefined_target": {
+      "package": "interfaces",
+      "root_cause": "interfaces/interfaces/msg/TrackerOutput.msg and interfaces/interfaces/msg/Gimbaldecision.msg declare 'Target[] targets' but no Target.msg exists in the package (confirmed: never existed in git history; broken reference present on mendy/feat/hardware-adaptation-dual-lio HEAD too).",
+      "symptom": "rosidl_generator_type_description raises FileNotFoundError on interfaces/msg/Target.json during `colcon build --packages-select interfaces`; interfaces fails, which transitively aborts serial_interfaces and blocks bt.",
+      "scope": "Not Task 5 (different package; not machine-specific)."
+    },
+    "blocker_b_bt_point_in_quadrilateral": {
+      "package": "bt",
+      "root_cause": "decision/bt/src/refree_subscriber_node.cpp:129 registers factory.registerNodeType<PointInQuadrilateralCondition>(\"PointInQuadrilateral\") but PointInQuadrilateralCondition is not declared/included anywhere.",
+      "symptom": "'PointInQuadrilateralCondition was not declared in this scope' / 'template argument 1 is invalid'.",
+      "scope": "Not Task 5 (pre-existing undefined symbol; not one of the three named HERO blockers; src/refree_subscriber_node.cpp untouched by this task)."
+    }
+  },
+  "adversarial": {
+    "stale_state": "PASS: clean worktree at start; throwaway build/test artifacts reverted; final git status shows only the 3 intended files.",
+    "dirty_worktree": "PASS: all temporary verification edits (Target.msg, interfaces CMakeLists, refree_subscriber_node.cpp uncomment/comment) reverted via git checkout; build/install/log removed.",
+    "misleading_success": "PASS: missing-params case asserted nonzero exit AND presence of the param names in the message AND absence of the gate on the valid-params case; contract test asserts the negative (blockers absent), not a tautology.",
+    "flaky": "PASS: contract test passed in two independent runs with separate bytecode caches.",
+    "machine_specific_values": "PASS: thread_node.hpp and decision/bt CMakeLists contain no /home/dji or /home/z path after the fix (contract test enforces)."
+  },
+  "diagnostics": {
+    "lsp_status": "UNAVAILABLE (worktree outside request-root LSP boundary; no C++/Python LSP configured for the worktree)",
+    "substitute_checks": ["standard-library unittest", "compileall", "colcon build against ROS2 Jazzy (throwaway-target workaround)", "manual runtime binary invocation"]
+  },
+  "cleanup": {
+    "throwaway_target_msg_removed": true,
+    "throwaway_source_reverts": "refree_subscriber_node.cpp and interfaces CMakeLists restored via git checkout",
+    "build_install_log_removed": true,
+    "git_diff_check": "CLEAN",
+    "external_pycache": "/tmp/opencode/* (outside worktree, not committed)"
+  },
+  "git": {
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "remote": "mendy",
+    "commit_style": "English PLAIN, Title Case, no period, Sisyphus attribution",
+    "commits": [
+      {"sha": "49d4f72", "subject": "Remove HERO machine-specific build blockers from decision/bt", "files": ["decision/bt/CMakeLists.txt", "decision/bt/include/thread_node.hpp"]},
+      {"sha": "76a1d20", "subject": "Guard decision/bt build blockers with a contract test", "files": ["scripts/tests/test_bt_build_blockers.py"]}
+    ],
+    "split_rationale": "Directory-based: decision/bt source fix in commit 1; the standard-library contract test (separate scripts/tests module) in commit 2. Matches the repo convention of separating validation commits (cf. task-4 history).",
+    "push": "git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=12 push mendy feat/hardware-adaptation-dual-lio",
+    "push_result": "DELIVERED on attempt 1 (5c7ad7a..76a1d20). origin never touched.",
+    "local_head": "76a1d202de5cef539d960c353200d8a98e1d67c4",
+    "remote_head": "76a1d202de5cef539d960c353200d8a98e1d67c4",
+    "ahead_behind": "0 0",
+    "clean_worktree": true
+  },
+  "observations": [
+    "color_info_map.hpp:115 still hardcodes cv::imwrite(\"/home/z/Downloads/read/s.png\", ...) as a debug write. It is a HERO home path but is a runtime debug output, not a build blocker or a startup default, so it is out of Task 5's three named blockers. Left untouched.",
+    "decision/bt/CMakeLists.txt:11 retains a commented '# find_package(boost_asio REQUIRED)'. Harmless dead comment; not a machine-specific path; left untouched.",
+    "AdjustPositions (the color-map path) is commented out at refree_subscriber_node.cpp:111-112 in current main, so the color-map gate is only exercised when that class is constructed. The gate is correct and fail-closed whenever it is constructed."
+  ]
+}

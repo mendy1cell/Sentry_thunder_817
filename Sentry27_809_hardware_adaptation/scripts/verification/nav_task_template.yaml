@@ -1,0 +1,46 @@
+# Adapted from tools/verification/nav_task_template.yaml in sentry_526night
+# (superlio), source SHA f7997ba6f686869810d1fec0e13cf92ede226f88.
+
+task_type: replay_regression
+bag: /absolute/path/to/bag_dir
+report_dir: reports/replay
+
+topics:
+  odometry: /localization/odometry
+  cloud: /localization/cloud_registered
+  control: /control/nav_cmd_vel
+
+analysis:
+  nonzero_epsilon: 0.0001
+
+goal_behavior:
+  - describe the intended behavior on this replay
+
+must_not_regress:
+  - list the behaviors that must still hold
+
+acceptance_criteria:
+  - verify_acceptance must pass
+  - list extra thresholds or required topics
+
+known_symptoms:
+  - describe the observed failure mode
+
+preferred_verification_layers:
+  - pure_test
+  - module_load
+  - launch_check
+  - replay_acceptance
+
+constraints:
+  - do not refactor unrelated code
+  - write the failing verification before implementation
+  - run offline checks before robot confirmation
+
+response_contract:
+  - write the task card first
+  - show the failing verification to add or run
+  - make the minimal code change
+  - report verification commands
+  - report the generated replay report path
+  - say whether robot confirmation is still needed

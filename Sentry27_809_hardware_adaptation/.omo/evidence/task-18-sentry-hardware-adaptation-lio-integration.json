@@ -1,0 +1,38 @@
+{
+  "task": 18,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "BLOCKED_ON_HARDWARE_FACTS",
+  "done_claim": "BLOCKED (documented procedure delivered)",
+  "scope": {
+    "docs": [
+      "docs/deployment/sentry27-bringup.md",
+      "docs/deployment/rollback.md"
+    ],
+    "tests": "scripts/tests/test_deployment_docs.py"
+  },
+  "blocked_items": [
+    "firmware.version",
+    "serial.stable_symlink + serial_number/VID/PID inventory",
+    "serial.data_bits",
+    "chassis.watchdog_timeout",
+    "time_sync.method/status",
+    "cameras[0].serial_number + dynamic gimbal extrinsic",
+    "sentry27.yaml configured:true (deliberately false until the above exist)"
+  ],
+  "delivered": {
+    "bounded_smoke_procedure": "preflight graph/profile/TF/clock/device gates, wheels-unloaded 60 s bounded run, watchdog zero verification, explicit stop, one backend at a time, final zero, log/bag collection",
+    "rollback_workflow": "reverse dependency revert order, baseline d96408c restore, mendy branch preservation, no force-push / read-only origin, runtime return to disabled/no-motion default",
+    "doc_contract": "6 tests enforce the BLOCKED marker, the exact unresolved set, the bounded procedure steps, the reverse revert order, safety invariants, and history-rewrite prohibitions"
+  },
+  "verification": {
+    "doc_tests": "6 tests OK",
+    "broad_scripts_suite": "193 collected: 191 passed, 2 skipped"
+  },
+  "honest_bounds": [
+    "no physical smoke has run: no validated target hardware, firmware evidence, calibration, network access, or recorded bags exist in this environment",
+    "production remains fail-closed: hardware_smoke rejects the incomplete profile before any device open (proven in Task 16)"
+  ],
+  "cleanup": {
+    "worktree": "clean after commits"
+  }
+}

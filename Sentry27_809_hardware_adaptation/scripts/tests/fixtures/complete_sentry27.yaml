@@ -1,0 +1,143 @@
+schema_version: 1
+profile_version: "1.0.0-test"
+configured: true
+evidence_policy:
+  volatile_max_age_days: 7
+  calibration_max_age_days: 365
+  static_document_max_age_days: 3650
+
+firmware:
+  version:
+    value: "fw-2.4.1"
+    source: firmware_manifest
+    evidence: &static_evidence
+      path: "__EVIDENCE_PATH__"
+      sha256: "__EVIDENCE_SHA256__"
+      source_date: "__SOURCE_DATE__"
+      evidence_kind: static_document
+  protocol_version:
+    value: "protocol-v3"
+    source: protocol_specification
+    evidence: *static_evidence
+
+serial:
+  stable_symlink:
+    value: "/dev/serial/by-id/usb-Synthetic_MCU_TEST001-if00"
+    source: udev_inventory
+    evidence: &volatile_evidence
+      path: "__EVIDENCE_PATH__"
+      sha256: "__EVIDENCE_SHA256__"
+      collected_at: "__COLLECTED_AT__"
+      evidence_kind: volatile_observation
+  vid: {value: "1234", source: udev_inventory, evidence: *volatile_evidence}
+  pid: {value: "5678", source: udev_inventory, evidence: *volatile_evidence}
+  serial_number: {value: "TEST001", source: udev_inventory, evidence: *volatile_evidence}
+  baud_rate: {value: 460800, source: firmware_manifest, evidence: *static_evidence}
+  data_bits: {value: 8, source: protocol_specification, evidence: *static_evidence}
+  parity: {value: "none", source: protocol_specification, evidence: *static_evidence}
+  stop_bits: {value: 1, source: protocol_specification, evidence: *static_evidence}
+
+lidar:
+  model: {value: "Synthetic-LiDAR", source: device_query, evidence: *volatile_evidence}
+  serial_number: {value: "LIDAR-TEST-001", source: device_query, evidence: *volatile_evidence}
+  ip: {value: "198.51.100.20", source: device_query, evidence: *volatile_evidence}
+  host_ip: {value: "198.51.100.10", source: network_inventory, evidence: *volatile_evidence}
+  ports:
+    command: {value: 56100, source: protocol_specification, evidence: *static_evidence}
+    push: {value: 56200, source: protocol_specification, evidence: *static_evidence}
+    point: {value: 56300, source: protocol_specification, evidence: *static_evidence}
+    imu: {value: 56400, source: protocol_specification, evidence: *static_evidence}
+    log: {value: 56500, source: protocol_specification, evidence: *static_evidence}
+  topic: "/sensors/lidar"
+
+imu:
+  topic: "/sensors/imu"
+  accelerometer_units: {value: "m/s^2", source: device_datasheet, evidence: *static_evidence}
+  gyroscope_units: {value: "rad/s", source: device_datasheet, evidence: *static_evidence}
+  time_source: {value: "lidar_hardware_clock", source: device_query, evidence: *volatile_evidence}
+
+cameras:
+  - name: "front"
+    frame: "camera_front"
+    serial_number: {value: "CAM-TEST-001", source: device_query, evidence: *volatile_evidence}
+
+time_sync:
+  method: {value: "ptp", source: time_service, evidence: *volatile_evidence}
+  status: {value: "synchronized", source: time_service, evidence: *volatile_evidence}
+
+topics:
+  lidar:
+    name: "/sensors/lidar"
+    type: "sensor_msgs/msg/PointCloud2"
+    qos: {reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 1}
+  imu:
+    name: "/sensors/imu"
+    type: "sensor_msgs/msg/Imu"
+    qos: {reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 10}
+  odometry:
+    name: "/localization/odometry"
+    type: "nav_msgs/msg/Odometry"
+    qos: {reliability: "reliable", durability: "volatile", history: "keep_last", depth: 10}
+  cloud_registered:
+    name: "/localization/cloud_registered"
+    type: "sensor_msgs/msg/PointCloud2"
+    qos: {reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 1}
+  nav_command:
+    name: "/control/nav_cmd_vel"
+    type: "geometry_msgs/msg/Twist"
+    qos: {reliability: "reliable", durability: "volatile", history: "keep_last", depth: 10}
+  chassis_command:
+    name: "/control/chassis_cmd_vel"
+    type: "geometry_msgs/msg/Twist"
+    qos: {reliability: "reliable", durability: "volatile", history: "keep_last", depth: 10}
+
+frames:
+  map: "map"
+  base: "base_link"
+  lidar: "lidar_link"
+  imu: "imu_link"
+  cameras: ["camera_front"]
+
+transforms:
+  lidar_to_base:
+    parent: "base_link"
+    child: "lidar_link"
+    matrix:
+      - [1.0, 0.0, 0.0, 0.12]
+      - [0.0, 1.0, 0.0, 0.01]
+      - [0.0, 0.0, 1.0, 0.22]
+      - [0.0, 0.0, 0.0, 1.0]
+    identity_measured: false
+    source: calibration_run
+    evidence: &calibration_evidence
+      path: "__EVIDENCE_PATH__"
+      sha256: "__EVIDENCE_SHA256__"
+      collected_at: "__COLLECTED_AT__"
+      evidence_kind: calibration_record
+  imu_to_base:
+    parent: "base_link"
+    child: "imu_link"
+    matrix:
+      - [1.0, 0.0, 0.0, 0.02]
+      - [0.0, 1.0, 0.0, 0.01]
+      - [0.0, 0.0, 1.0, 0.10]
+      - [0.0, 0.0, 0.0, 1.0]
+    identity_measured: false
+    source: calibration_run
+    evidence: *calibration_evidence
+  cameras:
+    - parent: "base_link"
+      child: "camera_front"
+      matrix:
+        - [1.0, 0.0, 0.0, 0.18]
+        - [0.0, 1.0, 0.0, 0.00]
+        - [0.0, 0.0, 1.0, 0.30]
+        - [0.0, 0.0, 0.0, 1.0]
+      identity_measured: false
+      source: calibration_run
+      evidence: *calibration_evidence
+
+chassis:
+  max_linear_speed: {value: 1.5, source: chassis_test, evidence: *calibration_evidence}
+  max_angular_speed: {value: 2.0, source: chassis_test, evidence: *calibration_evidence}
+  watchdog_timeout: {value: 0.2, source: safety_analysis, evidence: *static_evidence}

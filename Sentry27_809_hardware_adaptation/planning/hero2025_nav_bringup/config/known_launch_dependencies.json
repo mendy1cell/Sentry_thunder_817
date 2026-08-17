@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "description": "Known defects: launch files referenced by bringup_launch.py that do not exist in this source tree. Task 16 replaces the current localization chain and must update or remove this record.",
+  "source": "planning/hero2025_nav_bringup/launch/bringup_launch.py",
+  "known_missing": [
+    {
+      "path": "planning/hero2025_nav_bringup/launch/slam_launch.py",
+      "status": "known_missing",
+      "owner": "Task 16",
+      "rationale": "bringup_launch.py includes slam_launch.py via os.path.join(launch_dir, 'slam_launch.py') when the 'slam' argument is enabled, but the file is absent from the HERO base source. The SLAM include path is dangling until Task 16 assembles the approved LIO selector chain.",
+      "removal_criterion": "Remove this entry when Task 16 lands a launch file at this exact path or when bringup_launch.py stops referencing slam_launch.py; the contract test then requires the entry to be gone."
+    },
+    {
+      "path": "planning/hero2025_nav_bringup/launch/localization_launch.py",
+      "status": "known_missing",
+      "owner": "Task 16",
+      "rationale": "bringup_launch.py includes localization_launch.py via os.path.join(launch_dir, 'localization_launch.py') when the 'slam' argument is disabled, but the file is absent from the HERO base source. The localization include path is dangling until Task 16 replaces the chain with the LIO backend selector.",
+      "removal_criterion": "Remove this entry when Task 16 lands a launch file at this exact path or when bringup_launch.py stops referencing localization_launch.py; the contract test then requires the entry to be gone."
+    }
+  ]
+}

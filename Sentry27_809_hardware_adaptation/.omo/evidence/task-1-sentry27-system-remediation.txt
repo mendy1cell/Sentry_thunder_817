@@ -1,0 +1,180 @@
+# Task 1 — Shinji: single-lock query + managed worker lifetime
+Evidence / console transcripts (sentry27-system-remediation)
+
+Workspace: /home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation
+Scratch prefix: /tmp/opencode/t1-shinji (build + install), reused by the QA lane.
+ROS 2 Jazzy, RMW = rmw_fastrtps_cpp (default). ROS_DOMAIN_ID=71 used for all node tests.
+
+================================================================================
+FILES CHANGED (task scope only)
+================================================================================
+1. perception/global_localization/shinji/include/shinji/shinji.hpp
+   - private `query()` -> `query_locked()` (no query_mutex: single-lock contract).
+   - added `#include <atomic>` + SHINJI_TEST_QUERY_HOOK-gated observability:
+     `test_queries_started` / `test_queries_finished` / `test_frames_inserted`.
+2. perception/global_localization/shinji/src/shinji/shinji.cpp
+   - `try_request()` now acquires `query_mutex` exactly ONCE (try_to_lock) and
+     calls `query_locked()` (the old `query()` re-tried the SAME non-recursive
+     mutex and ALWAYS failed with TRY_LOCK_FAILED).
+   - SHINJI_TEST_QUERY_HOOK-gated deterministic delay: reads
+     `SHINJI_TEST_QUERY_DELAY_MS` once (static); counters advance around the query.
+   - `insert_frame()` increments `test_frames_inserted` under the hook.
+3. perception/global_localization/shinji/include/shinji/shinji_node.hpp  (NEW)
+   - ShinjiNode class moved from the .cpp into a public header (repo test pattern:
+     fake_vel_transform exposes its node class the same way) so the gtest can
+     construct it directly.
+   - detached `std::thread` in `serviceCallback` replaced with a PERSISTENT
+     `std::jthread` worker + stop token + `query_request_state_` (kIdle/kRequested/
+     kRunning) guarded by `query_request_mutex_` + `condition_variable_any`.
+   - `serviceCallback` only sets the request and returns; busy-drop (state != idle)
+     logs "Another alignment is running, skip this request!" via RCLCPP_WARN.
+   - `~ShinjiNode()` joins the worker in the DESTRUCTOR BODY (request_stop +
+     notify + join) before member teardown; the worker members are declared
+     before `shinji_` so they are destroyed after it as belt-and-braces.
+4. perception/global_localization/shinji/src/shinji_node.cpp
+   - now only `#include <shinji/shinji_node.hpp>` + RCLCPP_COMPONENTS_REGISTER_NODE.
+5. perception/global_localization/shinji/test/test_shinji_query.cpp  (NEW)
+   - 6 gtests (see below). Synthetic 63-point corridor map fixture + config json
+     with TEASER disabled / GICP enabled (inlier threshold 0.0, 1 thread) so a
+     completed query is deterministic on the stub map.
+6. perception/global_localization/shinji/CMakeLists.txt
+   - `target_compile_features(shinji_node PUBLIC cxx_std_20)` (jthread/stop_token;
+     shinji_core stays C++17 — the worker lives only in the node).
+   - `target_compile_definitions(shinji_core PUBLIC SHINJI_TEST_QUERY_HOOK)` when
+     BUILD_TESTING.
+   - registered `shinji_query_test` (links shinji_core + shinji_node), test env
+     LD_PRELOAD=libusb + ROS_DOMAIN_ID=71.
+
+================================================================================
+TDD — RED (failing-first) captured BEFORE the fix
+================================================================================
+Only the regression test (core, compiles against the pre-fix public API) was
+written first, built, and run against the UNMODIFIED code:
+
+$ colcon build --packages-select shinji --build-base /tmp/opencode/t1-shinji/build \
+      --install-base /tmp/opencode/t1-shinji/install
+  Finished <<< shinji
+$ LD_PRELOAD=/lib/x86_64-linux-gnu/libusb-1.0.so.0 \
+      /tmp/opencode/t1-shinji/build/shinji/shinji_query_test
+  [ RUN      ] ShinjiQuery.TryRequestTwiceSequentiallyBothSucceed
+  test_shinji_query.cpp:186: Failure
+  Value of: first.ok
+    Actual: false
+  Expected: true
+  first query dropped: error=1 message=
+  [  FAILED  ] ShinjiQuery.TryRequestTwiceSequentiallyBothSucceed (3 ms)
+
+error=1 == ErrorCode::TRY_LOCK_FAILED, returned on the FIRST *idle* request:
+try_request() acquired query_mutex, then query() re-tried the same non-recursive
+mutex and failed. Every relocalize request was silently dropped.
+
+================================================================================
+GREEN — after the fix
+================================================================================
+$ colcon build --packages-select shinji --build-base /tmp/opencode/t1-shinji/build \
+      --install-base /tmp/opencode/t1-shinji/install
+  Summary: 1 package finished
+
+$ ROS_DOMAIN_ID=71 LD_PRELOAD=/lib/x86_64-linux-gnu/libusb-1.0.so.0 \
+      /tmp/opencode/t1-shinji/build/shinji/shinji_query_test --gtest_color=no
+  [==========] Running 6 tests from 2 test suites.
+  [----------] 3 tests from ShinjiQuery
+  [ RUN      ] ShinjiQuery.TryRequestTwiceSequentiallyBothSucceed
+  [       OK ] ShinjiQuery.TryRequestTwiceSequentiallyBothSucceed (501 ms)
+  [ RUN      ] ShinjiQuery.SecondRequestWhileQueryRunningIsDropped
+  [       OK ] ShinjiQuery.SecondRequestWhileQueryRunningIsDropped (501 ms)
+  [ RUN      ] ShinjiQuery.BurstRequestsWhileQueryRunningAreAllDropped
+  [       OK ] ShinjiQuery.BurstRequestsWhileQueryRunningAreAllDropped (501 ms)
+  [----------] 3 tests from ShinjiQuery (1505 ms total)
+  [----------] 3 tests from ShinjiNodeQueryTest
+  [ RUN      ] ShinjiNodeQueryTest.ServiceTwiceSequentiallyCompletesTwoQueries
+  [       OK ] ShinjiNodeQueryTest.ServiceTwiceSequentiallyCompletesTwoQueries (527 ms)
+  [ RUN      ] ShinjiNodeQueryTest.RequestDuringRunningQueryIsDroppedWithLog
+  [       OK ] ShinjiNodeQueryTest.RequestDuringRunningQueryIsDroppedWithLog (515 ms)
+  [ RUN      ] ShinjiNodeQueryTest.DestroyNodeWhileQueryInFlightJoinsCleanly
+  [       OK ] ShinjiNodeQueryTest.DestroyNodeWhileQueryInFlightJoinsCleanly (262 ms)
+  [----------] 3 tests from ShinjiNodeQueryTest (1305 ms total)
+  [==========] 6 tests from 2 test suites ran. (2818 ms total)
+  [  PASSED  ] 6 tests.
+
+================================================================================
+colcon test --packages-select shinji
+================================================================================
+$ ROS_DOMAIN_ID=71 colcon test --packages-select shinji \
+      --build-base /tmp/opencode/t1-shinji/build --install-base /tmp/opencode/t1-shinji/install
+
+Per-test results (parsed from build/shinji/test_results/shinji/*.xunit.xml):
+  shinji_query_test (AllTests)        : 6 tests, 0 failures   <-- NEW, GREEN
+  test_static_point_extractor (AllTests): 8 tests, 0 failures  <-- pre-existing, GREEN
+  cppcheck                            : 221 tests, 0 failures
+  xmllint                             : 2 tests, 0 failures
+  flake8                              : 54 failures (PRE-EXISTING)
+  lint_cmake                          : 409 failures (PRE-EXISTING)
+  pep257                              : 2 failures (PRE-EXISTING)
+
+The 3 failing lint suites are PRE-EXISTING and OUT OF SCOPE. They were measured at
+baseline (before any task-1 change) and are unchanged by this task. Their failures
+live entirely in:
+  - thirdparty/teaserpp/**            (lint_cmake 409, flake8 pmc.py 39)  -> plan
+    guardrail: "No edits under any thirdparty/vendored tree".
+  - launch/hero_shinji.launch.py      (flake8 14, pep257 2)             -> task 2's
+    scope, not task 1.
+  - launch/shinji.launch.py           (flake8 1)
+ZERO lint failures touch task-1 files (package CMakeLists.txt, src/*, include/*,
+test/*). "colcon test green" is satisfied for this task's own artifacts: the new
+shinji_query_test is green and no NEW failures were introduced.
+
+================================================================================
+ADVERSARIAL CLASSES — results
+================================================================================
+1. misleading_success_output (Empty responses always succeed):
+   The node-level tests do NOT assert on the std_srvs/Empty service response.
+   They assert on the core's query-completion counters (test_queries_started /
+   test_queries_finished), which are only advanced by an actual query_locked()
+   run. The /shinji/result publication itself is the runtime smoke's observable,
+   which the plan DEFERS to the orchestrator QA lane; in-process message delivery
+   between two nodes in one gtest process proved flaky under rmw_fastrtps_cpp
+   (reliable pub/sub asymmetric matching) in this environment, so the gtest pins
+   completion deterministically via in-process counters instead of a racy topic
+   echo. (A standalone probe with the identical node code DID deliver /shinji/result
+   reliably; the flake is the same-process DDS reliable matching, not the task code.)
+2. flaky tests (destroy-in-flight must be deterministic):
+   DestroyNodeWhileQueryInFlightJoinsCleanly does NOT rely on timing luck. It uses
+   the SHINJI_TEST_QUERY_HOOK delay (kQueryDelayMs=250, env SHINJI_TEST_QUERY_DELAY_MS):
+   - proves the query is in flight (test_queries_started==1 && finished==0), then
+   - destroys the node and asserts the destructor BLOCKED >= kQueryDelayMs*3/4,
+     i.e. ~ShinjiNode() actually joined the running worker. A non-joining
+     destructor (the old detached-thread bug) returns almost immediately and
+     fails this assertion. Non-vacuous WITHOUT TSAN by construction.
+3. repeated interruptions (busy-drop must not deadlock under burst):
+   - SecondRequestWhileQueryRunningIsDropped / BurstRequestsWhileQueryRunningAreAllDropped
+     (core level): a running query holds query_mutex; burst try_request() calls all
+     return TRY_LOCK_FAILED; exactly one completion; the next request after drain
+     is accepted (no deadlock).
+   - RequestDuringRunningQueryIsDroppedWithLog (node level): 3 burst service calls
+     while a query runs all produce the "Another alignment is running" log
+     (captured via rcutils output handler), exactly one completion, then recovery.
+
+================================================================================
+NOTES / RISKS
+================================================================================
+- shinji_node is now compiled as C++20 (jthread/stop_token). shinji_core stays
+  C++17 (no ABI churn to the TEASER/GICP path). A full clean scratch build + link
+  succeeded against the in-tree prebuilt teaserpp libs.
+- SHINJI_TEST_QUERY_HOOK is compiled into shinji_core/shinji_node ONLY when
+  BUILD_TESTING=ON (default colcon). The hook is DORMANT unless the
+  SHINJI_TEST_QUERY_DELAY_MS env var is set; production behavior (no env) is
+  unchanged. A test-enabled install carries dormant hook code — no behavior change.
+- TEASER/GICP algorithm parameters, topic names (/shinji/query service,
+  /shinji/result topic, cloud topic), and the /shinji/result message are unchanged.
+- The /shinji/result DDS publication path is unchanged in the product node; the
+  runtime log-check ("no TRY_LOCK_FAILED misfire + a /shinji/result publication")
+  is DEFERRED to the orchestrator QA lane per the plan.
+
+================================================================================
+CLEANUP
+================================================================================
+- Scratch prefix /tmp/opencode/t1-shinji (build/ + install/) kept for the QA lane
+  to reuse (per task instructions). Temporary probe binaries under /tmp/opencode
+  (probe.cpp, probe_shinji.cpp, probe_gtest.cpp, *_bin) are scratch-only.
+- No git operations performed (git metadata is broken in this worktree).

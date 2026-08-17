@@ -1,0 +1,160 @@
+{
+  "schema": "sentry-hardware-adaptation-lio-integration/task-evidence",
+  "schema_version": 1,
+  "task": 1,
+  "title": "Establish task-owned worktree, immutable baselines, ignore rules, and evidence ledger",
+  "plan": "/home/ben/VSG/Sentry27_809_base_hero/.omo/plans/sentry-hardware-adaptation-lio-integration.md",
+  "worktree": "/home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation",
+  "branch": "feat/hardware-adaptation-dual-lio",
+  "status": "PASS",
+  "started_at": "2026-08-09T14:50:00Z",
+  "finished_at": "2026-08-09T14:56:00Z",
+  "baseline": {
+    "head_before": "d96408c3de28311585756b8d55f96549010c7285",
+    "status_before": "clean (git status --short empty)",
+    "remote_mendy": "https://github.com/mendy1cell/sentry27-dual-lio.git",
+    "remote_origin": "https://github.com/LiuJinBo1027/HERO_2026_Sentry_NAV.git",
+    "upstream_before": "none (unbranched/no tracking)"
+  },
+  "deliverables": {
+    "committed_file": ".gitignore",
+    "commit_sha": "2bf57a1",
+    "commit_subject": "Add repository hygiene rules",
+    "commit_style": "PLAIN (matches existing repo commit 'Initial commit: HERO 2026 ...'; no semantic prefix)",
+    "commit_footer": "Ultraworked with [Sisyphus](https://github.com/code-yeongyu/oh-my-openagent) + Co-authored-by: Sisyphus <clio-agent@sisyphuslabs.ai>",
+    "ignore_concerns": [".omo/", ".codegraph/", "build/", "install/", "log/", "*.db3", "*.mcap", "bags/", "reports/replay/"],
+    "ignored_evidence": ".omo/evidence/source-baselines.json (recorded but NOT committed; .omo/ is ignored)"
+  },
+  "commands_and_results": [
+    {
+      "cmd": "GIT_MASTER=1 git status --short (before edits)",
+      "result": "empty - clean",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git check-ignore (per-path baseline, BEFORE .gitignore)",
+      "result": ".omo/ not-ignored; .codegraph/ IGNORED (via global excludes); build/ install/ log/ *.db3 *.mcap bags/ reports/replay/ all not-ignored",
+      "pass": true,
+      "note": "Characterization proving ignore rules were absent before this task."
+    },
+    {
+      "cmd": "GIT_MASTER=1 git check-ignore (per-path, AFTER .gitignore, trailing slash)",
+      "result": ".omo/ .codegraph/ build/ install/ log/ test.db3 test.mcap bags/ reports/replay/ -> all IGNORED",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git check-ignore .omo .codegraph build install log",
+      "result": "exit 0 (acceptance form). Prints .omo and .codegraph only; build/install/log omitted because directory-only patterns (build/) are ambiguous for NON-EXISTENT paths with no trailing slash.",
+      "pass": true,
+      "note": "Plan acceptance criterion is exit 0 = success. Trailing-slash per-path probe above confirms build/install/log are genuinely ignored; real colcon output directories will match once created."
+    },
+    {
+      "cmd": "python3 -m json.tool .omo/evidence/source-baselines.json",
+      "result": "valid JSON; 3 repos recorded, 1 excluded; SHAs d96408c / f7997ba / ad52721",
+      "pass": true
+    },
+    {
+      "cmd": "manual QA: create disposable artifacts under build/, bags/, log/, reports/replay/, *.db3, *.mcap, .omo/tmp/",
+      "result": "git status --short showed ONLY .gitignore; grep -v '.gitignore' empty -> PASS. All disposable artifacts excluded from tracking.",
+      "pass": true
+    },
+    {
+      "cmd": "rm -rf build bags log reports .omo/tmp session_demo.db3 run_demo.mcap (cleanup)",
+      "result": "disposable artifacts removed; git status --short shows only .gitignore; .omo/evidence/source-baselines.json intact",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git diff --check",
+      "result": "exit 0 - no whitespace errors",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git add .gitignore  (only)",
+      "result": "git diff --staged --stat: '.gitignore | 18 +++'; name-only: .gitignore only; .omo NOT staged (grep check PASS)",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git commit -m 'Add repository hygiene rules' ... (+footer +co-author)",
+      "result": "[feat/hardware-adaptation-dual-lio 2bf57a1] Add repository hygiene rules; 1 file changed, 18 insertions(+); create mode 100644 .gitignore",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git show --stat HEAD",
+      "result": "2bf57a1; only .gitignore changed (1 file, +18)",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git status --short (post-commit)",
+      "result": "empty - clean tracked tree",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git -c http.version=HTTP/1.1 push -u mendy feat/hardware-adaptation-dual-lio",
+      "result": "exit 0; [new branch] feat/hardware-adaptation-dual-lio -> feat/hardware-adaptation-dual-lio; tracking set to mendy/feat/hardware-adaptation-dual-lio; local HEAD 2bf57a1 == remote HEAD; ahead/behind 0/0",
+      "pass": true
+    },
+    {
+      "cmd": "GIT_MASTER=1 git rev-parse --abbrev-ref @{upstream}",
+      "result": "mendy/feat/hardware-adaptation-dual-lio",
+      "pass": true
+    }
+  ],
+  "ultraqa_probes": {
+    "dirty_worktree": {
+      "status": "PASS",
+      "method": "git status --short post-commit is empty; the only ignored path is .omo/ (intended). No stray files leaked into the commit."
+    },
+    "stale_state": {
+      "status": "PASS",
+      "method": "git show --name-only HEAD lists exactly .gitignore. No build/install/log/bag/report/planning artifacts or machine-specific paths in the commit."
+    },
+    "misleading_success_output": {
+      "status": "PASS",
+      "method": "Two misleading-success traps explicitly checked: (1) 'git check-ignore .omo .codegraph build install log' exits 0 yet omits build/install/log from output - mitigated by per-path trailing-slash probe confirming all 9 concerns ignored; (2) commit could succeed while staging .omo if 'git add .' were used - mitigated by explicit 'git add .gitignore' plus 'git diff --staged --name-only' check proving only .gitignore staged."
+    },
+    "NA_classes": [
+      {"class": "crash/segfault", "reason": "N/A: git/config task, no runtime process or binary executed."},
+      {"class": "memory_leak", "reason": "N/A: no long-running process; no heap allocation to leak."},
+      {"class": "race_condition/concurrency", "reason": "N/A: single-agent, sequential git operations; no concurrent writers."},
+      {"class": "timing/performance", "reason": "N/A: no latency/time budget; operations are instantaneous git commands."},
+      {"class": "network_partial_failure", "reason": "PASS: push to mendy completed with exit 0; local HEAD == remote HEAD; ahead/behind 0/0. See 'push' block."}
+    ]
+  },
+  "source_baselines_file": ".omo/evidence/source-baselines.json",
+  "source_baselines_summary": {
+    "hero_base": {"sha": "d96408c3de28311585756b8d55f96549010c7285", "status": "clean"},
+    "superlio": {"sha": "f7997ba6f686869810d1fec0e13cf92ede226f88", "status": "clean"},
+    "small_point_lio_ref": {"sha": "ad527217ccc0b065b63cf1d9645a26968994ea5c", "status": "dirty (untracked .omo/ only)"},
+    "excluded": "/home/ben/VSG/sentry_526night (scope guardrail; non-superlio checkout must not be read)"
+  },
+  "push": {
+    "to_be_run": false,
+    "ran": true,
+    "status": "PASS",
+    "remote": "mendy",
+    "command": "GIT_MASTER=1 git -c http.version=HTTP/1.1 push -u mendy feat/hardware-adaptation-dual-lio",
+    "exit_code": 0,
+    "upstream": "mendy/feat/hardware-adaptation-dual-lio",
+    "local_head": "2bf57a1c91794bfa1a8b208c7ab300ee70bda5c3",
+    "remote_head": "2bf57a1c91794bfa1a8b208c7ab300ee70bda5c3",
+    "ahead_behind": "0 0"
+  },
+  "acceptance_criteria": {
+    "branch_is_feat_hardware_adaptation_dual_lio": true,
+    "status_clean_before_edits": true,
+    "baselines_json_has_three_shas_and_paths": true,
+    "check_ignore_succeeds": true,
+    "all_concerns_ignored": true
+  },
+  "scope_compliance": {
+    "product_code_edited": false,
+    "plan_edited": false,
+    "source_repos_touched": false,
+    "origin_pushed": false,
+    "history_rewritten": false,
+    "omo_committed": false,
+    "git_config_changed": false,
+    "reset_checkout_rebase_amend_force": false
+  },
+  "rollback": "git revert 2bf57a1 (reverse dependency order: this is the only task-1 commit; safe to revert independently). No reset/checkout/rebase/amend/force used."
+}

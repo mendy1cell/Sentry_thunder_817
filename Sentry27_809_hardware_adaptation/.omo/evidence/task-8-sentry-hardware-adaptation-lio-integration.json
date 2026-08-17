@@ -1,0 +1,215 @@
+{
+  "task": 8,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_OFFLINE_PHYSICAL_BLOCKED_TASK3",
+  "done_claim": "OFFLINE_COMPLETE",
+  "scope": {
+    "package": "interfaces/sentry_hardware_bridge",
+    "codec_target": "sentry_hardware_bridge",
+    "support_target": "sentry_hardware_bridge_transport",
+    "node_target": "sentry_hardware_bridge_node",
+    "executable": "hardware_bridge",
+    "language": "C++17"
+  },
+  "tdd": {
+    "transport_red": "link failed only on make_bench_config, load_hardware_config, and open_posix_serial",
+    "core_red": "link failed only on BridgeCore and StreamParser symbols",
+    "node_red": "link failed only on HardwareBridgeNode symbols",
+    "green": "27 GoogleTest cases, 0 errors, 0 failures, 0 skipped; 11 CTest executables reported separately"
+  },
+  "modes": {
+    "bench_loopback": {
+      "device": "explicit canonical absolute /dev/pts/N only",
+      "serial": "115200 8N1 raw PTY",
+      "synthetic_limits": "positive finite, linear <=0.5, angular <=1.0, watchdog <=1.0 seconds",
+      "result": "PTY end-to-end verified"
+    },
+    "hardware_smoke": {
+      "profile": "planning/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml",
+      "required_schema_mapping": "packet-schema-e53e9c4911a03324 -> source-schema-e53e9c4911a03324",
+      "result": "rejected before open/write at configured:false"
+    },
+    "other_or_empty": "rejected before device access",
+    "disabled": "node is omitted by launch contract and rejected if instantiated"
+  },
+  "serial_identity": {
+    "production_path": "normalized /dev/serial/by-id/<name> symlink only",
+    "target": "canonical character device",
+    "match": "profile VID, PID, and serial_number matched through sysfs",
+    "ownership": "O_NONBLOCK|O_NOCTTY|O_CLOEXEC plus LOCK_EX|LOCK_NB",
+    "attempts": "single open, no reconnect or reopen"
+  },
+  "exact_frames": {
+    "length": 27,
+    "startup_and_watchdog_zero_hex": "a40000000000000000000000000000000000000000000000004f30",
+    "bench_command_0_25_0_1_0_0_0_0_2_hex": "a40000803ecdcccc3d000000000000000000000000cdcc4c3efc0f",
+    "write_contract": "complete frame with EINTR/partial handling and bounded 20 ms poll deadline"
+  },
+  "watchdog_and_faults": {
+    "clock": "std::chrono::steady_clock",
+    "deadline": "age >= configured timeout",
+    "stale": "one exact safety zero attempt, close, permanently stopped",
+    "invalid_commands": ["NaN", "infinity", "out_of_limit"],
+    "transport_faults": ["poll_timeout", "read_error", "disconnect"],
+    "post_fault": "no later nonzero output and no recursive retry"
+  },
+  "rx_stream": {
+    "buffer_bound": "4*kMaximumFrameLength = 208 bytes",
+    "algorithm": "iterative header-length framing with one-byte bad-frame resynchronization",
+    "verified": [
+      "fragmented valid RX",
+      "CRC-bad frame",
+      "truncated frame",
+      "unknown byte",
+      "TX echo diagnosis",
+      "unplug disconnect"
+    ],
+    "payload_policy": "only valid RX packets reach mapping"
+  },
+  "publication": {
+    "subscription": "reliable /control/chassis_cmd_vel geometry_msgs/msg/Twist only",
+    "mcu_writer": "hardware_bridge only",
+    "published": ["diagnostic_msgs/msg/DiagnosticArray on /diagnostics"],
+    "not_instantiated": ["Refree", "Radar", "Tovision", "pose", "trigger"],
+    "diagnostic": "referee_publication=blocked_unsupported_fields",
+    "mapping": "GameStatusPatch, RobotStatusPatch, and TeamHpPatch stored only when dependency-complete; HP unavailable before team color"
+  },
+  "pty_matrix": {
+    "startup_zero": "exact fixture observed",
+    "valid_twist": "exact Task 7 encoded nonzero frame observed",
+    "timeout": "exact zero observed then stopped",
+    "later_command": "no bytes",
+    "exclusive_second_open": "LOCK_NB rejection",
+    "fragment_crc_unknown_truncated": "resynchronized with typed counters",
+    "unplug": "one zero attempt, closed, no reopen"
+  },
+  "verification": {
+    "clean_targeted_build": "colcon build --symlink-install --packages-select sentry_hardware_bridge: exit 0",
+    "package_tests": "colcon test-result --test-result-base build/sentry_hardware_bridge/test_results --verbose: 27 tests, 0 errors, 0 failures, 0 skipped; repeated twice",
+    "ctest_executables": "11 executables passed directly twice; not added to the GoogleTest case count",
+    "direct_repeat": "transport, core, and PTY binaries each passed twice; final PTY byte-exact suite passed twice",
+    "sanitizers": "ASan+UBSan Debug strict numeric/profile, EINTR/poll, ROS double narrowing, transport/core/parser/mapping, and PTY tests passed",
+    "task6_validator": "uv run scripts/validate_mcu_protocol.py --check-doc: PASS",
+    "scripts_tests": "sourced Jazzy system Python with repository prepended to PYTHONPATH: 132 passed, 2 skipped",
+    "scripts_verification_tests": "sourced Jazzy system Python with repository prepended to PYTHONPATH: 9 passed",
+    "scripts_broad_discovery": "scripts/tests plus scripts/verification/tests under the same environment: 141 passed, 2 skipped; rosbag2_py import and analyzer --help passed",
+    "runtime_contracts": "all six modes PASS",
+    "hardware_profile": "expected FAIL on current Task 3 physical facts",
+    "static_analysis": "clang-format, strict -Wall/-Wextra/-Wpedantic/-Werror build, clang-tidy bugprone/performance/portability, and production cppcheck clean",
+    "source_contract": "exact codec files remain free of packed casts, ROS, serial I/O, logging, device paths, reconnect, and suppressions",
+    "module_size": "all Task 8 C++ modules <=250 pure lines; production maximum 240",
+    "downstream_codec_consumer": "standalone C++17 consumer linked only libsentry_hardware_bridge.a and ran successfully",
+    "profile_parser": "complete configured:true schema_version 1/profile_version 1.1.0 profile parsed twice to exact device, identity, 200 ms watchdog, and motion limits; missing, mistyped, and unsupported root versions returned field-specific ConfigError values",
+    "poll_eintr": "deterministic injected clock/syscall test observed shrinking 10 ms poll budgets, EINTR then POLLOUT success, and repeated EINTR timeout followed by one safety-zero attempt, close, and permanent command_write stop",
+    "eintr_audit": "write poll retries EINTR under its original deadline; nonblocking read poll/read EINTR returns no data for the next bounded node tick; open remains a single fail-closed attempt with no reconnect loop",
+    "independent_pty": "installed executable emitted exact startup a40000000000000000000000000000000000000000000000004f30, command a40000803ecdcccc3d000000000000000000000000cdcc4c3efc0f, watchdog zero, and post_stop_bytes=0",
+    "profile_no_open_trace": "current configured:false rejected at configured and wrong schema rejected at schema_version; strace contained no /dev/serial or /dev/tty open"
+  },
+  "remediation_matrix": [
+    {
+      "verifier_finding": "value_at mutated the shared yaml-cpp root and made configured:true profiles unreachable",
+      "remediation": "const recursive descent with no YAML::Clone and repeated complete-profile parsing",
+      "exact_output": "RuntimeConfig.AcceptsCompleteProfileAndRejectsInvalidRootVersions: PASSED"
+    },
+    {
+      "verifier_finding": "root schema_version and profile_version were unchecked",
+      "remediation": "required typed root parsing before configured, protocol, serial, or chassis fields",
+      "exact_output": "schema_version wrong/missing/type-invalid and profile_version wrong/missing/type-invalid returned exact field and ConfigErrorCode"
+    },
+    {
+      "verifier_finding": "poll EINTR became write_failed",
+      "remediation": "retry under one steady-clock deadline with remaining timeout recomputed on every poll",
+      "exact_output": "PosixTransport.RetriesPollInterruptsWithinOriginalDeadline: PASSED; timeout path state=stopped, stop_reason=command_write, safety_zero_attempts=1"
+    },
+    {
+      "verifier_finding": "package evidence double-counted cases and CTest wrappers",
+      "remediation": "canonical gtest result base and wrapper inventory recorded independently",
+      "exact_output": "Summary: 27 tests, 0 errors, 0 failures, 0 skipped; 11 direct executables passed twice"
+    },
+    {
+      "verifier_finding": "verification script scope was omitted and rosbag2_py appeared unavailable",
+      "remediation": "preserved Jazzy PYTHONPATH while prepending repository and ran both scopes separately and together",
+      "exact_output": "132 passed, 2 skipped; 9 passed; broad 141 passed, 2 skipped"
+    }
+  ],
+  "strict_yaml_boundary": {
+    "regression_matrix": "34 hostile scalar/null/container profiles plus repeated complete profile, single-quoted profile_version, explicit !!str profile_version, and integer numeric watchdog acceptance",
+    "probe": {
+      "yaml_cpp": "0.8.0",
+      "plain_scalars": "Type=Scalar Tag=? Style=Default; Scalar preserves lexical token",
+      "quoted_scalars": "single and double quotes both produce Type=Scalar Tag=! Style=Default",
+      "explicit_string": "!!str produces Type=Scalar Tag=tag:yaml.org,2002:str Style=Default",
+      "null_and_containers": "null is Type=Null; sequences and maps retain distinct node types",
+      "decision": "node kind plus measured tag and exact scalar lexeme; Style is not used and no raw-file regex parser is present"
+    },
+    "accepted": {
+      "schema_version": "plain integer lexical token 1 only",
+      "profile_version": "quoted or explicit YAML string exactly 1.1.0",
+      "configured": "plain lowercase YAML boolean true/false",
+      "protocol_and_identity": "quoted or explicit YAML strings only",
+      "serial_transport": "plain decimal integer tokens only",
+      "watchdog_and_limits": "plain finite numeric tokens; integer or floating syntax"
+    },
+    "rejected_invalid_field": [
+      "schema_version quoted 1, floating 1.0, boolean, null, sequence, map",
+      "profile_version numeric, boolean, null, sequence, map",
+      "configured quoted true, null, sequence",
+      "numeric protocol, stable path, VID, PID, and serial number",
+      "quoted baud, watchdog, and chassis limit",
+      "container data_bits and watchdog; null stop_bits",
+      "NaN and infinity chassis limits"
+    ],
+    "rejected_unsupported_value": [
+      "plain schema_version integer other than 1",
+      "typed profile_version string other than 1.1.0",
+      "typed protocol string other than packet-schema-e53e9c4911a03324"
+    ],
+    "exact_field_contract": "missing keys return missing_field; present wrong scalar type, null, or container returns invalid_field at the complete dotted path",
+    "no_open_trace": "quoted schema_version and quoted configured each exited 1 at the exact field; strace contained no /dev/serial or /dev/tty open"
+  },
+  "canonical_numeric_boundary": {
+    "integer_grammar": "plain tag ?, ASCII digits only, no leading zero except exactly 0; no sign, alternate base, separator, decimal point, exponent, whitespace, or trailing bytes; current integer fields are nonnegative-only",
+    "floating_grammar": "plain tag ?, optional leading -, canonical integer part, optional decimal point followed by at least one digit; no +, leading zero, exponent, NaN/Inf, hex float, separator, trailing dot, whitespace, or partial parse",
+    "signed_zero_policy": "-0, 0.0, and -0.0 are lexically canonical floating values; watchdog and positive maximum-limit semantics reject them as unsafe_limits",
+    "conversion_checks": [
+      "watchdog seconds multiply in long-double domain and must map to chrono milliseconds rep in [1,max] before cast",
+      "motion limits must fit finite float before cast; post-cast must remain finite; rounding toward zero prevents configured bounds from widening",
+      "ROS Twist doubles use checked finite float conversion; unrepresentable values enter the existing invalid-command safe stop",
+      "poll duration remains tied to one start time and each int timeout is saturated at INT_MAX before cast"
+    ],
+    "rejected_exact_fields": [
+      "schema 01/+1/hex/octal/binary/separator -> invalid_field schema_version",
+      "leading-zero or partial/overflow baud, data_bits, stop_bits -> invalid_field exact serial field",
+      "watchdog exponent/+ /leading-zero/hex/trailing-dot/partial/1e308/duration-overflow/sub-ms -> invalid_field chassis.watchdog_timeout.value",
+      "limit exponent/+ /hex/leading-zero/float overflow or nonzero-to-zero underflow -> invalid_field exact chassis limit field"
+    ],
+    "sanitizer_probe": "ASan+UBSan halt_on_error passed canonical matrix including 1e308, 9999999999999999.0 watchdog, 0.0009 watchdog, float overflow/underflow limits, saturated poll timeout, and double::max ROS Twist"
+  },
+  "unchanged_task6_hashes": {
+    "interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml": "000be27283edace21eaa196f2f6d4d0b17ad65088b42b25de4f6be5b321e20a8",
+    "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin": "c7cdfe7bf85a103c9e0368dfebf59eba78bb6b01cfdd9ff43d2328a7f40f60a6",
+    "docs/hardware/mcu-field-map.md": "f7ce96dd16837af8d1e8202955f1ec95d78602437eca032b5de38fc31a2ae8fb"
+  },
+  "physical_status": {
+    "status": "BLOCKED_TASK3_ONLY",
+    "facts": [
+      "firmware.version",
+      "serial.stable_symlink",
+      "serial.serial_number",
+      "serial.data_bits",
+      "lidar.serial_number",
+      "time_sync.method",
+      "time_sync.status",
+      "chassis.watchdog_timeout",
+      "cameras[0].serial_number",
+      "transforms.cameras[0].matrix"
+    ]
+  },
+  "cleanup": {
+    "generated_trees_removed": true,
+    "temporary_ptys_closed": true,
+    "temporary_consumer_and_frame_dump_removed": true,
+    "history_rewrite": false,
+    "push_remote": "mendy"
+  }
+}

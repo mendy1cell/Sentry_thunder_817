@@ -1,0 +1,38 @@
+{
+  "task": 10,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "import_root": "perception/super_lio",
+    "packages": ["basic", "super_lio"],
+    "file_count": 60,
+    "excluded": ["build", "install", "log", "*.bag", "*.bag.active", "*.pcd", "*.o", "*.so", "*.a", "*.pyc"]
+  },
+  "provenance": {
+    "source_tree": "sentry_526night (superlio) rm_navigation_526/Super-LIO-ros2/src",
+    "authoritative_commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+    "license": "GPLv3 (both packages declare it in package.xml)",
+    "dual_source": "live validation re-hashed every imported file against BOTH owner robot source trees and matched",
+    "attribution": "SOURCE.md records upstream maintainer LS.Wang <lswang@mail.ecust.edu.cn> and Super-LIO lineage"
+  },
+  "verification": {
+    "portable_validation": "scripts/validate_lio_imports.py PASS (60 files, exact digests, no excluded artifacts)",
+    "live_validation": "SENTRY27_VERIFY_ROBOT_SOURCES=1 PASS against both /home/ben/VSG/sentry_526night (副本) and (superlio)",
+    "contract_tests": "9 tests OK including digest/extra/missing/excluded/duplicate/commit mutations all rejected",
+    "basic_build": "clean from-source colcon build on ROS Jazzy PASS (9.75s; benign PCL pcap configure warning)",
+    "super_lio_build": "recorded upstream Jazzy gap: find_package(livox_ros_driver2) fails at super_lio/CMakeLists.txt:25 because livox_ros_driver2 is not installed; adaptation deferred to Task 11 per plan",
+    "full_scripts_suite": "143 collected: 141 passed, 2 skipped",
+    "source_immutability": "robot source trees read-only; no writes"
+  },
+  "known_upstream_properties": [
+    "super_lio CMakeLists compiles -DROOT=source tree and reads map/relocation assets from the source tree",
+    "super_lio depends on livox_ros_driver2, basic, pcl_ros, TBB, glog; C++20 required",
+    "config/launch reference legacy real-car topics/frames/IPs; adaptation is Task 11 scope"
+  ],
+  "cleanup": {
+    "build_artifacts": "isolated /tmp build only; nothing under the repo",
+    "worktree": "clean after commits",
+    "source_trees_modified": false
+  }
+}

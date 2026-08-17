@@ -1,0 +1,57 @@
+Task 5 sanitizer-backed concurrency evidence on 2026-08-17.
+
+New concurrency gate:
+- `perception/small_point_lio/test/test_reset_concurrency.cpp` (registered via
+  ament_add_gtest): constructs the LIO node in-process with `save_pcd:=true`
+  (PCDMapping active), streams synthetic velodyne PointCloud2 (10 Hz, full
+  scan period time field in MICROSECONDS per the adapter contract) + IMU
+  (200 Hz), publishes static base_link->lidar_link TF, then runs 30 s of
+  concurrent /localization/reset (1 Hz) and /localization/save_map (1 Hz).
+  Asserts: odometry published after streaming, every reset/save request
+  accepted, odometry resumes after the concurrent phase.
+
+Build fixes required to reach the gate:
+- CMakeLists: added `enable_language(C)` after `project(... CXX)`; the
+  vendored gtest declares "project(gtest CXX C)" and enabling C mid-configure
+  left the generate step without CMAKE_C_COMPILE_OBJECT rules on CMake 3.28.
+- package.xml: added ament_cmake_gtest test_depend (the optional
+  livox_ros_driver2 exec_depend was already removed in this remediation).
+
+TSAN run (authoritative, plan vacuity guard satisfied):
+  colcon build --packages-select small_point_lio
+    --cmake-args -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug
+    -DCMAKE_CXX_FLAGS='-fsanitize=thread -fno-omit-frame-pointer -g'
+    -DCMAKE_C_FLAGS='-fsanitize=thread' -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=thread'
+  TSAN_OPTIONS='halt_on_error=1:exitcode=66:suppressions=.../tsan_supp.txt'
+    setarch $(uname -m) -R ./test_reset_concurrency
+  -> setarch -R resolves the earlier "TSAN process cannot start" shadow-memory
+     mapping failure (exit 66) on this kernel.
+
+Red (before fix): TSAN reported the exact race the plan predicted:
+  WARNING: ThreadSanitizer: data race
+    Read  (save_map service thread): PCDMapping::get_points
+           (pcd_mapping.cpp:44 <- small_point_lio.cpp:172)
+    Write (output thread): PCDMapping::add_point (pcd_mapping.cpp:12)
+  The shared_ptr copy under pcd_mapping_mutex_ only guarded lifetime, not
+  concurrent mutation of PCDMapping internals (grids_map).
+
+Green (after fix): both add_point sites in publish_output now hold
+  pcd_mapping_mutex_ across the call; save_map's get_points already held it.
+  Final TSAN run: 1 test PASSED, exit 0, no ThreadSanitizer report for
+  package code.
+
+Third-party races observed and suppressed (uninstrumented libs, out of
+scope by guardrail; suppression file rationale included):
+- libtf2.so: BufferCore listener-thread write vs public lookup read.
+- libtbb.so (OpenVINO oneTBB): partitioner check_being_stolen + task vptr
+  handoff (known benign).
+- libfastcdr.so: FastDDS in-process data-sharing buffer reuse with
+  best-effort QoS.
+
+Release build (no sanitizer): same test PASSED, exit 0.
+
+Runtime smoke:
+- scripts/smoke_small_point_lio.py now asserts mode:=small_point_lio exposes
+  exactly one /tf_static publisher (robot_state_publisher).
+- Full smoke run (upstream launch + hero launch + modes tf_static check):
+  PASS.

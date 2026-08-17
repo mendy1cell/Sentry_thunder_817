@@ -1,0 +1,56 @@
+schema_version: 1
+contract_version: "1.0.0"
+contract_set: "sentry27-runtime-v1"
+use_sim_time: false
+
+backends:
+  allowed: [super_lio, small_point_lio, disabled]
+  simultaneous: false
+  output_owner: selected_backend
+
+inputs:
+  lidar:
+    topic: "/sensors/lidar"
+    type: "sensor_msgs/msg/PointCloud2"
+    qos: {reliability: best_effort, durability: volatile, history: keep_last, depth: 1}
+  imu:
+    topic: "/sensors/imu"
+    type: "sensor_msgs/msg/Imu"
+    qos: {reliability: best_effort, durability: volatile, history: keep_last, depth: 10}
+
+outputs:
+  odometry:
+    topic: "/localization/odometry"
+    type: "nav_msgs/msg/Odometry"
+    qos: {reliability: reliable, durability: volatile, history: keep_last, depth: 10}
+    frame: map
+    child_frame: base_link
+    owner: selected_backend
+  cloud_registered:
+    topic: "/localization/cloud_registered"
+    type: "sensor_msgs/msg/PointCloud2"
+    qos: {reliability: best_effort, durability: volatile, history: keep_last, depth: 1}
+    frame: map
+    owner: selected_backend
+
+transforms:
+  dynamic:
+    parent: map
+    child: base_link
+    owners: [selected_backend]
+  static:
+    parent: base_link
+    child: profile.frames.lidar
+    owners: [robot_state_publisher]
+  backend_static_tf_allowed: false
+  identity_backend_static_tf_allowed: false
+
+services:
+  reset:
+    name: "/localization/reset"
+    type: "std_srvs/srv/Trigger"
+    owner: selected_backend
+  save_map:
+    name: "/localization/save_map"
+    type: "std_srvs/srv/Trigger"
+    owner: selected_backend

@@ -1,0 +1,35 @@
+{
+  "task": 16,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "scope": {
+    "mode_launch": "planning/hero2025_nav_bringup/launch/modes_launch.py",
+    "bench_package": "planning/sentry_bench_nodes (test_command_source + replay_source, Apache-2.0)",
+    "urdf": "planning/hero2025_nav_bringup/urdf/sentry27.urdf (profile static transforms: base->lidar +0.66z, base->imu [-0.011,-0.02329,0.70412])",
+    "install": "hero2025_nav_bringup CMakeLists now installs urdf/"
+  },
+  "modes": {
+    "super_lio": "lio_bringup(super_lio) only",
+    "small_point_lio": "lio_bringup(small_point_lio) only",
+    "replay": "lio_bringup(super_lio) + robot_state_publisher (profile URDF, /tf_static only) + replay_source (/sensors/lidar + /sensors/imu synthetic)",
+    "bench_loopback": "test_command_source -> /control/nav_cmd_vel -> fake_vel_transform (bench limits linear 0.5/angular 1.0) -> /control/chassis_cmd_vel -> hardware_bridge (bench, explicit PTY slave, watchdog 0.2s)",
+    "hardware_smoke": "lio_bringup(super_lio) + robot_state_publisher + fake_vel_transform + hardware_bridge, both profile-driven; current profile (configured:false) makes both nodes reject before any device open so the mode fails closed while the backend stays up",
+    "disabled": "default; no nodes, no motion, no sensor input"
+  },
+  "verification": {
+    "contract_tests": "7 tests OK: all six modes accepted, unknown rejected pre-activation, default disabled, serial policy gated, profile-driven nodes, no dangling slam/localization includes, bench package referenced",
+    "runtime_gate": "scripts/smoke_modes.py PASS for all modes: super_lio/small_point_lio exclusive backend with one odometry publisher; replay node set with exactly one /tf_static publisher and no bridge/transform; bench_loopback full chain on a real PTY with exactly one chassis publisher and one subscriber; hardware_smoke launches backend while bridge+transform exit with 'rejected' (profile fail-closed); disabled launches nothing; unknown mode exits nonzero",
+    "broad_scripts_suite": "187 collected: 185 passed, 2 skipped",
+    "runtime_contracts": "six modes exit 0",
+    "build": "sentry_bench_nodes + hero2025_nav_bringup clean build PASS"
+  },
+  "honest_bounds": [
+    "the full navigation chain (bt_navigator/planner/controller) is validated by Task 15 rewiring and navigation_launch.py; the contract modes do not include it, so modes_launch does not silently add it",
+    "hardware_smoke remains production-BLOCKED on the Task 3 identity/watchdog/firmware profile facts; the fail-closed rejection itself is proven"
+  ],
+  "cleanup": {
+    "ros_logs_removed": true,
+    "worktree": "clean after commits"
+  }
+}

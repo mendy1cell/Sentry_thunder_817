@@ -1,0 +1,165 @@
+schema_version: 1
+profile_version: "1.1.0"
+configured: false
+evidence_policy:
+  volatile_max_age_days: 7
+  calibration_max_age_days: 365
+  static_document_max_age_days: 3650
+
+# Source-proven static facts are evidenced by the checked-in actual-robot source
+# manifest (Task 22): docs/hardware/actual-robot-source-manifest.json. Each proven
+# field's evidence record points at that manifest and pins its SHA-256. Fields that
+# require live device enumeration, firmware binary introspection, a verified
+# time-sync service, or a measured camera extrinsic stay null, so the production
+# validator remains fail-closed while downstream offline work proceeds.
+firmware:
+  version:
+    value: null
+    source: null
+    evidence: {path: null, sha256: null, source_date: null, evidence_kind: static_document}
+  protocol_version:
+    # Source-schema identity derived from the C-board serial packet wire format
+    # (packet.hpp), NOT a firmware binary version. The binary firmware version
+    # stays unresolved; this tags the on-the-wire protocol the driver speaks.
+    value: "packet-schema-e53e9c4911a03324"
+    source: protocol_specification
+    evidence: &manifest_static
+      path: "../../../../docs/hardware/actual-robot-source-manifest.json"
+      sha256: "05f61e269194a3d454cbf137b4fcdef7660740c7e5ae592cdd5b950e14a10ede"
+      source_date: "2026-08-10T12:37:08Z"
+      evidence_kind: static_document
+
+serial:
+  stable_symlink: {value: null, source: null, evidence: {path: null, sha256: null, collected_at: null, evidence_kind: volatile_observation}}
+  vid: {value: "0483", source: udev_inventory, evidence: *manifest_static}
+  pid: {value: "5740", source: udev_inventory, evidence: *manifest_static}
+  serial_number: {value: null, source: null, evidence: {path: null, sha256: null, collected_at: null, evidence_kind: volatile_observation}}
+  baud_rate: {value: 115200, source: firmware_manifest, evidence: *manifest_static}
+  data_bits: {value: null, source: null, evidence: {path: null, sha256: null, source_date: null, evidence_kind: static_document}}
+  parity: {value: "none", source: protocol_specification, evidence: *manifest_static}
+  stop_bits: {value: 1, source: protocol_specification, evidence: *manifest_static}
+
+lidar:
+  model: {value: "Livox MID360", source: device_datasheet, evidence: *manifest_static}
+  serial_number: {value: null, source: null, evidence: {path: null, sha256: null, collected_at: null, evidence_kind: volatile_observation}}
+  ip: {value: "192.168.1.155", source: network_inventory, evidence: *manifest_static}
+  host_ip: {value: "192.168.1.50", source: network_inventory, evidence: *manifest_static}
+  ports:
+    command: {value: 56100, source: protocol_specification, evidence: *manifest_static}
+    push: {value: 56200, source: protocol_specification, evidence: *manifest_static}
+    point: {value: 56300, source: protocol_specification, evidence: *manifest_static}
+    imu: {value: 56400, source: protocol_specification, evidence: *manifest_static}
+    log: {value: 56500, source: protocol_specification, evidence: *manifest_static}
+  topic: "/sensors/lidar"
+
+imu:
+  topic: "/sensors/imu"
+  # Units exactly as the legacy Livox driver publishes them.
+  accelerometer_units: {value: "g", source: device_datasheet, evidence: *manifest_static}
+  gyroscope_units: {value: "rad/s", source: device_datasheet, evidence: *manifest_static}
+  # Timestamps come from the Livox packet timestamp field; no PTP/NTP method or
+  # status is claimed.
+  time_source: {value: "livox_packet_timestamp", source: protocol_specification, evidence: *manifest_static}
+
+cameras:
+  - name: "front"
+    frame: "camera_optical_frame"
+    # Active front camera serial is unresolved: the real camera sits on the
+    # dynamic gimbal_link and its serial is not in the evidenced source config.
+    # The commented legacy serial from the upstream tree is intentionally NOT used.
+    serial_number: {value: null, source: null, evidence: {path: null, sha256: null, collected_at: null, evidence_kind: volatile_observation}}
+
+time_sync:
+  method: {value: null, source: null, evidence: {path: null, sha256: null, collected_at: null, evidence_kind: volatile_observation}}
+  status: {value: null, source: null, evidence: {path: null, sha256: null, collected_at: null, evidence_kind: volatile_observation}}
+
+topics:
+  lidar:
+    name: "/sensors/lidar"
+    type: "sensor_msgs/msg/PointCloud2"
+    qos: {reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 1}
+  imu:
+    name: "/sensors/imu"
+    type: "sensor_msgs/msg/Imu"
+    qos: {reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 10}
+  odometry:
+    name: "/localization/odometry"
+    type: "nav_msgs/msg/Odometry"
+    qos: {reliability: "reliable", durability: "volatile", history: "keep_last", depth: 10}
+  cloud_registered:
+    name: "/localization/cloud_registered"
+    type: "sensor_msgs/msg/PointCloud2"
+    qos: {reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 1}
+  nav_command:
+    name: "/control/nav_cmd_vel"
+    type: "geometry_msgs/msg/Twist"
+    qos: {reliability: "reliable", durability: "volatile", history: "keep_last", depth: 10}
+  chassis_command:
+    name: "/control/chassis_cmd_vel"
+    type: "geometry_msgs/msg/Twist"
+    qos: {reliability: "reliable", durability: "volatile", history: "keep_last", depth: 10}
+
+frames:
+  map: "map"
+  base: "base_link"
+  lidar: "lidar_link"
+  imu: "imu_link"
+  cameras: ["camera_optical_frame"]
+
+transforms:
+  lidar_to_base:
+    # base_link -> lidar_link: identity rotation, +0.66 m Z translation, a static
+    # navigation-config fact from measurement_params_real.yaml consumed by
+    # bringup_real (NOT a calibration run). Non-identity, so identity_measured is
+    # false.
+    parent: "base_link"
+    child: "lidar_link"
+    matrix:
+      - [1.0, 0.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0, 0.0]
+      - [0.0, 0.0, 1.0, 0.66]
+      - [0.0, 0.0, 0.0, 1.0]
+    identity_measured: false
+    source: navigation_config
+    evidence: &manifest_static_document
+      path: "../../../../docs/hardware/actual-robot-source-manifest.json"
+      sha256: "05f61e269194a3d454cbf137b4fcdef7660740c7e5ae592cdd5b950e14a10ede"
+      source_date: "2026-08-10T12:37:08Z"
+      evidence_kind: static_document
+  imu_to_base:
+    # base_link -> imu_link: identity rotation. Translation composes base->lidar
+    # [0,0,0.66] with the static lidar->imu extrinsic [-0.011,-0.02329,0.04412]
+    # from lio.extrinsic.lidar_imu in super_lio_mid360_real.yaml / livox_360.yaml:
+    # [-0.011, -0.02329, 0.66+0.04412=0.70412]. The driver's internal 180-degree
+    # IMU data extrinsic is applied to published IMU data, NOT to this TF, so it
+    # is not re-applied here. Static navigation config, NOT a calibration run.
+    parent: "base_link"
+    child: "imu_link"
+    matrix:
+      - [1.0, 0.0, 0.0, -0.011]
+      - [0.0, 1.0, 0.0, -0.02329]
+      - [0.0, 0.0, 1.0, 0.70412]
+      - [0.0, 0.0, 0.0, 1.0]
+    identity_measured: false
+    source: navigation_config
+    evidence: *manifest_static_document
+  cameras:
+    # Front camera extrinsic is explicitly unresolved: the actual camera is on
+    # the dynamic gimbal_link, so a static base_link->camera matrix cannot be
+    # evidenced from source. Parent is base_link to satisfy the TF schema; the
+    # null matrix keeps this transform honestly unresolved.
+    - parent: "base_link"
+      child: "camera_optical_frame"
+      matrix: null
+      identity_measured: false
+      source: null
+      evidence: {path: null, sha256: null, collected_at: null, evidence_kind: calibration_record}
+
+chassis:
+  # Configured Nav2 velocity-smoother source limits from nav2_params_real.yaml,
+  # NOT dynamometer-measured physical capability caps (so source is
+  # navigation_config, not chassis_test). The watchdog_timeout stays null:
+  # velocity_smoother 1.0 is a Nav2 parameter, not a hardware bridge watchdog.
+  max_linear_speed: {value: 2.4, source: navigation_config, evidence: *manifest_static_document}
+  max_angular_speed: {value: 2.8, source: navigation_config, evidence: *manifest_static_document}
+  watchdog_timeout: {value: null, source: null, evidence: {path: null, sha256: null, source_date: null, evidence_kind: static_document}}

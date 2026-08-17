@@ -1,0 +1,217 @@
+{
+  "task": 9,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_OFFLINE_HARDWARE_PROFILE_BLOCKED",
+  "done_claim": "OFFLINE_COMPLETE",
+  "implementation_head_before_evidence": "c4596e936b64300dd154e44ff638524320a0bf80",
+  "correction_base_head": "8f3e567f87a4c67225bc4798cc7bb32e6864b2f5",
+  "remaining_correction_base_head": "632ebaa02180c58c520ab948e5a978430c79b63d",
+  "needs_fix_verifier_session": "ses_01009f4e1ffeQN7vtwhIg8wubT",
+  "scope": {
+    "package": "planning/fake_vel_transform",
+    "language": "C++17",
+    "component": "fake_vel_transform_component",
+    "executable": "fake_vel_transform_node",
+    "node": "fake_vel_transform",
+    "serial_or_mcu_dependency": false,
+    "tf_publisher": false
+  },
+  "provenance": {
+    "actual_source": "/home/ben/VSG/sentry_526night (副本)/rm_navigation_526/src/rm_navigation/fake_vel_transform",
+    "authoritative_source": "/home/ben/VSG/sentry_526night (superlio)/rm_navigation_526/src/rm_navigation/fake_vel_transform",
+    "authoritative_commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+    "trees_byte_identical": true,
+    "legacy_source_sha256": "8ac977958f17714c7a425fab3d2f02450a4e0d851e1a5728387932283092c73f",
+    "task22_scope": "only src/fake_vel_transform.cpp is a Task 22 manifest entry; the other five imports are independently hashed owner-tree/Git anchors",
+    "task22_manifest_sha256": "05f61e269194a3d454cbf137b4fcdef7660740c7e5ae592cdd5b950e14a10ede",
+    "source_imports_sha256": "f089a37e3596d9513aa456e796c5476f24e120bb75621db6f88c8bb63d393473",
+    "source_md_sha256": "15025e1d497a533c2e05387abe343fa16528e44bc216f127ff028fb702d1d7bc",
+    "adapted_node_sha256": "27f982ca2fe97008e32124891c6b7ec526b3dc30dd717d7d89c8c70f8187b95f",
+    "adapted_core_sha256": "82b46b00da8b2337b2f5c512d8850dbfabf896e0c1a932411dea815e5160c5e9",
+    "adapted_lock_sha256": "3d8e76ef68160bb8fc09865618d572952aa80e5e0fa04aaf54e56401cdd6b12d",
+    "attribution": "Copyright 2025 Lihan Chen; Apache-2.0 notice retained"
+  },
+  "rotation_policy": {
+    "plan_pose_index": "min(size/4,size-1)",
+    "current_angle": "plan_yaw - robot_yaw",
+    "angle_diff": "-current_angle",
+    "output_x": "prebounded_input_x*cos(angle_diff)+prebounded_input_y*sin(angle_diff)",
+    "output_y": "-prebounded_input_x*sin(angle_diff)+prebounded_input_y*cos(angle_diff)",
+    "angular_z": "overflow-free clamp((forward_input_angular_z ? input_z : 0)+bounded_spin,+/-max_angular)",
+    "other_components": "linear.z=+0.0; angular.x=+0.0; angular.y=+0.0"
+  },
+  "topics": {
+    "subscriptions": {
+      "/control/nav_cmd_vel": "geometry_msgs/msg/Twist reliable keep_last depth 10",
+      "/localization/odometry": "nav_msgs/msg/Odometry reliable keep_last depth 10",
+      "/local_plan": "nav_msgs/msg/Path reliable keep_last depth 10",
+      "/control/spin_cmd": "example_interfaces/msg/Float32 reliable keep_last depth 10"
+    },
+    "publication": {
+      "/control/chassis_cmd_vel": "geometry_msgs/msg/Twist reliable keep_last depth 10; sole publisher"
+    },
+    "topic_override_parameters": false
+  },
+  "modes": {
+    "bench_loopback": "PASS with explicit map/base, finite canonical limits <=2.4/2.8, and 20ms..1s command/reference timeouts",
+    "hardware_smoke": "BLOCKED before lock/publisher because configured:false; watchdog null remains unresolved",
+    "empty_unknown_disabled_runtime": "rejected before publisher creation",
+    "disabled_launch": "node omitted; launch exits without process",
+    "use_sim_time": false
+  },
+  "safety": {
+    "age_clock": "std::chrono::steady_clock receipt time only",
+    "startup": "reliable volatile QoS unchanged; a publisher matched event requests exact positive zero when state is unsafe, but late-subscriber DDS discovery is eventual and explicitly has no bounded delivery guarantee",
+    "unsafe_zero_period": "10ms watchdog; exact positive-zero backup every second unsafe tick for a 20ms/50Hz message cadence",
+    "stale_publication_deadline": "each received input schedules a one-shot steady wall deadline timer that fires advance=min(5ms, timeout/2) early and evaluates the core as of now+advance, so the published zero decision corresponds exactly to the configured deadline while wall-clock jitter stays absorbed; the positive period holds for every validated timeout (>=1ms)",
+    "already_matched_delivery": "already-matched spinning subscriber received every stale zero within 0.47ms of the publisher invocation; per-run delivery bound asserted <=10ms (DDS delivery plus single-executor callback serialization, deliberately not the safety guarantee)",
+    "late_discovery": "eventual DDS discovery only; measured max/p95 are telemetry and are explicitly non-guaranteed",
+    "mcu_boundary": "Task 8 hardware_bridge independently writes its exact startup zero and enforces its watchdog zero at the MCU serial boundary; actual-car startup safety does not depend on Task 9 DDS discovery",
+    "ready_publication": "ready state publishes only on command events; reference and timer events cannot emit nonzero output",
+    "quaternion_norm": "finite norm in inclusive [nextafter(1-1e-6,0), nextafter(1+1e-6,+infinity)] before normalization; nominal edges, one ULP inside, outward envelope, and one step beyond tested",
+    "stale_matrix": {
+      "command": "stale_command -> exact positive zero",
+      "odometry": "stale_odometry -> exact positive zero",
+      "path": "stale_plan -> exact positive zero"
+    },
+    "fault_matrix": [
+      "missing command/odometry/nonempty path",
+      "wrong Path header frame",
+      "wrong Odometry header or child frame",
+      "nonfinite, denormal-only, tiny, zero, huge, or non-near-unit quaternion",
+      "NaN/Inf Twist component",
+      "NaN/Inf spin"
+    ],
+    "recovery": "nonzero output resumes only after command, odometry, and path are all fresh and valid",
+    "saturation": "overflow-safe scaled planar norm is bounded before rotation; angular clamp thresholds are checked before addition; DBL_MAX pairs raise neither FE_OVERFLOW nor FE_INVALID",
+    "timer": "mutually exclusive 10ms wall watchdog keeps unsafe backup publication at 20ms/50Hz cadence; per-input one-shot deadline timers carry the stale decision; no 20ms lookahead remains"
+  },
+  "ownership": {
+    "lock": "fixed production Linux abstract AF_UNIX name fake_vel_transform.<uid>; SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK; bind EADDRINUSE rejects duplicates; RAII close releases on process death; no filesystem pathname",
+    "unsafe_lock_matrix": "inode A rename/new inode B cannot affect abstract ownership; malformed, slash-containing, embedded-NUL, and overlong test suffixes reject without truncation",
+    "test_seam": "single_instance_lock.hpp is a private src/ header exposing only acquire_production(); the installed public header declares only the node constructor; timing observation compiles only into the non-installed FAKE_VEL_TRANSFORM_TEST_TIMING component; CTest RESOURCE_LOCK serializes tests sharing the fixed production abstract key",
+    "same_process_duplicate": "rejected before second command publisher",
+    "forked_process_duplicate": "rejected nonblocking; SIGKILL owner death releases the abstract namespace and immediate reacquisition succeeds",
+    "runtime_graph": "one fake_vel_transform publisher on chassis; one fake_vel_transform subscriber on nav; no /tf publisher",
+    "todo4": "fake_vel_transform sole chassis publisher; hardware_bridge sole chassis subscriber and MCU writer"
+  },
+  "manual_live_output": {
+    "input": {"linear_x": 2.0, "linear_y": 0.0, "angular_z": 3.0},
+    "robot_yaw": 0.0,
+    "quarter_plan_yaw": 1.5707963267948966,
+    "output": {
+      "linear_x": 2.83276944882399e-16,
+      "linear_y": 1.0,
+      "linear_z": 0.0,
+      "angular_x": 0.0,
+      "angular_y": 0.0,
+      "angular_z": 2.0
+    },
+    "stale_transition": "installed node emitted exact positive startup zero through a real ros2 topic echo; receipt-to-publisher and already-matched stale transitions are captured in the timing distributions"
+  },
+  "tdd": {
+    "initial_red": "link failed only on VelocityTransformCore and profile config symbols; source contract built",
+    "node_red": "link failed only on FakeVelTransformNode constructor symbols",
+    "correction_red": "denormal/non-unit quaternions returned ready; DBL_MAX raised FE_OVERFLOW and returned invalid_command; 0666/0644/hardlink locks acquired; inode-swap seam was unimplemented; external subscribers observed no repeated startup zero",
+    "deadline_correction_red": "typed publisher-boundary hook API was absent; after implementation a 10ms lookahead paired with the 10ms timer exceeded the configured deadline by approximately 0.2ms under executor jitter",
+    "green": "30 GoogleTest cases, 0 errors, 0 failures, 0 skipped across 9 CTest executables"
+  },
+  "remediation_matrix": {
+    "quaternion": {
+      "before": "every finite nonzero quaternion was normalized, including denorm_min and arbitrary scale",
+      "after": "finite near-unit norm is required before normalization with 1e-6 absolute tolerance",
+      "reproduction": "denorm/tiny/zero/huge/non-unit odometry and path statuses plus nextafter tolerance boundaries"
+    },
+    "arithmetic": {
+      "before": "rotation and angular addition occurred before saturation and DBL_MAX raised FE_OVERFLOW",
+      "after": "scaled planar comparison saturates before rotation and thresholded angular clamp avoids unsafe addition",
+      "reproduction": "fenv-observed DBL_MAX planar pair and angular input remain finite, ready, bounded, and raise no FE_OVERFLOW/FE_INVALID under UBSan"
+    },
+    "lock": {
+      "before": "filesystem flock on inode A could be bypassed by renaming its path and creating inode B after acquisition",
+      "after": "fixed per-UID Linux abstract socket bind is independent of all filesystem path operations",
+      "reproduction": "owner A remains exclusive across rename/new inode B; duplicate process fails; SIGKILL release recovers; malformed/overlong names reject"
+    },
+    "unsafe_zero": {
+      "before": "periodic-only unsafe publication ran at approximately 200Hz and depended on discovery timing",
+      "after": "already-received stale inputs invoke exact zero at the publisher boundary by their configured deadline; 20ms backup is capped near 50Hz while ready state remains command-event-only; late DDS discovery is eventual only",
+      "reproduction": "100 receipt-to-publisher and already-matched subscriber samples for command, odometry, and plan; 20 non-guaranteed late-discovery samples; one-second rate and process CPU measurement"
+    },
+    "quaternion_envelope": {
+      "before": "fabs(norm-1)<=1e-6 inherited asymmetric floating rounding at nominal boundaries",
+      "after": "explicit inclusive lower/upper bounds each receive one intentional outward ULP",
+      "reproduction": "nominal bounds, one ULP inside, envelope bounds pass; one step outside each envelope fails"
+    },
+    "provenance": {
+      "before": "SOURCE.md implied Task22 scope across all six imported package files",
+      "after": "only legacy src/fake_vel_transform.cpp is identified as Task22-pinned; five other imports use owner-tree hashes and Git anchor",
+      "reproduction": "structured SOURCE_IMPORTS.json parser validates six exact hashes and exactly one Task22 flag"
+    },
+    "deadline_period_safety": {
+      "before": "the deadline timer period was timeout-5ms, which is nonpositive for validated timeouts below 5ms",
+      "after": "advance=min(5ms, timeout/2) keeps every period positive while evaluation still corresponds exactly to the deadline",
+      "reproduction": "config validation accepts >=1ms timeouts; deadline arithmetic reviewed for the 1ms boundary"
+    },
+    "public_api_ownership": {
+      "before": "installed TestLockName/TestHooks constructors let linked production code bypass the fixed ownership key",
+      "after": "installed header declares only the node constructor; the lock lives in a private src/ header with acquire_production() only; timing observation compiles only into a non-installed test component",
+      "reproduction": "source contract forbids TestLockName/TestHooks/test_lock/acquire_for_test in installed headers and production sources"
+    },
+    "stale_lower_bound": {
+      "before": "the timing test asserted only an upper bound, so an immediate zero would pass",
+      "after": "per-input lower bound timeout-10ms-100us and upper bound timeout are both asserted at the publisher boundary, plus a 10ms matched-subscriber delivery bound",
+      "reproduction": "100 runs per input: command [45.06,45.82]ms vs 50ms; odometry/plan [75.04,75.43]ms vs 80ms; delivery <=0.47ms; 20/20 direct process stability twice"
+    }
+  },
+  "verification": {
+    "clean_package_build": "isolated /tmp/opencode build/install/log: exit 0",
+    "package_tests": "30 GoogleTest cases, 0 errors, 0 failures, 0 skipped across 9 CTest executables; colcon test-result reports 39 total records including the 9 CTest wrappers",
+    "direct_repeat": "all nine CTest executables passed; stale timing and late-discovery metrics were also run directly before the final full-package run",
+    "sanitizers": "final ASan+UBSan Debug core rotation/safety including fenv DBL_MAX, strict profile, process lock, and all 300 stale publisher/subscriber timing samples passed",
+    "publisher_boundary_timing": {
+      "runs_per_input": 100,
+      "allowed_interval": "[timeout-10ms-100us, timeout]",
+      "command": {"actual_timeout_us": 50000, "min_us": 45062, "max_us": 45824, "p95_us": 45282},
+      "odometry": {"actual_timeout_us": 80000, "min_us": 75042, "max_us": 75430, "p95_us": 75228},
+      "plan": {"actual_timeout_us": 80000, "min_us": 75073, "max_us": 75431, "p95_us": 75222}
+    },
+    "already_matched_subscriber_timing": {
+      "runs_per_input": 100,
+      "delivery_after_publication_bound_us": 10000,
+      "command": {"max_us": 46001, "p95_us": 45481, "delivery_max_us": 468},
+      "odometry": {"max_us": 75731, "p95_us": 75433, "delivery_max_us": 302},
+      "plan": {"max_us": 75799, "p95_us": 75443, "delivery_max_us": 474}
+    },
+    "stale_process_stability": "test_node_stale_timing direct binary passed 20/20 consecutive process runs in each of two independent rounds (pre- and post-refactor)",
+    "late_discovery_timing": {"runs": 20, "guaranteed": false, "max_us": 99972, "p95_us": 21800, "meaning": "eventual DDS discovery telemetry only; no delivery deadline is claimed"},
+    "unsafe_rate_cpu": "final 49.978400834511348Hz exact-zero rate over one second; external process CPU 5.0121278739991304% over measured full lifetime",
+    "tsan": "not run: ROS 2/Fast DDS system libraries are not TSan-instrumented; dynamic external-process match/rate and abrupt-death races are exercised instead",
+    "manual_graph": "one /fake_vel_transform node; chassis publisher count 1; nav publisher count 0; nav subscription count 1; reliable endpoints",
+    "manual_transform": "installed node and real ros2 topic echo observed exact positive startup zero; installed launch/CLI bounded transform remains covered by prior evidence",
+    "disabled_launch": "PASS with no node process and no deprecation warning",
+    "hardware_profile": "expected FAIL: configured false and chassis.watchdog_timeout unresolved",
+    "runtime_contracts": "all six modes PASS",
+    "task6_validator": "MCU protocol validation PASS",
+    "task8_regression": "27 GoogleTest cases, 0 errors, 0 failures, 0 skipped across 11 CTest executables; colcon test-result reports 38 total records including wrappers; PTY startup and watchdog zero passed",
+    "broad_python": "141 passed, 2 skipped across scripts/tests (134 collected: 132 passed, 2 skipped) and scripts/verification/tests (9 passed) under sourced ROS Jazzy; rosbag2_py imports successfully from /opt/ros/jazzy",
+    "format": "clang-format --dry-run --Werror clean; Ruff launch clean",
+    "static_analysis": "clang-tidy bugprone/performance/portability zero user findings; cppcheck warning/style/performance/portability clean",
+    "no_excuse": "all changed C++ files <=250 pure LOC (production maximum 223 in src/fake_vel_transform.cpp after extracting node_config; test maximum 229 in test_node_graph.cpp)",
+    "source_contract": "no serial/hardware bridge transport, /dev/, TF broadcaster, fake base frame, direct MCU, nav publisher, or output-topic override"
+  },
+  "unchanged_task6_hashes": {
+    "interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml": "000be27283edace21eaa196f2f6d4d0b17ad65088b42b25de4f6be5b321e20a8",
+    "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin": "c7cdfe7bf85a103c9e0368dfebf59eba78bb6b01cfdd9ff43d2328a7f40f60a6",
+    "docs/hardware/mcu-field-map.md": "f7ce96dd16837af8d1e8202955f1ec95d78602437eca032b5de38fc31a2ae8fb"
+  },
+  "cleanup": {
+    "workspace_build_install_log_removed": true,
+    "isolated_build_install_log_removed": true,
+    "temporary_logs_and_locks_removed": true,
+    "python_caches_removed": true,
+    "source_trees_modified": false,
+    "task8_modified": false,
+    "history_rewrite": false,
+    "push_remote": "mendy"
+  }
+}

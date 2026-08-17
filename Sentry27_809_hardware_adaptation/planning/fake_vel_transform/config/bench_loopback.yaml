@@ -1,0 +1,10 @@
+fake_vel_transform:
+  ros__parameters:
+    map_frame: "map"
+    base_frame: "base_link"
+    max_linear: 1.0
+    max_angular: 2.0
+    command_timeout: 0.1
+    reference_timeout: 0.2
+    static_spin: 0.0
+    forward_input_angular_z: true

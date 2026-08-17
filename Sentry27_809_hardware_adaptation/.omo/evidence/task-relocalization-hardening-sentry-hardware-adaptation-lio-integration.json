@@ -1,0 +1,31 @@
+{
+  "task": "relocalization-hardening",
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "VERIFIED_DELIVERED",
+  "done_claim": "COMPLETE",
+  "review_findings_fixed": {
+    "P0-1_cloud_qos": "small_gicp pcd subscription was reliable QoS(10); small_point_lio backend publishes best_effort -> zero messages delivered. FIXED: SensorDataQoS() subscription (accepts both reliability classes).",
+    "P0-2_auto_double_tf": "auto mode had shinji (publish_map2odom_tf=true) and small_gicp (unconditional broadcaster) both broadcasting map->odom. FIXED: shinji publish_tf launch parameter, false in auto; small_gicp alone owns the TF; contract map_to_odom_owners.auto now [small_gicp_relocalization] with shinji recorded as seed_provider.",
+    "P1-3_super_lio_cloud_qos": "super_lio published /lio/cloud_world reliable QoS(10), violating the localization contract (best_effort depth 1). FIXED: QoS(1).best_effort().",
+    "P1-4_blind_first_alignment": "auto mode started GICP from identity before any seed. FIXED: require_seed_for_initial_alignment=true in auto.",
+    "P2-5_invalid_combos": "bench_loopback/disabled + relocalization launched cloud-less relocalization nodes. FIXED: modes_launch validation rejects relocalization != none outside localization modes.",
+    "P2-6_escalation_storm": "supervisor could republish the same seed every max_rejects. FIXED: escalation_cooldown_s (default 10s) in the pure policy + node parameter + tests.",
+    "P2-7_runtime_config_collision": "hero_shinji used a fixed /tmp runtime config path. FIXED: per-PID path.",
+    "P2-8_contract_ambiguity": "map_to_odom_owners.auto listed two owners. FIXED: single owner + seed_providers section (validator extended).",
+    "P2-9_weak_gates": "smoke gates asserted node presence only. FIXED: runtime QoS compatibility check, auto TF single-owner check, invalid-combo rejection check.",
+    "P2-10_stale_ledger": "ledger head lagged. FIXED: updated to 9d15b3e."
+  },
+  "verification": {
+    "package_tests": "relocalization_supervisor + small_gicp_relocalization: 17 records 0 failures (incl. 6 escalation state-machine tests with cooldown)",
+    "relocalization_gate": "PASS incl. new QoS/TF/combo assertions",
+    "regression": "modes gate PASS; super_lio/small_point_lio backend gates PASS; lio selector gate PASS",
+    "import_validators": "relocalization + shinji + super_lio portable PASS after hash refresh",
+    "scripts_suite": "OK (skipped=2)",
+    "runtime_contracts": "PASS with extended relocalization section"
+  },
+  "cleanup": {
+    "worktree": "clean; local==mendy==9d15b3e",
+    "pycache_removed": true,
+    "ros_logs_removed": true
+  }
+}

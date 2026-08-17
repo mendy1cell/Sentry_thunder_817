@@ -1,0 +1,17 @@
+camera: hik_camera
+dual_camera: false
+front_camera_serial: "DA9066115"
+rear_camera_serial: "DA9047663"
+
+detector_type: "openvino"
+
+rune: false
+
+odom2camera:
+  xyz: "\"0.15 0.0  -0.01\""
+  rpy: "\"0.0  0.0  0.0\""
+
+detector_log_level: INFO
+tracker_log_level:  INFO
+serial_log_level: DEBUG
+rune_log_level: INFO

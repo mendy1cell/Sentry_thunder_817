@@ -1,0 +1,102 @@
+schema_version: 1
+contract_version: "1.0.0"
+contract_set: "sentry27-runtime-v1"
+contract_digests:
+  localization: {version: "1.0.0", sha256: "60b8ae210d432e38aa6d541d0bec014dd710f89d5646387b29a77f43226cbfff"}
+  control: {version: "1.0.0", sha256: "4fee8288b8c461710b3c29572250ae3cf3a9c29bc846a5b992be330b1d7f505f"}
+
+allowed_modes: [super_lio, small_point_lio, replay, bench_loopback, hardware_smoke, disabled]
+
+modes:
+  super_lio:
+    backend: super_lio
+    nodes:
+      allowlist: [super_lio, robot_state_publisher]
+      required: [super_lio, robot_state_publisher]
+    required_owners: {dynamic_map_to_base: super_lio, static_base_to_lidar: robot_state_publisher, chassis_command_publisher: none, mcu_writer: none}
+    profile_requirement: validated_profile
+    serial: {open_policy: forbidden, transport: none}
+    publishers:
+      permitted: ["super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static"]
+      forbidden: ["super_lio -> /tf_static", "super_lio -> /control/chassis_cmd_vel", "super_lio -> mcu"]
+    motion: {policy: no_motion, limits: none}
+
+  small_point_lio:
+    backend: small_point_lio
+    nodes:
+      allowlist: [small_point_lio, robot_state_publisher]
+      required: [small_point_lio, robot_state_publisher]
+    required_owners: {dynamic_map_to_base: small_point_lio, static_base_to_lidar: robot_state_publisher, chassis_command_publisher: none, mcu_writer: none}
+    profile_requirement: validated_profile
+    serial: {open_policy: forbidden, transport: none}
+    publishers:
+      permitted: ["small_point_lio -> /localization/odometry", "small_point_lio -> /localization/cloud_registered", "small_point_lio -> /tf", "robot_state_publisher -> /tf_static"]
+      forbidden: ["small_point_lio -> /tf_static", "small_point_lio -> /control/chassis_cmd_vel", "small_point_lio -> mcu"]
+    motion: {policy: no_motion, limits: none}
+
+  replay:
+    backend: super_lio
+    nodes:
+      allowlist: [replay_source, super_lio, robot_state_publisher]
+      required: [replay_source, super_lio, robot_state_publisher]
+    required_owners: {dynamic_map_to_base: super_lio, static_base_to_lidar: robot_state_publisher, chassis_command_publisher: none, mcu_writer: none}
+    profile_requirement: none
+    serial: {open_policy: forbidden, transport: none}
+    publishers:
+      permitted: ["replay_source -> /sensors/lidar", "replay_source -> /sensors/imu", "super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static"]
+      forbidden: ["replay_source -> /control/chassis_cmd_vel", "replay_source -> mcu", "super_lio -> /tf_static"]
+    motion: {policy: no_motion, limits: none}
+
+  bench_loopback:
+    backend: disabled
+    nodes:
+      allowlist: [test_command_source, bench_reference_source, fake_vel_transform, hardware_bridge]
+      required: [test_command_source, bench_reference_source, fake_vel_transform, hardware_bridge]
+    required_owners: {dynamic_map_to_base: none, static_base_to_lidar: none, chassis_command_publisher: fake_vel_transform, mcu_writer: hardware_bridge}
+    profile_requirement: none
+    serial: {open_policy: required, transport: pty}
+    publishers:
+      permitted: ["test_command_source -> /control/nav_cmd_vel", "bench_reference_source -> /localization/odometry", "bench_reference_source -> /local_plan", "fake_vel_transform -> /control/chassis_cmd_vel"]
+      forbidden: ["test_command_source -> /control/chassis_cmd_vel", "test_command_source -> mcu"]
+    motion: {policy: synthetic_only, limits: synthetic_fixture}
+
+  hardware_smoke:
+    backend: super_lio
+    nodes:
+      allowlist: [super_lio, robot_state_publisher, nav2_controller, test_command_source, bench_reference_source, fake_vel_transform, hardware_bridge]
+      required: [super_lio, robot_state_publisher, fake_vel_transform, hardware_bridge]
+    required_owners: {dynamic_map_to_base: super_lio, static_base_to_lidar: robot_state_publisher, chassis_command_publisher: fake_vel_transform, mcu_writer: hardware_bridge}
+    profile_requirement: validated_profile
+    serial: {open_policy: required, transport: profile_device}
+    publishers:
+      permitted: ["super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static", "nav2_controller -> /control/nav_cmd_vel", "test_command_source -> /control/nav_cmd_vel", "bench_reference_source -> /localization/odometry", "bench_reference_source -> /local_plan", "fake_vel_transform -> /control/chassis_cmd_vel"]
+      forbidden: ["super_lio -> /tf_static", "nav2_controller -> /control/chassis_cmd_vel", "nav2_controller -> mcu", "test_command_source -> /control/chassis_cmd_vel", "test_command_source -> mcu", "fake_vel_transform -> mcu"]
+    motion: {policy: profile_bounded, limits: robot_profile}
+
+  disabled:
+    backend: disabled
+    nodes:
+      allowlist: []
+      required: []
+    required_owners: {dynamic_map_to_base: none, static_base_to_lidar: none, chassis_command_publisher: none, mcu_writer: none}
+    profile_requirement: none
+    serial: {open_policy: forbidden, transport: none}
+    publishers:
+      permitted: []
+      forbidden: ["any -> /localization/odometry", "any -> /localization/cloud_registered", "any -> /control/nav_cmd_vel", "any -> /control/chassis_cmd_vel", "any -> mcu"]
+    motion: {policy: no_motion, limits: none}
+# Opt-in cold-start relocalization composition (default: none).
+# When != none, the selected backend runs world_frame=odom and publishes
+# odom->base_link, while exactly one relocalization node owns map->odom.
+relocalization:
+  allowed: [none, small_gicp, shinji, auto]
+  default: none
+  backend_world_frame: odom
+  prior_map_required: true
+  map_to_odom_owners:
+    small_gicp: [small_gicp_relocalization]
+    shinji: [shinji]
+    auto: [small_gicp_relocalization]
+  seed_providers:
+    auto: [shinji]
+

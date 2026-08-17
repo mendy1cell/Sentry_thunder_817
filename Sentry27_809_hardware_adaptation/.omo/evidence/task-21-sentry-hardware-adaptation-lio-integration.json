@@ -1,0 +1,85 @@
+{
+  "task": 21,
+  "status": "VERIFIED_DELIVERED",
+  "summary": "Added a machine-readable known-defect record (planning/hero2025_nav_bringup/config/known_launch_dependencies.json) that explicitly records the two missing bringup launch includes (slam_launch.py, localization_launch.py) with status known_missing, owner Task 16, rationale, and removal criterion; added a standard-library AST contract test (scripts/tests/test_known_launch_dependencies.py) that syntax-parses bringup_launch.py, discovers referenced *_launch.py literals structurally from os.path.join(launch_dir, ...) calls, and requires the discovered missing set to exactly match the record (unrecorded missing include fails with its path; stale record entry fails; wrong owner/status/path and malformed/duplicate JSON fail). No fake launch files, no launch source changes, no ROS execution. One atomic 2-file commit (record + test) pushed to mendy/feat/hardware-adaptation-dual-lio; worktree clean.",
+  "baseline": {
+    "head": "295e2f3f1fc909ab5a6039775c8e8e519f9f47ed",
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "upstream": "mendy/feat/hardware-adaptation-dual-lio",
+    "root_cause": {
+      "file": "planning/hero2025_nav_bringup/launch/bringup_launch.py",
+      "discovery": "AST structural discovery (ast.walk over the module) finds exactly three os.path.join(launch_dir, '<name>_launch.py') calls: slam_launch.py (line 162), localization_launch.py (line 176), navigation_launch.py (line 194). The launch_dir variable is resolved structurally from its assignment os.path.join(bringup_dir, 'launch') (line 41).",
+      "missing_files": [
+        "planning/hero2025_nav_bringup/launch/slam_launch.py (ls: no such file or directory)",
+        "planning/hero2025_nav_bringup/launch/localization_launch.py (ls: no such file or directory)"
+      ],
+      "present_files": ["planning/hero2025_nav_bringup/launch/navigation_launch.py"],
+      "unrecorded_at_baseline": "no known_launch_dependencies.json existed anywhere in the repo (git ls-files + filesystem check); the two dangling includes were invisible to any automated gate.",
+      "initial_discovery_bug": "First discovery draft used endswith('.launch.py') (dot suffix); the red run proved it vacuous (discovered []) because the real suffix is '_launch.py' (underscore). Fixed to endswith('_launch.py'); discovery then returned all three filenames. This red-phase failure validated the non-vacuity guard before the record existed."
+    }
+  },
+  "red": {
+    "command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task21-red-cache python3 -m unittest scripts.tests.test_known_launch_dependencies -v",
+    "exit_code": 1,
+    "tests_run": 8,
+    "failures": 0,
+    "errors": 6,
+    "passing": [
+      "test_bringup_launch_parses_as_python_syntax (AST syntax gate)",
+      "test_referenced_launch_files_are_actually_missing (discovery finds slam/localization/navigation and both recorded-missing files are absent)"
+    ],
+    "error_cause": "FileNotFoundError: planning/hero2025_nav_bringup/config/known_launch_dependencies.json does not exist - every record-backed assertion errors until the record is added (6 errors), proving the test cannot pass without the deliverable record.",
+    "note": "Also caught the discovery suffix bug (endswith('.launch.py') returned empty; corrected to '_launch.py') before green, so the red phase proved both the missing record and the discovery mechanism."
+  },
+  "green": {
+    "direct_test_command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task21-green-cache1|task21-green-cache2 python3 -m unittest scripts.tests.test_known_launch_dependencies",
+    "direct_test_result": "Ran 8 tests ... OK (run twice with separate external bytecode caches; identical).",
+    "full_suite_command": "PYTHONPYCACHEPREFIX=/tmp/opencode/task21-full-cache1|task21-full-cache2 python3 -m unittest discover -s scripts/tests -p 'test_*.py'",
+    "full_suite_result": "Ran 68 tests ... OK (run twice with separate external bytecode caches; identical). 60 pre-existing tests + 8 new; no regression in any pre-existing contract test.",
+    "bytecode_hygiene": "PYTHONPYCACHEPREFIX=/tmp/opencode/task21-compile-cache python3 -m compileall -q scripts/tests -> exit 0; no __pycache__ left in the worktree (find -> 0 entries before commit).",
+    "json_validation": "python3 -m json.tool planning/hero2025_nav_bringup/config/known_launch_dependencies.json -> exit 0 (valid JSON).",
+    "no_excuse_audit": "check-no-excuse-rules.py scripts/tests/test_known_launch_dependencies.py -> 'no violations in 1 file(s)', exit 0.",
+    "syntax": "python3 -m py_compile scripts/tests/test_known_launch_dependencies.py -> exit 0 (no Python LSP installed in this environment; clangd is the only installed server)."
+  },
+  "manual_qa": {
+    "surface": "The contract test itself is the user-visible gate: it runs the full 8-assertion module against fixture trees that mutate the real inputs, exercising the same code path CI would run.",
+    "fixture_a_unrecorded_missing_include": {
+      "fixture": "copy of bringup_launch.py with an extra module-level os.path.join(launch_dir, 'phantom_launch.py') expression (AST discovery walks the whole tree); navigation_launch.py copied in; real record copied in.",
+      "result": "FAILED (failures=2): test_every_missing_include_is_recorded_with_owner -> AssertionError: 'planning/hero2025_nav_bringup/launch/phantom_launch.py' not found in {slam_launch.py, localization_launch.py} : unrecorded missing launch include: planning/hero2025_nav_bringup/launch/phantom_launch.py; test_no_unrecorded_missing_include -> AssertionError: {'planning/hero2025_nav_bringup/launch/phantom_launch.py'} is not false : unrecorded missing launch include: ['planning/hero2025_nav_bringup/launch/phantom_launch.py'].",
+      "conclusion": "An unrecorded missing include fails with its exact repo-relative path, as required."
+    },
+    "fixture_b_stale_record": {
+      "fixture": "real bringup + navigation_launch.py copied in; empty slam_launch.py created (file now exists); real record copied in (still lists slam_launch.py as known_missing).",
+      "result": "FAILED (failures=2): test_no_stale_record_entry -> stale record: planning/hero2025_nav_bringup/launch/slam_launch.py is recorded as known_missing but the file exists; test_referenced_launch_files_are_actually_missing -> slam_launch.py is recorded as missing but the file exists.",
+      "conclusion": "A stale record entry (file exists while recorded missing) is rejected; Task 16 must remove/update the entry when it lands the files."
+    }
+  },
+  "probes": {
+    "malformed_input": "Record replaced with '{ this is not json': all 6 record-backed tests ERROR with json.decoder.JSONDecodeError; the well-formedness gate fires before any comparison (probe script /tmp/opencode/task21_probe.py, exit 0 after asserts).",
+    "duplicate_entries": "Record with a duplicated slam_launch.py entry: test_record_has_no_duplicate_entries fails (3 != 2 duplicate record paths) and test_every_missing_include_is_recorded_with_owner fails (2 != 1 duplicate record entries).",
+    "wrong_owner": "entry owner mutated to 'Task 99': test_every_missing_include_is_recorded_with_owner fails.",
+    "wrong_status": "entry status mutated to 'resolved': test_every_missing_include_is_recorded_with_owner fails.",
+    "wrong_path": "entry path mutated to 'wrong/path/slam_launch.py': test_every_missing_include_is_recorded_with_owner fails (exact repo-relative path enforced).",
+    "blank_rationale": "entry rationale blanked: test_every_missing_include_is_recorded_with_owner fails.",
+    "stale_state": "Covered by manual_qa fixture_b: recorded-missing file exists -> fail.",
+    "dirty_worktree": "Pre-commit git status --short shows exactly the two intended new files; scripts/tests/__pycache__ (created by the first unprefixed red run) removed before commit; find -> 0 pycache entries.",
+    "flaky_tests": "Direct test and full suite each run twice with identical OK results; pure file/AST assertions, no time, order, or network dependence.",
+    "misleading_success": "test_no_record_entry_for_unreferenced_file + test_referenced_launch_files_are_actually_missing together make discovery non-vacuous: if the AST walk returned nothing, the record entries would fail the referenced-set check and the minimum-reference check (>=3) would fail. The red-phase suffix bug demonstrated this guard firing."
+  },
+  "commit": {
+    "commit_style": "English PLAIN, Title Case, no period, Sisyphus attribution (matches Tasks 19/20 convention and the plan's Task 21 commit title).",
+    "message": "Document missing bringup launch dependencies",
+    "files": [
+      "planning/hero2025_nav_bringup/config/known_launch_dependencies.json",
+      "scripts/tests/test_known_launch_dependencies.py"
+    ],
+    "split_rationale": "Two files, one atomic commit exactly as planned: the JSON record is the implementation and the test asserts precisely the record's content (red proved the test cannot pass without the record). Splitting them would ship a test that fails or a record with no enforcement.",
+    "remote": "mendy (github.com/mendy1cell/sentry27-dual-lio.git); origin (HERO upstream) untouched. Push uses one-off -c http.version=HTTP/1.1 only if the plain push fails on the local GnuTLS/HTTP2 transport."
+  },
+  "observations": [
+    "The test couples to the launch-dir variable assignment os.path.join(<dir>, 'launch'): if Task 16 restructures bringup_launch.py (e.g., replaces launch_dir with pathlib), the test fails loudly with 'must assign a launch directory' and Task 16 must update both the test and the record - intended contract behavior, not a silent break.",
+    "No Python LSP (basedpyright/pyright/ruff) is installed in this environment; Python validation used py_compile + compileall + the no-excuse audit + the unittest suite instead.",
+    "planning/hero2025_nav_bringup/launch/bringup_launch.py:115 also joins params/nav2_params.yaml via os.path.join(bringup_dir, 'params', 'nav2_params.yaml'), which is a YAML dependency not a launch include; the test intentionally ignores non-*_launch.py joins and the params path is out of scope for this task."
+  ],
+  "done_claim": "Task 21 COMPLETE: the missing slam_launch.py and localization_launch.py includes are explicitly recorded as a machine-readable known defect (status known_missing, owner Task 16, with rationale and removal criterion) in planning/hero2025_nav_bringup/config/known_launch_dependencies.json, and a standard-library AST contract test (scripts/tests/test_known_launch_dependencies.py) syntax-parses bringup_launch.py without ROS, discovers referenced launch filenames structurally, and rejects unrecorded missing includes (with path), stale record entries, wrong owner/status/path, and malformed/duplicate JSON. Red-first (record absent -> 6 errors, exit 1), then green twice (8/8 direct, 68/68 full suite), fixture QA proved both adversarial states fail with the offending path, and probes covered malformed/duplicate/wrong-field records. One atomic 2-file commit with PLAIN message + Sisyphus attribution pushed to mendy/feat/hardware-adaptation-dual-lio; no fake launch files, no launch source changes, no Task 16 implementation; worktree clean."
+}

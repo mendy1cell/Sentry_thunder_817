@@ -1,0 +1,68 @@
+{
+  "schema": "sentry-hardware-adaptation-lio-integration/source-baselines",
+  "schema_version": 1,
+  "task": "1",
+  "generated_at": "2026-08-09T14:54:07Z",
+  "purpose": "Immutable provenance record of the HERO base and the two read-only localization source repositories used by the Sentry27 dual-LIO hardware adaptation. Authoritative Super-LIO baseline is pinned to f7997ba. The bare sentry_526night checkout is explicitly excluded by scope (must-not-read).",
+  "worktree": {
+    "path": "/home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation",
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "head": "d96408c3de28311585756b8d55f96549010c7285"
+  },
+  "repos": [
+    {
+      "key": "hero_base",
+      "role": "Current HERO navigation base this branch was cut from (commit d96408c). Origin is read-only upstream; mendy is the private delivery remote.",
+      "path": "/home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation",
+      "branch": "feat/hardware-adaptation-dual-lio",
+      "sha": "d96408c3de28311585756b8d55f96549010c7285",
+      "remotes": {
+        "origin": "https://github.com/LiuJinBo1027/HERO_2026_Sentry_NAV.git",
+        "mendy": "https://github.com/mendy1cell/sentry27-dual-lio.git"
+      },
+      "status": "clean",
+      "status_detail": "git status --porcelain empty"
+    },
+    {
+      "key": "superlio",
+      "role": "Authoritative Super-LIO source baseline. Read-only import source for Todos 10-11. Must NOT be modified.",
+      "path": "/home/ben/VSG/sentry_526night (superlio)",
+      "branch": "main",
+      "sha": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+      "remotes": {
+        "origin": "https://github.com/mendy1cell/sentry_526night.git"
+      },
+      "status": "clean",
+      "status_detail": "git status --porcelain empty"
+    },
+    {
+      "key": "small_point_lio_ref",
+      "role": "Reference repository for extracting the minimal Small Point LIO backend (Todos 12-13) without Rose map/planner dependencies. Read-only reference.",
+      "path": "/home/ben/VSG/\u53c2\u8003/batch and small point lio plus",
+      "branch": "main",
+      "sha": "ad527217ccc0b065b63cf1d9645a26968994ea5c",
+      "remotes": {
+        "origin": "https://github.com/mendy1cell/rose_navigation.git"
+      },
+      "status": "dirty",
+      "status_detail": "untracked '.omo/' only (local agent metadata); no tracked-file changes"
+    }
+  ],
+  "excluded": [
+    {
+      "path": "/home/ben/VSG/sentry_526night",
+      "reason": "Scope guardrail: the non-superlio checkout must not be read or imported. Only '/home/ben/VSG/sentry_526night (superlio)' at baseline f7997ba is authoritative."
+    }
+  ],
+  "ignore_rules_committed": [
+    ".omo/",
+    ".codegraph/",
+    "build/",
+    "install/",
+    "log/",
+    "*.db3",
+    "*.mcap",
+    "bags/",
+    "reports/replay/"
+  ]
+}

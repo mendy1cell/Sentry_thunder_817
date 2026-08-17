@@ -1,0 +1,110 @@
+{
+  "task": 23,
+  "status": "VERIFIED_DELIVERED_TAXONOMY_CORRECTED",
+  "summary": "Enriched planning/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml with ONLY the static facts proven by the Task 22 actual-robot source manifest, added a focused profile-source contract test, then CORRECTED the evidence taxonomy after an independent verifier (ses_0143b1e21ffeSd6csBHeLlYdnV) flagged four false labels. Every source-proven field points its evidence at the checked-in manifest and pins SHA-256 05f61e26...; configured stays false and all live/firmware/safety/camera-extrinsic requirements remain null. The corrective commit re-tagged chassis limits and both transforms from physical-test labels (chassis_test/calibration_run) to honest navigation_config source with static_document evidence (they are Nav2/Super-LIO config facts, NOT dynamometer tests or calibration runs), corrected the IMU-extrinsic source comment (super_lio lio.extrinsic.lidar_imu, not MID360_config.json), and added navigation_config to the validator ALLOWED_SOURCES (additive only). Production validator unchanged in behavior: fails (exit 1) on configured + every genuine unresolved blocker, reports NONE of the filled fields. Contract test locks the corrected taxonomy and a mutation proves reverting to the false labels fails.",
+  "baseline": {
+    "head_pre_enrich": "1187c64cf2ace0b81c417995c8a7653432a4db6b",
+    "head_enrich": "fd8595b4b796d048ceb155521685e2f2d990982a",
+    "head_corrected": "f4c6145fa231ea825b832d484b9d448a1f63853e",
+    "branch": "feat/hardware-adaptation-dual-lio",
+    "upstream": "mendy/feat/hardware-adaptation-dual-lio",
+    "manifest_sha256": "05f61e269194a3d454cbf137b4fcdef7660740c7e5ae592cdd5b950e14a10ede"
+  },
+  "taxonomy_correction": {
+    "verifier": "ses_0143b1e21ffeSd6csBHeLlYdnV",
+    "verdict": "needs-fix solely for false evidence taxonomy; all numeric values and fail-closed behavior were correct.",
+    "defects": [
+      "chassis.max_linear_speed/max_angular_speed tagged source: chassis_test (falsely claims a physical chassis dynamometer test); values are Nav2 config params from nav2_params_real.yaml.",
+      "Evidence used evidence_kind: calibration_record via a *manifest_calibration anchor (falsely claims calibration records); the evidence is the static source manifest.",
+      "Transforms tagged source: calibration_run (falsely claims calibration runs); they derive from static config files.",
+      "Comment misattributed IMU extrinsic [-0.011,-0.02329,0.04412] to MID360_config.json; actual source is lio.extrinsic.lidar_imu in super_lio_mid360_real.yaml / livox_360.yaml."
+    ],
+    "before_after": {
+      "chassis.max_linear_speed": {"source_before": "chassis_test", "kind_before": "calibration_record", "source_after": "navigation_config", "kind_after": "static_document"},
+      "chassis.max_angular_speed": {"source_before": "chassis_test", "kind_before": "calibration_record", "source_after": "navigation_config", "kind_after": "static_document"},
+      "transforms.lidar_to_base": {"source_before": "calibration_run", "kind_before": "calibration_record", "source_after": "navigation_config", "kind_after": "static_document"},
+      "transforms.imu_to_base": {"source_before": "calibration_run", "kind_before": "calibration_record", "source_after": "navigation_config", "kind_after": "static_document"}
+    },
+    "anchor_rename": "&manifest_calibration (collected_at / calibration_record) -> &manifest_static_document (source_date / static_document); manifest path + sha256 05f61e26... preserved.",
+    "validator_change": "ALLOWED_SOURCES += 'navigation_config' (additive only; all existing values retained, no checks weakened).",
+    "comment_fix": "IMU-extrinsic provenance comment corrected to 'lio.extrinsic.lidar_imu in super_lio_mid360_real.yaml / livox_360.yaml'."
+  },
+  "red": {
+    "command": "python3 -m pytest scripts/tests/test_sentry27_profile_source_evidence.py -q",
+    "exit_code": 1,
+    "result": "Original enrichment: 10 failed, 6 passed on the null template (source-proven value assertions fail). Taxonomy correction added a mutation + contract clauses that fail against the pre-fix (false-label) profile."
+  },
+  "green": {
+    "direct_test_command": "python3 -m pytest scripts/tests/test_sentry27_profile_source_evidence.py -q",
+    "direct_test_result": "17 passed (run twice; identical). Positive source-evidence + validator-integration + 7 mutation tests (5 value-mutation + reserved-field-fill + taxonomy-revert).",
+    "robot_profile_tests_command": "python3 -m pytest scripts/tests/test_robot_profile.py scripts/tests/test_robot_profile_provenance.py scripts/tests/test_sentry27_profile_source_evidence.py scripts/tests/test_actual_robot_source_manifest.py -q",
+    "robot_profile_tests_result": "50 passed, 2 skipped (run twice; identical).",
+    "full_suite_command": "python3 -m pytest scripts/ -q",
+    "full_suite_result": "100 passed, 2 skipped (run twice; identical). No regression.",
+    "bytecode_hygiene": "PYTHONPYCACHEPREFIX=/tmp/opencode/task23fix2 python3 -m compileall -q scripts/ -> exit 0.",
+    "syntax": "python3 -m py_compile scripts/tests/test_sentry27_profile_source_evidence.py scripts/robot_profile_evidence.py -> exit 0.",
+    "loc": "test_sentry27_profile_source_evidence.py: 241 pure LOC (< 250 ceiling); sentry27.yaml: 122 pure LOC (data file); robot_profile_evidence.py: 194 pure LOC (+1 line, additive enum value)."
+  },
+  "confirmed_source_facts": {
+    "firmware.protocol_version": "packet-schema-e53e9c4911a03324 (source-schema identity from packet.hpp SHA e53e9c49..., NOT a firmware binary version)",
+    "serial.vid": "0483", "serial.pid": "5740", "serial.baud_rate": "115200", "serial.parity": "none", "serial.stop_bits": 1,
+    "lidar.model": "Livox MID360", "lidar.ip": "192.168.1.155 (MID360_config.json)", "lidar.host_ip": "192.168.1.50",
+    "lidar.ports": "command 56100 / push 56200 / point 56300 / imu 56400 / log 56500",
+    "imu.accelerometer_units": "g", "imu.gyroscope_units": "rad/s", "imu.time_source": "livox_packet_timestamp",
+    "transforms.lidar_to_base": "identity rotation, translation [0,0,0.66] from measurement_params_real.yaml; source navigation_config; evidence_kind static_document; identity_measured=false",
+    "transforms.imu_to_base": "identity rotation, translation [-0.011,-0.02329,0.70412] = base->lidar[0,0,0.66] composed with lidar->imu[-0.011,-0.02329,0.04412] from lio.extrinsic.lidar_imu in super_lio_mid360_real.yaml / livox_360.yaml; driver 180-deg IMU data extrinsic NOT applied to TF; source navigation_config; evidence_kind static_document; identity_measured=false",
+    "chassis.max_linear_speed": "2.4 (configured Nav2 velocity-smoother source limit from nav2_params_real.yaml; source navigation_config; evidence_kind static_document)",
+    "chassis.max_angular_speed": "2.8 (configured Nav2 source limit; source navigation_config; evidence_kind static_document)",
+    "evidence_record": "All proven fields' evidence point at ../../../../docs/hardware/actual-robot-source-manifest.json with sha256 05f61e26...; ALL proven fields (including transforms + chassis limits after the taxonomy correction) use evidence_kind static_document with source_date 2026-08-10T12:37:08Z. Chassis limits and transforms use source navigation_config; other config values use their respective allowed sources."
+  },
+  "unresolved_requirements": [
+    "configured stays false (production fail-closed)",
+    "firmware.version: binary firmware version not evidenced by source files",
+    "serial.stable_symlink: stable /dev/serial/by-id path requires live udev enumeration",
+    "serial.serial_number: MCU serial requires live enumeration",
+    "serial.data_bits: not explicit in evidenced source",
+    "lidar.serial_number: Livox unit serial requires live device query",
+    "cameras[0].serial_number: active front camera serial not in source config; commented legacy serial intentionally not used",
+    "time_sync.method / status: no PTP/NTP service evidenced",
+    "chassis.watchdog_timeout: velocity_smoother 1.0 is a Nav2 parameter, not a hardware bridge watchdog",
+    "transforms.cameras[0].matrix: front camera is on dynamic gimbal_link; static base->camera extrinsic cannot be evidenced"
+  ],
+  "production_validator": {
+    "command": "python3 scripts/validate_robot_profile.py planning/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml",
+    "exit_code": 1,
+    "result": "Profile validation: FAIL. 57 blocker lines, unchanged across the taxonomy correction. Reports configured + every genuine unresolved blocker; reports NONE of the filled fields (incl. the four re-tagged navigation_config fields) as missing/invalid. navigation_config accepted by the additive enum; no validator checks weakened.",
+    "stderr_path": "/tmp/sentry27_val_final.txt"
+  },
+  "probes": {
+    "value_mutations": "lidar.ip / baud / base->lidar Z / imu composition / protocol hash mutations each raise in _assert_contract.",
+    "reserved_field_fill": "serial.data_bits set to 8 reusing manifest evidence: _assert_contract raises.",
+    "taxonomy_revert_mutation": "Reverting chassis source->chassis_test, transforms source->calibration_run, imu_to_base evidence_kind->calibration_record: _assert_contract raises (locks honest taxonomy; regression guard for the verifier defect).",
+    "validator_enum_additive": "Synthetic fixture complete_sentry27.yaml still uses chassis_test/calibration_run/calibration_record (valid); adding navigation_config broke no existing test.",
+    "flaky_tests": "Direct, robot-profile, and full suite each deterministic across two runs; pure file/YAML/hash assertions."
+  },
+  "source_integrity": {
+    "manifest_sha256_post": "05f61e269194a3d454cbf137b4fcdef7660740c7e5ae592cdd5b950e14a10ede",
+    "manifest_unchanged": "git diff vs Task22 manifest = 0 lines; byte-identical to 1187c64.",
+    "no_source_files_written": "Three files touched: sentry27.yaml (re-tag + comment), robot_profile_evidence.py (+1 enum value), test_sentry27_profile_source_evidence.py (taxonomy contract + mutation). No edits to robot source trees."
+  },
+  "commit": {
+    "commit_style": "English PLAIN, Title Case, no period, Sisyphus attribution (matches Tasks 19-22 convention).",
+    "message": "Record navigation-config hardware facts honestly",
+    "sha": "f4c6145fa231ea825b832d484b9d448a1f63853e",
+    "parent": "fd8595b4b796d048ceb155521685e2f2d990982a (original enrichment commit, retained — no history rewrite)",
+    "files": [
+      "planning/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml",
+      "scripts/robot_profile_evidence.py",
+      "scripts/tests/test_sentry27_profile_source_evidence.py"
+    ],
+    "split_rationale": "One atomic corrective commit: the profile re-tag, the validator enum addition, and the test that locks the taxonomy are inseparable (profile uses the new enum value; test asserts it). Splitting would ship a profile referencing an unknown source or an enum value with no consumer.",
+    "remote": "mendy (github.com/mendy1cell/sentry27-dual-lio.git); origin (HERO upstream) untouched. fd8595b..f4c6145 pushed; local==remote==f4c6145."
+  },
+  "observations": [
+    "The taxonomy defect was self-introduced: the original Task 23 used chassis_test/calibration_run/calibration_record labels that the synthetic fixture uses, but those imply physical measurement while the actual provenance is static config. The verifier correctly caught this; the fix adds the honest navigation_config source rather than reusing a misleading existing label.",
+    "navigation_config was chosen as the new ALLOWED_SOURCES value because the chassis limits come from nav2_params_real.yaml and the transforms from measurement_params_real.yaml + super_lio livox extrinsic — all static navigation/configuration files in the actual-robot source tree.",
+    "The camera transform (transforms.cameras[0]) retains evidence_kind: calibration_record with null values; it is an explicitly unresolved field (null matrix), makes no false claim, and was out of scope for this taxonomy fix.",
+    "Network to GitHub was briefly unreachable during push (curl timeout 124); recovered on retry, push confirmed fd8595b..f4c6145."
+  ],
+  "done_claim": "Task 23 taxonomy defect FIXED: chassis.max_linear_speed/max_angular_speed and transforms.lidar_to_base/imu_to_base are re-tagged from chassis_test/calibration_run + calibration_record to honest navigation_config + static_document (manifest anchor renamed &manifest_calibration -> &manifest_static_document, path/sha256 preserved); IMU-extrinsic comment corrected to lio.extrinsic.lidar_imu in super_lio_mid360_real.yaml / livox_360.yaml; navigation_config added additively to ALLOWED_SOURCES; the contract test locks the taxonomy and a mutation proves reverting to the false labels fails. Direct 17 passed x2, robot-profile 50 passed/2 skipped x2, full scripts suite 100 passed/2 skipped x2, compileall clean, validator still fails closed (exit 1, 57 blockers unchanged, zero filled fields reported). One atomic 3-file commit f4c6145 'Record navigation-config hardware facts honestly' + Sisyphus attribution pushed to mendy (fd8595b..f4c6145); local==remote==f4c6145; Task 22 manifest byte-unchanged; worktree clean."
+}

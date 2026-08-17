@@ -1,0 +1,148 @@
+{
+  "import_manifest_version": 1,
+  "source": "reference repo 'batch and small point lio plus' (package rose_navigation)",
+  "reference_commit": "ad527217ccc0b065b63cf1d9645a26968994ea5c",
+  "license": "MIT (LICENSE.txt, Copyright (c) 2026 hyheiyue)",
+  "file_count": 35,
+  "files": [
+    {
+      "path": "3rdparty/ankerl/stl.h",
+      "sha256": "082313b6361fa0964cdbff276ce15805c450b2f2a29e9b79839d79606b25b3d9"
+    },
+    {
+      "path": "3rdparty/ankerl/unordered_dense.h",
+      "sha256": "3649bef7b8b69335f1c215809d872789c68e1a77a52ae2d4741ef15f07e52542"
+    },
+    {
+      "path": "3rdparty/liblzf/lzf.h",
+      "sha256": "43c5098ffadb63634a98d8d5fb2ac0b48aa7106dcab37ce673050591ffe9804b"
+    },
+    {
+      "path": "3rdparty/liblzf/lzfP.h",
+      "sha256": "a06e5369497e0b0cc5ebf781f3a63f14a7101e97bcb94e3bcfcf48f78f143ce8"
+    },
+    {
+      "path": "3rdparty/liblzf/lzf_c.c",
+      "sha256": "1d5271e9a6aed9caa7a22b828830f847ac83ad17d7962235373b3e292be6a5f1"
+    },
+    {
+      "path": "3rdparty/liblzf/lzf_d.c",
+      "sha256": "ed2f56c7ec87429e08267af73cb816d15c8fb78281627baee1e0815527df3dae"
+    },
+    {
+      "path": "LICENSE.txt",
+      "sha256": "39160d7e0d756b7bb37e8a9338cd6eb827d67af916f4a46ede710064cc0521b3"
+    },
+    {
+      "path": "config/mid360_lm.yaml",
+      "sha256": "04adbc7287c7cc5087303a4f4526f6b1ee006f3cba170d49d01284ef88e79b34"
+    },
+    {
+      "path": "test/test_reset_concurrency.cpp",
+      "sha256": "4fda5357d8b786f2e015df049ba9b05cfcb4642b3b0a0631df7e0b986a9c6e80"
+    },
+    {
+      "path": "src/lm/common.hpp",
+      "sha256": "5af5d5a261286023d1f9a1d6034718d0eb1e3b73bafb339fc816648efa524765"
+    },
+    {
+      "path": "src/lm/eskf.h",
+      "sha256": "ceaeb115feb6b9aa91d6eb39fc20130e20767bf0273d9adfed2e55f71666d1a0"
+    },
+    {
+      "path": "src/lm/estimator.cpp",
+      "sha256": "8e6e9020f93e354d4138fae57b0c3b942d623c2f82c181e1b43f332f0783b3e5"
+    },
+    {
+      "path": "src/lm/estimator.h",
+      "sha256": "a01e027b8d63a7ede81c816a0ea37619eb4f25ff2633a43a5d6ab8f2eabe929c"
+    },
+    {
+      "path": "src/lm/lidar_adapter/base_lidar.h",
+      "sha256": "a4062071050df4a381da4de7ab5aade752128183c054f23252e796134c7f1291"
+    },
+    {
+      "path": "src/lm/lidar_adapter/custom_mid360_driver.h",
+      "sha256": "95c547c2c51b78e1f2a9c9baa8e036c6a9952c5dea3c5f17020a52cb8cf942ed"
+    },
+    {
+      "path": "src/lm/lidar_adapter/livox_custom_msg.h",
+      "sha256": "7fabd6f2e7a35a8fb19b5db52ca32ac53018fa1294d307f327902ee628bdf0d6"
+    },
+    {
+      "path": "src/lm/lidar_adapter/livox_pointcloud2.h",
+      "sha256": "bd90f307b0633493211d52eb37318b0c8eedffebf5e7c6b8b04a07c25f7f7541"
+    },
+    {
+      "path": "src/lm/lidar_adapter/unitree_lidar.h",
+      "sha256": "396373a6184c1d59e6e9f966d082558bca1810da20b136afc91ae3eb20976a4c"
+    },
+    {
+      "path": "src/lm/lidar_adapter/velodyne_pointcloud2.h",
+      "sha256": "be09633bdbaf0a09e6d565916b416a369e4f2e377a6ae88fdd8b409476ad4257"
+    },
+    {
+      "path": "src/lm/small_ivox.h",
+      "sha256": "7f4159dafa9d6b985790f01dfde24a769ae73e64d1e2fe46d4e343c2c30deccd"
+    },
+    {
+      "path": "src/lm/small_oct_vox.hpp",
+      "sha256": "138e6b45316786e26d2b38100a2dc3ba17aa6b6095c2c3a5b9dc499296d760c4"
+    },
+    {
+      "path": "src/lm/small_point_lio.cpp",
+      "sha256": "958b0565ab4ad4527894e5d52ac0fb906c343dea98b2516171fef4a5fbcdd250"
+    },
+    {
+      "path": "src/lm/small_point_lio.hpp",
+      "sha256": "0a33867553c530402a684efc1d75180254c4e61c87e51f00c62b1a5ab039ce2e"
+    },
+    {
+      "path": "src/lm/small_point_lio_node.cpp",
+      "sha256": "cdba9e84a81ec1ed40580f253a5e2c78a71c41c337cdbc0d40888e4548cff765"
+    },
+    {
+      "path": "src/lm/so3_math.h",
+      "sha256": "9408fa23c050ce1e3cee14ce37b65f63060c77e46c2b71ee51ba39e1d1992a13"
+    },
+    {
+      "path": "src/utils/io/pcd_io.cpp",
+      "sha256": "3454b3936ad69f51713bf1f10574357c6cf961beed38f7a16947581c8852d1ad"
+    },
+    {
+      "path": "src/utils/io/pcd_io.h",
+      "sha256": "4cb468a823c67b187b75b2c773f6c76dcfd48065e90ee804cbb10f180cc936f2"
+    },
+    {
+      "path": "src/utils/lock_queue.hpp",
+      "sha256": "2becbd5a43a6907a7a2f18c5e057031fd4badc56d2433ae6eaa7283f68d37ab6"
+    },
+    {
+      "path": "src/utils/mapping/pcd_mapping.cpp",
+      "sha256": "3abb8b956f70d01902f18e4750f273774a971865b4f2450fc0e496e74814f7eb"
+    },
+    {
+      "path": "src/utils/mapping/pcd_mapping.h",
+      "sha256": "8f4bb8e4fbd34739c3af15d687aaad36a080ed692d2a1f4cc7113f115a114707"
+    },
+    {
+      "path": "src/utils/rcl_tf.hpp",
+      "sha256": "a4d0cfd88d2ed5d14c8c307a854045bf18185b5ffece3fb4516362ec6b1512c2"
+    },
+    {
+      "path": "src/utils/rclcpp_parameter_node.hpp",
+      "sha256": "b27e1d9c7f5575845b95086ad5a5e1bdc69221178fb730d46a247e76a91c7439"
+    },
+    {
+      "path": "src/utils/utils.hpp",
+      "sha256": "6b8cb2324d7068b6eed715bee906887756de3723a54444505bbd23ae952beb2d"
+    }
+  ],
+  "adaptation": {
+    "src/param_deliver.h.in": "b4dd8972713c05ec41f17f015e12b30fea1cad4b55c0bba077f7069828efdcff",
+    "launch/mid360_lm.launch.py": "7de8f3d4eb00fbccdf0f287d310126477d32643aaf04236fdedc49e38e34d9ce",
+    "src/lm/small_point_lio.cpp": "e5f4ec4042c7be376090b9e07e29b2d536b17ec802341c38c2652ef58634847e",
+    "config/hero_normalized.yaml": "dbac4ea6dae43ac070a31bb9b0eef4b83a166bcdd4fcdffde64e31f4914ab90e",
+    "launch/hero_small_point_lio.launch.py": "58709c129565f368785e555c2a7e1abc9496b550687c84b6eaf561dc9adac88d"
+  }
+}

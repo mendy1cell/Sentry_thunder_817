@@ -1,0 +1,42 @@
+schema_version: 1
+contract_version: "1.0.0"
+contract_set: "sentry27-runtime-v1"
+
+topics:
+  nav_command:
+    name: "/control/nav_cmd_vel"
+    type: "geometry_msgs/msg/Twist"
+    qos: {reliability: reliable, durability: volatile, history: keep_last, depth: 10}
+  chassis_command:
+    name: "/control/chassis_cmd_vel"
+    type: "geometry_msgs/msg/Twist"
+    qos: {reliability: reliable, durability: volatile, history: keep_last, depth: 10}
+
+owners:
+  nav_command_publishers: [nav2_controller, test_command_source, teleop_command_source]
+  chassis_command_publishers: [fake_vel_transform]
+  chassis_command_subscribers: [hardware_bridge]
+  mcu_writers: [hardware_bridge]
+
+pipeline:
+  nav_command_input: "/control/nav_cmd_vel"
+  transform: fake_vel_transform
+  chassis_command_output: "/control/chassis_cmd_vel"
+  bridge: hardware_bridge
+  mcu_writer: hardware_bridge
+
+watchdog:
+  owner: hardware_bridge
+  zero_command_required: true
+
+forbidden_direct_paths:
+  - "planner -> chassis"
+  - "planner -> mcu"
+  - "teleop_command_source -> chassis"
+  - "teleop_command_source -> mcu"
+  - "lio_backend -> chassis"
+  - "lio_backend -> mcu"
+  - "test_command_source -> chassis"
+  - "test_command_source -> mcu"
+  - "rose -> chassis"
+  - "rose -> mcu"

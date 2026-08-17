@@ -1,0 +1,98 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="sentry_robot" canonical_link="base_link">
+    <static>false</static>
+    <link name="base_footprint">
+      <gravity>false</gravity>
+    </link>
+    <link name="base_link">
+      <pose relative_to="base_footprint">0 0 0.10 0 0 0</pose>
+      <gravity>false</gravity>
+      <!-- No collision body: HolonomicPoseSystem drives the pose kinematically
+           via SetWorldPoseCmd; a collision body conflicts with the physics
+           solver and the robot gets ejected on contact with the arena mesh. -->
+      <visual name="base_visual">
+        <pose>0 0 0.05 0 0 1.57079632679</pose>
+        <geometry><box><size>0.2 0.3 0.1</size></box></geometry>
+        <material><diffuse>1 0.45 0.05 1</diffuse></material>
+      </visual>
+      <visual name="front_left_wheel">
+        <pose>0.1 0.13 0 -1.57079632679 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.05</length></cylinder></geometry>
+        <material><diffuse>0.1 0.1 0.1 1</diffuse></material>
+      </visual>
+      <visual name="rear_left_wheel">
+        <pose>-0.1 0.13 0 -1.57079632679 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.05</length></cylinder></geometry>
+        <material><diffuse>0.1 0.1 0.1 1</diffuse></material>
+      </visual>
+      <visual name="front_right_wheel">
+        <pose>0.1 -0.13 0 -1.57079632679 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.05</length></cylinder></geometry>
+        <material><diffuse>0.1 0.1 0.1 1</diffuse></material>
+      </visual>
+      <visual name="rear_right_wheel">
+        <pose>-0.1 -0.13 0 -1.57079632679 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.05</length></cylinder></geometry>
+        <material><diffuse>0.1 0.1 0.1 1</diffuse></material>
+      </visual>
+    </link>
+
+    <joint name="base_footprint_to_base_link" type="fixed">
+      <pose relative_to="base_footprint">0 0 0.10 0 0 0</pose>
+      <parent>base_footprint</parent>
+      <child>base_link</child>
+    </joint>
+
+    <!-- Sentry27 hardware-adaptation: sensor frames aligned to the target
+         URDF (sentry27.urdf):
+           base_link -> lidar_link  [0, 0, 0.66]
+           base_link -> imu_link    [-0.011, -0.02329, 0.70412]
+         The backend extrinsic lidar->imu then matches the real-car config. -->
+    <link name="imu_link">
+      <pose relative_to="base_link">-0.011 -0.02329 0.70412 0 0 0</pose>
+      <gravity>false</gravity>
+      <sensor name="mid360_imu" type="imu">
+        <always_on>true</always_on>
+        <update_rate>100</update_rate>
+        <topic>/livox/imu</topic>
+        <gz_frame_id>imu_link</gz_frame_id>
+      </sensor>
+    </link>
+    <joint name="imu_joint" type="fixed">
+      <pose relative_to="base_link">-0.011 -0.02329 0.70412 0 0 0</pose>
+      <parent>base_link</parent>
+      <child>imu_link</child>
+    </joint>
+
+    <link name="lidar_link">
+      <pose relative_to="base_link">0 0 0.66 0 0 0</pose>
+      <gravity>false</gravity>
+      <sensor name="livox_csv_raycast" type="custom">
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <topic>/livox/lidar</topic>
+        <plugin filename="libgz_livox_raycast_system.so" name="gz_livox_simulation::LivoxRaycastSystem">
+          <csv_file_name>package://ros2_livox_simulation/scan_mode/mid360.csv</csv_file_name>
+          <samples>30000</samples>
+          <downsample>50</downsample>
+          <min_range>0.1</min_range>
+          <max_range>200.0</max_range>
+          <scan_rate_hz>10</scan_rate_hz>
+          <frame_id>lidar_link</frame_id>
+          <topic>/livox/lidar</topic>
+        </plugin>
+      </sensor>
+    </link>
+    <joint name="livox_joint" type="fixed">
+      <pose relative_to="base_link">0 0 0.66 0 0 0</pose>
+      <parent>base_link</parent>
+      <child>lidar_link</child>
+    </joint>
+
+    <plugin filename="libgz_holonomic_pose_system.so" name="gz_livox_simulation::HolonomicPoseSystem">
+      <topic>/cmd_vel_chassis</topic>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+  </model>
+</sdf>

@@ -1,0 +1,67 @@
+Task 2 — Launch: fix shinji publish_tf boolean coercion
+========================================================
+Repo: /home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation (ROS 2 Jazzy)
+
+Defect: hero_shinji.launch.py:51-52 coerced the `publish_tf` launch argument
+with a case-sensitive `publish_tf == 'true'` comparison and a fragile JSON
+string-replace on the raw template text. modes_launch.py:187-189 passes
+`publish_tf` as a PythonExpression producing the Python literals 'True'/'False'
+(capital T/F), so `relocalization:=shinji` was silently coerced to
+publish_map2odom_tf=false, and a missing/stale template key would no-op silently.
+
+Fix (hero_shinji.launch.py):
+  - parse the template with json.loads
+  - coerce publish_tf via `value.strip().lower() in ('true','1')` (truthy:
+    true/True/TRUE/1; everything else — false/False/0/yes/'' — is falsy)
+  - set `ros.publish_map2odom_tf` programmatically
+  - raise RuntimeError if the key is absent (stale_state guard)
+  - substitute __GLOBALMAP_DIRECTORY__ / __RUNTIME_DIR__ placeholders by
+    recursive walk over string values (equivalent to the old token replace)
+
+Test (scripts/tests/test_shinji_contract.py, class ShinjiPublishTfCoercionTests):
+  drives the real validate_and_configure body with a monkeypatched
+  get_package_share_directory pointing at perception/global_localization/shinji/,
+  asserts on the GENERATED RUNTIME CONFIG FILE content. Launch-framework imports
+  are stubbed so the suite stays green under `PYTHONPATH=.` (which drops the ROS
+  site-packages path).
+
+Adversarial classes probed:
+  - stale_state:   test_missing_template_key_raises (fails loudly, not skip)
+  - malformed input: test_publish_tf_normalization_is_deterministic
+    ('True'/'true'/'TRUE'/'1' => true; 'False'/'false'/'FALSE'/'0'/'yes'/'' => false)
+  - misleading_success_output: asserts on json.loads(RUNTIME_CONFIG) content,
+    not on absence of exceptions.
+
+------------------------------------------------------------------------
+FAILING-FIRST RUN (new assertions vs ORIGINAL launch code)
+  $ PYTHONPATH=. python3 -m unittest scripts.tests.test_shinji_contract.ShinjiPublishTfCoercionTests -v
+
+test_auto_mode_coerces_publish_tf_false ... ok
+test_missing_template_key_raises ... FAIL
+test_publish_tf_normalization_is_deterministic ... FAIL
+test_shinji_mode_coerces_publish_tf_true ... FAIL
+
+FAIL: test_missing_template_key_raises
+  AssertionError: RuntimeError not raised        (silent no-op today)
+FAIL: test_publish_tf_normalization_is_deterministic
+  AssertionError: False is not True : True
+FAIL: test_shinji_mode_coerces_publish_tf_true
+  AssertionError: False is not True              (shinji mode coerces to false today)
+Ran 4 tests ... FAILED (failures=3)
+========================================================================
+PASSING RUN (after fix)
+  $ PYTHONPATH=. python3 -m unittest scripts.tests.test_shinji_contract -v
+
+Ran 12 tests in 0.121s  OK   (8 pre-existing + 4 new assertions)
+========================================================================
+Real-ROS render sanity check (source /opt/ros/jazzy/setup.bash; import launch
+module; real LaunchContext; monkeypatched get_package_share_directory):
+  publish_tf='True'  -> publish_map2odom_tf=True
+  publish_tf='False' -> publish_map2odom_tf=False
+  publish_tf='true'  -> publish_map2odom_tf=True
+  publish_tf='0'     -> publish_map2odom_tf=False
+  publish_tf='yes'   -> publish_map2odom_tf=False
+  Diff vs template: only publish_map2odom_tf changed; placeholders substituted;
+  no other config key altered (verified by recursive key/value walk).
+========================================================================
+Deferred (orchestrator QA lane): smoke_relocalization.py auto-mode TF-owner check.

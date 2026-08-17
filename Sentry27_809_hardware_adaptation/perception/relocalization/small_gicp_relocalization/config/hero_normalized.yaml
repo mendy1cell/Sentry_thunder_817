@@ -1,0 +1,27 @@
+/**:
+  ros__parameters:
+    use_sim_time: false
+    # Normalized HERO relocalization contract: the LIO backend publishes
+    # odom->base_link while this node alone owns map->odom.
+    input_cloud_topic: /localization/cloud_registered
+    map_frame: map
+    odom_frame: odom
+    robot_base_frame: base_link
+    seed_topic: /localization/map_to_odom_seed
+    # prior_pcd_file is provided by the launch argument; empty is rejected.
+    # Safe acceptance gates tuned for the Sentry27 prior map.
+    num_threads: 4
+    num_neighbors: 10
+    global_leaf_size: 0.25
+    registered_leaf_size: 0.25
+    max_dist_sq: 1.0
+    min_registration_inliers: 100
+    max_registration_mean_error: 0.5
+    max_iterations: 10
+    constrain_to_ground: true
+    map_ground_z: 0.0
+    max_registration_translation_correction: 2.0
+    max_registration_yaw_correction: 0.7853981633974483
+    require_seed_for_initial_alignment: false
+    init_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    map_to_prior_pcd: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]

@@ -1,0 +1,35 @@
+{
+  "authoritative_commit": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+  "imports": [
+    {
+      "path": "CMakeLists.txt",
+      "sha256": "a52cba293f0a5bd2d9c6b08a54e67123be84a3cc9b94a611ebddd30b556f0cac",
+      "task22_manifest_entry": false
+    },
+    {
+      "path": "package.xml",
+      "sha256": "4754fd95c0e14cb43da5fe032a6a9f47b491db47a3d694780d46cc76fdd90910",
+      "task22_manifest_entry": false
+    },
+    {
+      "path": "include/fake_vel_transform/fake_vel_transform.hpp",
+      "sha256": "7acb32993b2005d125e7385d8ff71bde57ea94f0bb2e40946768d146dbe67ec3",
+      "task22_manifest_entry": false
+    },
+    {
+      "path": "src/fake_vel_transform.cpp",
+      "sha256": "8ac977958f17714c7a425fab3d2f02450a4e0d851e1a5728387932283092c73f",
+      "task22_manifest_entry": true
+    },
+    {
+      "path": "launch/fake_vel_transform.launch.py",
+      "sha256": "9c49daf9784033629314a5ca4f48db4ed629e242d2a08a37f44b9bca52923fe4",
+      "task22_manifest_entry": false
+    },
+    {
+      "path": "README.md",
+      "sha256": "0929ab855d6f12b8bd60b949cf2cfe8a8fb9c03a0088153187a5e5e567cbf6e0",
+      "task22_manifest_entry": false
+    }
+  ]
+}

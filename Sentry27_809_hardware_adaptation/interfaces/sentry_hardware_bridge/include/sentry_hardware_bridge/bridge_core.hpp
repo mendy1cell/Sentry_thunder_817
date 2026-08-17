@@ -1,0 +1,79 @@
+// Copyright 2026 HERO Sentry maintainers
+// Licensed under the Apache License, Version 2.0
+
+#ifndef SENTRY_HARDWARE_BRIDGE__BRIDGE_CORE_HPP_
+#define SENTRY_HARDWARE_BRIDGE__BRIDGE_CORE_HPP_
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+#include "sentry_hardware_bridge/mapping.hpp"
+#include "sentry_hardware_bridge/runtime_config.hpp"
+#include "sentry_hardware_bridge/stream_parser.hpp"
+#include "sentry_hardware_bridge/transport.hpp"
+
+namespace sentry_hardware_bridge {
+
+enum class BridgeState : std::uint8_t { starting, active, stopped };
+enum class StopReason : std::uint8_t {
+  none,
+  startup_write,
+  rejected_command,
+  command_write,
+  watchdog,
+  read_fault,
+  shutdown
+};
+
+struct BridgeCounters {
+  std::uint64_t startup_zero_attempts{0U};
+  std::uint64_t safety_zero_attempts{0U};
+  std::uint64_t command_frames{0U};
+  std::uint64_t rejected_commands{0U};
+  std::uint64_t transport_faults{0U};
+  std::uint64_t hp_unavailable{0U};
+};
+
+struct BridgeSnapshot {
+  const BridgeState state;
+  const StopReason stop_reason;
+  const BridgeCounters bridge;
+  const ParserCounters parser;
+  const std::optional<GameStatusPatch> game_status;
+  const std::optional<RobotStatusPatch> robot_status;
+  const std::optional<TeamHpPatch> team_hp;
+};
+
+class BridgeCore {
+public:
+  using TimePoint = std::chrono::steady_clock::time_point;
+
+  BridgeCore(RuntimeConfig config, std::unique_ptr<FrameTransport> transport);
+  bool start(TimePoint now);
+  bool handle_command(const ChassisTwist &command, TimePoint now);
+  void tick(TimePoint now);
+  void shutdown();
+  BridgeSnapshot snapshot() const;
+
+private:
+  void safe_stop(StopReason reason, bool attempt_zero);
+  void handle_packets(const std::vector<Packet> &packets);
+
+  RuntimeConfig config_;
+  std::unique_ptr<FrameTransport> transport_;
+  StreamParser parser_;
+  BridgeState state_{BridgeState::starting};
+  StopReason stop_reason_{StopReason::none};
+  BridgeCounters counters_;
+  TimePoint last_command_{};
+  std::optional<TeamColor> team_color_;
+  std::optional<GameStatusPatch> game_status_;
+  std::optional<RobotStatusPatch> robot_status_;
+  std::optional<TeamHpPatch> team_hp_;
+};
+
+} // namespace sentry_hardware_bridge
+
+#endif

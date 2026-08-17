@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Runtime smoke for the extracted Small Point LIO package (launch-level).
+
+Requires a sourced ROS Jazzy environment and the built small_point_lio
+install (SENTRY_LIO_INSTALL or the repository install/). Verifies the
+node starts from the extracted launch file and shuts down cleanly, that the
+disabled backend mode launches nothing, and that mode:=small_point_lio
+(mode-level bringup) exposes exactly one /tf_static publisher
+(robot_state_publisher).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INSTALL = os.environ.get("SENTRY_LIO_INSTALL", os.path.join(REPO, "install"))
+BRINGUP_INSTALL = os.environ.get(
+    "SENTRY_BRINGUP_INSTALL", os.path.join(REPO, "install"))
+SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&", "source", f"{INSTALL}/setup.bash", "&&"]
+SOURCE_BRINGUP = SOURCE + [
+    "source", f"{BRINGUP_INSTALL}/setup.bash", "&&"]
+
+
+def env() -> dict[str, str]:
+    result = dict(os.environ)
+    kept = [
+        entry for entry in result.get("LD_LIBRARY_PATH", "").split(":")
+        if entry and "/opt/MVS" not in entry
+    ]
+    result["LD_LIBRARY_PATH"] = ":".join(kept)
+    return result
+
+
+def sh(cmd: str, timeout: int = 60) -> tuple[int, str]:
+    result = subprocess.run(
+        ["bash", "-c", " ".join(SOURCE) + " " + cmd],
+        capture_output=True, text=True, timeout=timeout, env=env(),
+    )
+    return result.returncode, result.stdout + result.stderr
+
+
+def wait_for(predicate, timeout: float) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def main() -> int:
+    problems: list[str] = []
+    problems += smoke_upstream_launch()
+    time.sleep(3.0)
+    problems += smoke_hero_launch()
+    time.sleep(3.0)
+    problems += smoke_modes_tf_static()
+    if problems:
+        for problem in problems:
+            print(f"small_point_lio smoke: FAIL: {problem}", file=sys.stderr)
+        return 1
+    print("small_point_lio smoke: PASS")
+    return 0
+
+
+def smoke_modes_tf_static() -> list[str]:
+    """mode:=small_point_lio must expose exactly one /tf_static publisher."""
+    problems: list[str] = []
+    launch = subprocess.Popen(
+        ["bash", "-c", " ".join(SOURCE_BRINGUP) + " "
+         "ros2 launch hero2025_nav_bringup modes_launch.py "
+         "mode:=small_point_lio"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env(),
+        start_new_session=True,
+    )
+    try:
+        def node_up() -> bool:
+            code, out = sh_bringup("ros2 node list")
+            return code == 0 and "/small_point_lio" in out and \
+                "/robot_state_publisher" in out
+
+        if not wait_for_bringup(node_up, 30):
+            out = launch.stdout.read() if launch.stdout else ""
+            problems.append(f"modes small_point_lio nodes did not appear: {out[-400:]}")
+            return problems
+        code, info = sh_bringup("ros2 topic info /tf_static -v")
+        if code != 0:
+            problems.append("modes: /tf_static info query failed")
+        else:
+            publishers = [
+                line for line in info.splitlines()
+                if "Publisher count" in line]
+            if not publishers or publishers[0].strip() != "Publisher count: 1":
+                problems.append(
+                    f"modes: /tf_static publisher count != 1: "
+                    f"{publishers[0].strip() if publishers else 'none'}")
+    finally:
+        try:
+            os.killpg(os.getpgid(launch.pid), 15)
+        except ProcessLookupError:
+            pass
+        try:
+            launch.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(launch.pid), 9)
+            except ProcessLookupError:
+                pass
+            launch.kill()
+    sh_bringup("ros2 daemon stop || true")
+    return problems
+
+
+def sh_bringup(cmd: str, timeout: int = 60) -> tuple[int, str]:
+    result = subprocess.run(
+        ["bash", "-c", " ".join(SOURCE_BRINGUP) + " " + cmd],
+        capture_output=True, text=True, timeout=timeout, env=env(),
+    )
+    return result.returncode, result.stdout + result.stderr
+
+
+def wait_for_bringup(predicate, timeout: float) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def smoke_hero_launch() -> list[str]:
+    problems: list[str] = []
+    launch = subprocess.Popen(
+        ["bash", "-c", " ".join(SOURCE) + " "
+         "ros2 launch small_point_lio hero_small_point_lio.launch.py backend:=enabled"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env(),
+        start_new_session=True,
+    )
+    try:
+        def node_up() -> bool:
+            code, out = sh("ros2 node list")
+            return code == 0 and "/small_point_lio" in out
+
+        if not wait_for(node_up, 30):
+            out = launch.stdout.read() if launch.stdout else ""
+            problems.append(f"hero node did not appear: {out[-400:]}")
+            return problems
+        code, topics = sh("ros2 topic list")
+        for topic in ("/sensors/lidar", "/sensors/imu",
+                      "/localization/odometry", "/localization/cloud_registered"):
+            if topic not in topics:
+                problems.append(f"hero missing topic {topic}")
+        for legacy in ("/Odometry", "/cloud_registered", "/odom_path", "/lm_marker"):
+            code, legacy_info = sh(f"ros2 topic info {legacy}")
+            if code == 0 and "Publisher count: 0" not in legacy_info:
+                problems.append(f"hero still publishes legacy topic {legacy}")
+        code, odom_info = sh("ros2 topic info /localization/odometry -v")
+        if "Reliability: RELIABLE" not in odom_info:
+            problems.append("hero odometry QoS is not reliable")
+        code, cloud_info = sh("ros2 topic info /localization/cloud_registered -v")
+        if "Reliability: BEST_EFFORT" not in cloud_info:
+            problems.append("hero cloud QoS is not best_effort")
+        code, services = sh("ros2 service list")
+        for service in ("/localization/save_map", "/localization/reset"):
+            if service not in services:
+                problems.append(f"hero missing service {service}")
+    finally:
+        try:
+            os.killpg(os.getpgid(launch.pid), 15)
+        except ProcessLookupError:
+            pass
+        try:
+            launch.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(launch.pid), 9)
+            except ProcessLookupError:
+                pass
+            launch.kill()
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        code, nodes = sh("ros2 node list")
+        if code == 0 and "/small_point_lio" not in nodes:
+            break
+        time.sleep(0.5)
+    else:
+        problems.append("hero node still running after shutdown")
+    sh("ros2 daemon stop || true")
+
+    code, out = sh(
+        "timeout 20 ros2 launch small_point_lio hero_small_point_lio.launch.py backend:=disabled"
+    )
+    if "no sensor input opened" not in out:
+        problems.append("hero disabled mode did not log cleanly")
+    code, after = sh("ros2 node list")
+    if "/small_point_lio" in after:
+        problems.append("hero disabled mode left a node running")
+    return problems
+
+
+def smoke_upstream_launch() -> list[str]:
+    problems: list[str] = []
+    launch = subprocess.Popen(
+        ["bash", "-c", " ".join(SOURCE) + " "
+         "ros2 launch small_point_lio mid360_lm.launch.py backend:=enabled "
+         "lidar_type:=livox_pointcloud2"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env(),
+        start_new_session=True,
+    )
+    try:
+        def node_up() -> bool:
+            code, out = sh("ros2 node list")
+            return code == 0 and "/rose_navigation_lm_node" in out
+
+        if not wait_for(node_up, 30):
+            out = launch.stdout.read() if launch.stdout else ""
+            problems.append(f"node did not appear: {out[-400:]}")
+        else:
+            code, topics = sh("ros2 topic list")
+            for topic in ("/livox/lidar", "/livox/imu"):
+                if topic not in topics:
+                    problems.append(f"missing sensor subscription topic {topic}")
+            code, services = sh("ros2 service list")
+            for service in ("/localization/save_map", "/localization/reset"):
+                if service not in services:
+                    problems.append(f"missing service {service}")
+    finally:
+        try:
+            os.killpg(os.getpgid(launch.pid), 15)
+        except ProcessLookupError:
+            pass
+        try:
+            launch.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(launch.pid), 9)
+            except ProcessLookupError:
+                pass
+            launch.kill()
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        code, nodes = sh("ros2 node list")
+        if code == 0 and "/rose_navigation_lm_node" not in nodes:
+            break
+        time.sleep(0.5)
+    else:
+        problems.append("node still running after shutdown")
+    sh("ros2 daemon stop || true")
+
+    code, out = sh(
+        "timeout 20 ros2 launch small_point_lio mid360_lm.launch.py backend:=disabled"
+    )
+    code, after = sh("ros2 node list")
+    if "/rose_navigation_lm_node" in after:
+        problems.append("disabled mode left a node running")
+
+    return problems
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

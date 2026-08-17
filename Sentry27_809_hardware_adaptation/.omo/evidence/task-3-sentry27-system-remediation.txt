@@ -1,0 +1,27 @@
+Task 3 direct verification on 2026-08-16.
+
+Implemented:
+- Seed-gated small_gicp skip publishes `reloc_status=false`.
+- Supervisor serializes and rate-limits its global query trigger.
+- Supervisor calls `/localization/relocalize`, the launch-visible remap of
+  Shinji's internal `/shinji/query` service.
+- The smoke map FPFH PCD header/body schema and timeout handling were fixed.
+
+Verification:
+- `colcon build --packages-select relocalization_supervisor --build-base
+  /tmp/opencode/t3-reloc/build --install-base /tmp/opencode/t3-reloc/install`:
+  passed.
+- `PYTHONPATH=. python3 -m unittest scripts.tests.test_relocalization_contract -v`:
+  9 passed.
+- `scripts/smoke_relocalization.py`: fails at the required first observable,
+  `/shinji/result`; it confirms `/localization/relocalize` is advertised
+  before waiting.
+
+Final runtime verification:
+- The replay fixture was updated to publish VELO-compatible x/y/z/intensity/time
+  fields, cropbox-safe points, and a matching multi-ring prior map.
+- The normalized super_lio config now enables the registered cloud output.
+- The auto smoke uses a test-only TEASER-disabled override while retaining the
+  production default of enabled TEASER.
+- `PYTHONPATH=. python3 scripts/smoke_relocalization.py`: PASS. It observed the
+  required registered cloud, Shinji result, relocation status, and seed in order.

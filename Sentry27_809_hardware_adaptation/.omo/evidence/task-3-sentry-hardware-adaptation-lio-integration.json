@@ -1,0 +1,12 @@
+{
+  "task": 3,
+  "name": "sentry-hardware-adaptation-lio-integration",
+  "status": "CANCELLED_AS_PRODUCTION_BLOCKED",
+  "done_claim": "BLOCKED",
+  "delivered": [
+    "fail-closed robot profile schema and validator (scripts/robot_profile_validation.py + config/robot_profiles/sentry27.yaml)",
+    "source-proven static facts enriched in Task 23 with honest navigation_config/static_document taxonomy",
+    "exact unresolved production set: firmware.version, serial.stable_symlink/serial_number, serial.data_bits, chassis.watchdog_timeout, time_sync.method/status, camera serial + dynamic extrinsic"
+  ],
+  "production_status": "BLOCKED until the unresolved hardware facts are collected on the validated target robot; hardware_smoke rejects the incomplete profile before any device open (Task 16 proof)"
+}

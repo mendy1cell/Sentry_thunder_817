@@ -1,0 +1,97 @@
+Task 2 corrective verification evidence
+Worktree: /home/ben/VSG/worktrees/Sentry27_809_hardware_adaptation
+Source baseline: f7997ba6f686869810d1fec0e13cf92ede226f88
+
+BASELINE (before corrective production edit)
+Command:
+  set +e; root=$(mktemp -d); mkdir "$root/bag" "$root/report" "$root/bin"; printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" --json "* ]]; then' '  printf "%s\\n" "{malformed"' 'else' '  printf "%s\\n" "synthetic text"' 'fi' > "$root/bin/python3"; chmod +x "$root/bin/python3"; printf '%s\n' '{"accepted":true}' > "$root/report/nav_analysis.json"; output=$(PATH="$root/bin:$PATH" bash scripts/verification/verify_replay.sh "$root/bag" --report-dir "$root/report" 2>&1); code=$?; printf '%s\nEXIT=%s\n' "$output" "$code"; if [[ -f "$root/report/nav_analysis.json" ]]; then printf 'FINAL_JSON=%s\n' "$(<"$root/report/nav_analysis.json")"; else printf 'FINAL_JSON=ABSENT\n'; fi; rm -rf "$root"
+Result:
+  Replay verification artifacts:
+    text: /tmp/<temporary>/report/nav_analysis.txt
+    json: /tmp/<temporary>/report/nav_analysis.json
+  EXIT=0
+  FINAL_JSON={malformed
+
+RED
+Command:
+  python3 -m unittest discover -s scripts/verification/tests -v
+Result:
+  Ran 9 tests
+  FAILED (failures=1)
+  test_replay_rejects_malformed_json_before_publishing_reports: expected nonzero, got 0
+  EXIT=1
+
+GREEN AUTOMATED
+Command:
+  bash -n scripts/verification/verify_replay.sh scripts/verification/verify_acceptance.sh
+Result: EXIT=0
+
+Command (first corrected run):
+  python3 -m unittest discover -s scripts/verification/tests -v
+Result:
+  Ran 9 tests in 0.423s
+  OK
+  EXIT=0
+
+Command (second corrected run, external bytecode cache):
+  cache=$(mktemp -d); PYTHONPYCACHEPREFIX="$cache" python3 -m unittest discover -s scripts/verification/tests -v; code=$?; rm -rf "$cache"; printf 'SECOND_GREEN_EXIT=%s\n' "$code"; exit "$code"
+Result:
+  Ran 9 tests in 0.684s
+  OK
+  SECOND_GREEN_EXIT=0
+
+Command (compileall with external bytecode cache):
+  cache=$(mktemp -d); PYTHONPYCACHEPREFIX="$cache" python3 -m compileall -q scripts/verification; code=$?; rm -rf "$cache"; printf 'EXTERNAL_PYCACHE_COMPILE_EXIT=%s\n' "$code"; exit "$code"
+Result:
+  EXTERNAL_PYCACHE_COMPILE_EXIT=0
+
+MANUAL CHECKER PASS
+Command:
+  python3 scripts/verification/check_nav_acceptance.py .omo/evidence/task-2-fix-fixture/nav_analysis.json --require-topic /localization/odometry --require-topic /localization/cloud_registered --require-topic /control/nav_cmd_vel
+Result:
+  Bag: synthetic-task-2-fix
+  Acceptance: PASS
+  EXIT=0
+
+MANUAL CHECKER MISSING TOPIC
+Command:
+  python3 scripts/verification/check_nav_acceptance.py .omo/evidence/task-2-fix-fixture/nav_analysis.json --require-topic /localization/missing
+Result:
+  Bag: synthetic-task-2-fix
+  Acceptance: FAIL
+  Required topic missing from report: /localization/missing
+  EXIT=1
+
+MALFORMED ZERO-EXIT ANALYZER
+Command:
+  PATH="$PWD/.omo/evidence/task-2-fix-fixture/malformed-bin:$PATH" bash scripts/verification/verify_replay.sh .omo/evidence/task-2-fix-fixture/bag --report-dir .omo/evidence/task-2-fix-fixture/malformed-report
+Result:
+  Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  EXIT=1
+  FINAL_JSON_ABSENT_EXIT=0
+  FINAL_TEXT_ABSENT_EXIT=0
+  ARTIFACT_LINE_ABSENT_EXIT=0
+
+MISSING BAG WITH STALE REPORT
+Command:
+  bash scripts/verification/verify_acceptance.sh /tmp/task-2-nonexistent-fix.bag --report-dir .omo/evidence/task-2-fix-fixture/stale-report
+Result:
+  Bag path does not exist or is not a directory: /tmp/task-2-nonexistent-fix.bag
+  EXIT=1
+  STALE_JSON_ABSENT_EXIT=0
+  SUCCESS_LINE_ABSENT_EXIT=0
+
+EXTERNALLY BOUNDED HUNG ANALYZER PROBE
+Command:
+  PATH="$PWD/.omo/evidence/task-2-fix-fixture/hung-bin:$PATH" timeout 2s bash scripts/verification/verify_replay.sh .omo/evidence/task-2-fix-fixture/bag --report-dir .omo/evidence/task-2-fix-fixture/hung-report
+Result:
+  EXTERNAL_TIMEOUT_EXIT=124
+  FINAL_JSON_ABSENT_EXIT=0
+Note: GNU timeout bounded this adversarial probe. verify_replay.sh has no internal timeout.
+
+CLEANUP
+Command:
+  python3 -m json.tool .omo/evidence/task-2-sentry-hardware-adaptation-lio-integration.json >/dev/null && rm -rf .omo/evidence/task-2-fix-fixture scripts/verification/__pycache__ scripts/verification/tests/__pycache__
+Result: EXIT=0; fixture and local bytecode directories absent.
+
+No real bag replay was claimed.

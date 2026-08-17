@@ -1,0 +1,168 @@
+{
+  "task": 2,
+  "status": "verified",
+  "source": {
+    "repository": "/home/ben/VSG/sentry_526night (superlio)",
+    "sha": "f7997ba6f686869810d1fec0e13cf92ede226f88",
+    "files": [
+      "tools/verification/verify_replay.sh",
+      "tools/verification/verify_acceptance.sh",
+      "tools/verification/check_nav_acceptance.py",
+      "tools/verification/nav_task_template.yaml",
+      "tools/verification/README.md",
+      "tools/调参/analyze_nav_bag.py"
+    ]
+  },
+  "baseline": [
+    {
+      "command": "bash tools/verification/verify_replay.sh --help",
+      "exit_code": 0,
+      "observation": "documented only BAG_PATH and --report-dir"
+    },
+    {
+      "command": "bash tools/verification/verify_acceptance.sh --help",
+      "exit_code": 0,
+      "observation": "examples used legacy /cmd_vel_nav and /Odometry topics"
+    },
+    {
+      "command": "python3 tools/调参/analyze_nav_bag.py --help",
+      "exit_code": 0,
+      "observation": "accepted only bag_path and --json"
+    },
+    {
+      "command": "bash tools/verification/verify_replay.sh /tmp/task-2-definitely-missing.bag",
+      "exit_code": 1,
+      "observation": "reported missing bag before report creation"
+    },
+    {
+      "command": "python3 tools/verification/check_nav_acceptance.py <minimal fixture> --require-topic /Odometry",
+      "exit_code": 0,
+      "observation": "printed Acceptance: PASS"
+    },
+    {
+      "command": "python3 tools/verification/check_nav_acceptance.py <malformed fixture>",
+      "exit_code": 1,
+      "observation": "printed a JSONDecodeError traceback"
+    },
+    {
+      "command": "tools/verification/verify_replay.sh --help",
+      "exit_code": 126,
+      "observation": "legacy wrapper lacked executable mode"
+    }
+  ],
+  "red": {
+    "command": "python3 -m unittest discover -s scripts/verification/tests -v",
+    "exit_code": 1,
+    "tests_run": 8,
+    "failures": 8,
+    "reason": "all expected scripts were absent; fixtures and unittest discovery were valid"
+  },
+  "green": {
+    "shell_syntax": {
+      "command": "bash -n scripts/verification/verify_replay.sh scripts/verification/verify_acceptance.sh",
+      "exit_code": 0
+    },
+    "unittest": {
+      "command": "python3 -m unittest discover -s scripts/verification/tests -v",
+      "exit_code": 0,
+      "tests_run": 9
+    },
+    "compile": {
+      "command": "python3 -m compileall -q scripts/verification",
+      "exit_code": 0
+    },
+    "no_excuse": {
+      "command": "check-no-excuse-rules.py scripts/verification/*.py scripts/verification/tests/test_verification_cli.py",
+      "exit_code": 0,
+      "observation": "no violations; analyzer measured 249 pure LOC"
+    },
+    "cli_help": {
+      "analyzer_exit_code": 0,
+      "acceptance_exit_code": 0,
+      "observation": "help lists report directory, normalized topic defaults, and nonzero epsilon"
+    }
+  },
+  "manual": [
+    {
+      "scenario": "synthetic report passes required normalized topics",
+      "exit_code": 0,
+      "stdout": "Bag: synthetic-task-2\nAcceptance: PASS"
+    },
+    {
+      "scenario": "synthetic report misses required topic",
+      "exit_code": 1,
+      "stdout": "Acceptance: FAIL\nRequired topic missing from report: /localization/missing"
+    },
+    {
+      "scenario": "malformed JSON",
+      "exit_code": 2,
+      "stderr": "Invalid JSON report /dev/fd/63: line 1, column 2"
+    },
+    {
+      "scenario": "nonexistent bag with stale report",
+      "exit_code": 1,
+      "stderr": "Bag path does not exist or is not a directory: /tmp/task-2-nonexistent.bag",
+      "assertion": "stale nav_analysis.json absent; no Acceptance: PASS output"
+    },
+    {
+      "scenario": "hung analyzer",
+      "exit_code": 124,
+      "assertion": "external timeout bounded the probe and no nav_analysis.json was emitted"
+    }
+  ],
+  "adversarial": {
+    "malformed_input": "PASS: concise exit 2 without traceback",
+    "stale_generated_report": "PASS: removed before failed acceptance run",
+    "dirty_worktree": "PASS: CLI and tests behaved consistently with untracked task files",
+    "misleading_success_output": "PASS: failed wrapper emitted no Acceptance: PASS",
+    "flaky_tests": "PASS: original suite passed three times and the corrected 9-test suite passed twice",
+    "long_or_hung_analyzer": "PASS: the wrapper has no internal timeout; an external GNU timeout 2s probe exited 124 and the atomic report remained absent",
+    "not_applicable": []
+  },
+  "cleanup": {
+    "fixture_directory_removed": true,
+    "python_bytecode_removed": true,
+    "real_bag_replay_claimed": false,
+    "evidence_ignored_and_unstaged": true
+  },
+  "diagnostics": {
+    "lsp": "unavailable: no Python LSP server is installed and the task worktree is outside the request-root LSP boundary",
+    "fallbacks": [
+      "python3 -m compileall",
+      "standard-library unittest",
+      "programming skill no-excuse audit"
+    ]
+  },
+  "adversarial_verify_fix": {
+    "baseline": {
+      "command": "PATH=<zero-exit-malformed-analyzer>:$PATH bash scripts/verification/verify_replay.sh <bag> --report-dir <stale-report-dir>",
+      "exit_code": 0,
+      "result": "printed Replay verification artifacts and published final nav_analysis.json containing {malformed"
+    },
+    "red": {
+      "command": "python3 -m unittest discover -s scripts/verification/tests -v",
+      "exit_code": 1,
+      "tests_run": 9,
+      "failures": 1,
+      "failure": "test_replay_rejects_malformed_json_before_publishing_reports returned 0"
+    },
+    "green": {
+      "command": "python3 -m unittest discover -s scripts/verification/tests -v",
+      "exit_code": 0,
+      "tests_run": 9,
+      "repeat_runs": 2,
+      "shell_syntax_exit_code": 0,
+      "external_pycache_compile_exit_code": 0
+    },
+    "manual": {
+      "malformed_analyzer_exit_code": 1,
+      "final_json_absent": true,
+      "final_text_absent": true,
+      "artifact_announcement_absent": true,
+      "missing_bag_exit_code": 1,
+      "stale_json_absent": true,
+      "external_hung_probe_exit_code": 124,
+      "wrapper_internal_timeout": false
+    }
+  }
+}

@@ -1,0 +1,18 @@
+#pragma once
+
+#include <cstdlib>
+#include <string>
+
+// Deployed output directory resolution. The upstream reference wrote PCD
+// output into the package SOURCE tree via CMAKE_CURRENT_SOURCE_DIR; the HERO
+// extraction writes into a runtime output directory instead, resolved at
+// process start from SENTRY27_LIO_OUTPUT_DIR or ~/.ros/small_point_lio.
+static const std::string ROOT_DIR = [] {
+    if (const char *override_dir = std::getenv("SENTRY27_LIO_OUTPUT_DIR")) {
+        if (override_dir[0] != '\0') {
+            return std::string(override_dir);
+        }
+    }
+    const char *home = std::getenv("HOME");
+    return std::string(home ? home : "/tmp") + "/.ros/small_point_lio";
+}();

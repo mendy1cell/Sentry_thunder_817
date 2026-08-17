@@ -1,0 +1,63 @@
+/**:
+  ros__parameters:
+    use_sim_time: false
+    small_point_lio:
+      # Normalized HERO localization contract (Task 4):
+      # world=map, child=base_link; the selected backend alone owns the
+      # dynamic map->base_link TF. Inputs/outputs/QoS follow the Sentry27
+      # robot profile topics contract.
+      lidar_topic: /sensors/lidar
+      imu_topic: /sensors/imu
+      lidar_type: livox_pointcloud2
+      lidar_frame: lidar_link
+      base_frame: base_link
+      robot_base_frame: base_link
+      world_frame: map
+      odometry_topic: /localization/odometry
+      cloud_topic: /localization/cloud_registered
+      odometry_depth: 10
+      cloud_depth: 1
+      publish_odom_path: false
+      publish_marker: false
+      batch_update: true
+      robo_to_lidar_dynamic: false
+      save_pcd: false
+      min_distance: 0.5
+      max_distance: 60.0
+      point_filter_num: 1
+      space_downsample_leaf_size: 0.01
+      batch_interval: 0.001
+      # IMU handling. The Livox driver publishes acceleration in g; the
+      # estimator scales raw acceleration by gravity.norm()/acc_norm, so
+      # acc_norm=1.0 with gravity 9.810 converts g to m/s^2. Gyroscope is
+      # rad/s natively.
+      gravity: [0.0, 0.0, 9.810]
+      fix_gravity_direction: true
+      check_satu: true
+      satu_acc: 3.0
+      satu_gyro: 35.0
+      acc_norm: 1.0
+
+      max_iter: 4
+      map_resolution: 0.1
+      init_map_size: 20
+      h_batch_threads: 4
+
+      # lidar->imu extrinsic, source-proven from the actual-car config
+      # (matches the Sentry27 profile transforms evidence).
+      extrinsic_est_en: false
+      extrinsic_T: [-0.011, -0.02329, 0.04412]
+      extrinsic_R: [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0]
+
+      laser_point_cov: 0.01
+      imu_meas_acc_cov: 0.01
+      imu_meas_omg_cov: 0.01
+      velocity_cov: 20.0
+      acceleration_cov: 500.0
+      omg_cov: 1000.0
+      ba_cov: 0.0001
+      bg_cov: 0.0001
+      plane_threshold: 0.1
+      match_sqaured: 81.0

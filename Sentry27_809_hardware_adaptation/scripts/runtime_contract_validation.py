@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, TypeAlias
+
+import yaml
+
+from runtime_contract_spec import (
+    BACKENDS,
+    MODE_NAMES,
+    MODE_SPECS,
+    RELOCALIZATION_ALLOWED,
+    RELOCALIZATION_OWNERS,
+    RELOCALIZATION_SEED_PROVIDERS,
+    TRUSTED_OWNERS,
+)
+
+
+JsonScalar: TypeAlias = str | int | float | bool | None
+JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
+JsonMap: TypeAlias = dict[str, JsonValue]
+EXPECTED_METADATA: Final = {
+    "schema_version": 1,
+    "contract_version": "1.0.0",
+    "contract_set": "sentry27-runtime-v1",
+}
+QOS_KEYS: Final = frozenset(("reliability", "durability", "history", "depth"))
+
+
+@dataclass(frozen=True, slots=True)
+class ContractParseError(Exception):
+    path: str
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{self.path}: {self.detail}"
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeContractSet:
+    localization: JsonMap
+    control: JsonMap
+    localization_path: Path
+    control_path: Path
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_mapping(
+    loader: UniqueKeyLoader,
+    node: yaml.nodes.MappingNode,
+    deep: bool = False,
+) -> JsonMap:
+    mapping: JsonMap = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if not isinstance(key, str):
+            raise ContractParseError(path="root", detail="mapping keys must be strings")
+        if key in mapping:
+            raise ContractParseError(path=key, detail="duplicate key")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_mapping,
+)
+
+
+def load_contract(path: Path) -> JsonMap:
+    loaded: JsonValue = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+    if not isinstance(loaded, dict):
+        raise ContractParseError(path="root", detail="root must be a mapping")
+    return loaded
+
+
+def _get(root: JsonMap, path: str) -> JsonValue:
+    current: JsonValue = root
+    for component in path.split("."):
+        if not isinstance(current, dict):
+            return None
+        current = current.get(component)
+    return current
+
+
+def _expect(root: JsonMap, path: str, expected: JsonValue, errors: list[str]) -> None:
+    if _get(root, path) != expected:
+        errors.append(f"{path}: expected {expected!r}")
+
+
+def _keys(root: JsonMap, path: str, allowed: frozenset[str], errors: list[str]) -> None:
+    value = root if not path else _get(root, path)
+    if not isinstance(value, dict):
+        errors.append(f"{path or 'root'}: expected a mapping")
+        return
+    for key in value:
+        if key not in allowed:
+            errors.append(f"{path + '.' if path else ''}{key}: unknown key")
+    for key in sorted(allowed):
+        if key not in value:
+            errors.append(f"{path + '.' if path else ''}{key}: required key")
+
+
+def _unique(root: JsonMap, path: str, errors: list[str]) -> None:
+    value = _get(root, path)
+    if not isinstance(value, list):
+        errors.append(f"{path}: expected a list")
+        return
+    strings = [item for item in value if isinstance(item, str)]
+    if len(strings) != len(value) or len(strings) != len(set(strings)):
+        errors.append(f"{path}: requires unique trusted names")
+    if any(item not in TRUSTED_OWNERS for item in strings):
+        errors.append(f"{path}: contains an untrusted owner name")
+
+
+def _metadata(root: JsonMap, prefix: str, errors: list[str]) -> None:
+    for key, expected in EXPECTED_METADATA.items():
+        _expect(root, key, expected, errors)
+        if errors and errors[-1].startswith(f"{key}:"):
+            errors[-1] = f"{prefix}.{errors[-1]}"
+
+
+def _qos(root: JsonMap, path: str, expected: tuple[str, str, str, int], errors: list[str]) -> None:
+    _keys(root, path, QOS_KEYS, errors)
+    for field, value in zip(("reliability", "durability", "history", "depth"), expected, strict=True):
+        _expect(root, f"{path}.{field}", value, errors)
+
+
+def validate_localization(root: JsonMap) -> tuple[str, ...]:
+    errors: list[str] = []
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "use_sim_time", "backends", "inputs", "outputs", "transforms", "services")), errors)
+    _metadata(root, "localization", errors)
+    _expect(root, "use_sim_time", False, errors)
+    _keys(root, "backends", frozenset(("allowed", "simultaneous", "output_owner")), errors)
+    _expect(root, "backends.allowed", ["super_lio", "small_point_lio", "disabled"], errors)
+    _expect(root, "backends.simultaneous", False, errors)
+    _expect(root, "backends.output_owner", "selected_backend", errors)
+    _keys(root, "inputs", frozenset(("lidar", "imu")), errors)
+    input_specs = {
+        "lidar": ("/sensors/lidar", "sensor_msgs/msg/PointCloud2", ("best_effort", "volatile", "keep_last", 1)),
+        "imu": ("/sensors/imu", "sensor_msgs/msg/Imu", ("best_effort", "volatile", "keep_last", 10)),
+    }
+    for name, (topic, interface, qos) in input_specs.items():
+        base = f"inputs.{name}"
+        _keys(root, base, frozenset(("topic", "type", "qos")), errors)
+        _expect(root, f"{base}.topic", topic, errors)
+        _expect(root, f"{base}.type", interface, errors)
+        _qos(root, f"{base}.qos", qos, errors)
+    _keys(root, "outputs", frozenset(("odometry", "cloud_registered")), errors)
+    _keys(root, "outputs.odometry", frozenset(("topic", "type", "qos", "frame", "child_frame", "owner")), errors)
+    for path, expected in (
+        ("outputs.odometry.topic", "/localization/odometry"),
+        ("outputs.odometry.type", "nav_msgs/msg/Odometry"),
+        ("outputs.odometry.frame", "map"),
+        ("outputs.odometry.child_frame", "base_link"),
+        ("outputs.odometry.owner", "selected_backend"),
+    ):
+        _expect(root, path, expected, errors)
+    _qos(root, "outputs.odometry.qos", ("reliable", "volatile", "keep_last", 10), errors)
+    _keys(root, "outputs.cloud_registered", frozenset(("topic", "type", "qos", "frame", "owner")), errors)
+    for path, expected in (
+        ("outputs.cloud_registered.topic", "/localization/cloud_registered"),
+        ("outputs.cloud_registered.type", "sensor_msgs/msg/PointCloud2"),
+        ("outputs.cloud_registered.frame", "map"),
+        ("outputs.cloud_registered.owner", "selected_backend"),
+    ):
+        _expect(root, path, expected, errors)
+    _qos(root, "outputs.cloud_registered.qos", ("best_effort", "volatile", "keep_last", 1), errors)
+    _keys(root, "transforms", frozenset(("dynamic", "static", "backend_static_tf_allowed", "identity_backend_static_tf_allowed")), errors)
+    for name, expected in (
+        ("dynamic", ("map", "base_link", ["selected_backend"])),
+        ("static", ("base_link", "profile.frames.lidar", ["robot_state_publisher"])),
+    ):
+        _keys(root, f"transforms.{name}", frozenset(("parent", "child", "owners")), errors)
+        for field, value in zip(("parent", "child", "owners"), expected, strict=True):
+            _expect(root, f"transforms.{name}.{field}", value, errors)
+        _unique(root, f"transforms.{name}.owners", errors)
+    _expect(root, "transforms.backend_static_tf_allowed", False, errors)
+    _expect(root, "transforms.identity_backend_static_tf_allowed", False, errors)
+    _keys(root, "services", frozenset(("reset", "save_map")), errors)
+    for name in ("reset", "save_map"):
+        base = f"services.{name}"
+        _keys(root, base, frozenset(("name", "type", "owner")), errors)
+        _expect(root, f"{base}.name", f"/localization/{name}", errors)
+        _expect(root, f"{base}.type", "std_srvs/srv/Trigger", errors)
+        _expect(root, f"{base}.owner", "selected_backend", errors)
+    return tuple(f"localization.{error}" if not error.startswith("localization.") else error for error in errors)
+
+
+def validate_control(root: JsonMap) -> tuple[str, ...]:
+    errors: list[str] = []
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "topics", "owners", "pipeline", "watchdog", "forbidden_direct_paths")), errors)
+    _metadata(root, "control", errors)
+    _keys(root, "topics", frozenset(("nav_command", "chassis_command")), errors)
+    for name, topic in (("nav_command", "/control/nav_cmd_vel"), ("chassis_command", "/control/chassis_cmd_vel")):
+        base = f"topics.{name}"
+        _keys(root, base, frozenset(("name", "type", "qos")), errors)
+        _expect(root, f"{base}.name", topic, errors)
+        _expect(root, f"{base}.type", "geometry_msgs/msg/Twist", errors)
+        _qos(root, f"{base}.qos", ("reliable", "volatile", "keep_last", 10), errors)
+    owner_specs = {
+        "nav_command_publishers": ["nav2_controller", "test_command_source", "teleop_command_source"],
+        "chassis_command_publishers": ["fake_vel_transform"],
+        "chassis_command_subscribers": ["hardware_bridge"],
+        "mcu_writers": ["hardware_bridge"],
+    }
+    _keys(root, "owners", frozenset(owner_specs), errors)
+    for name, expected in owner_specs.items():
+        _expect(root, f"owners.{name}", expected, errors)
+        _unique(root, f"owners.{name}", errors)
+    pipeline = {
+        "nav_command_input": "/control/nav_cmd_vel",
+        "transform": "fake_vel_transform",
+        "chassis_command_output": "/control/chassis_cmd_vel",
+        "bridge": "hardware_bridge",
+        "mcu_writer": "hardware_bridge",
+    }
+    _keys(root, "pipeline", frozenset(pipeline), errors)
+    for name, expected in pipeline.items():
+        _expect(root, f"pipeline.{name}", expected, errors)
+    _keys(root, "watchdog", frozenset(("owner", "zero_command_required")), errors)
+    _expect(root, "watchdog.owner", "hardware_bridge", errors)
+    _expect(root, "watchdog.zero_command_required", True, errors)
+    forbidden = [f"{source} -> {destination}" for source in ("planner", "teleop_command_source", "lio_backend", "test_command_source", "rose") for destination in ("chassis", "mcu")]
+    _expect(root, "forbidden_direct_paths", forbidden, errors)
+    return tuple(f"control.{error}" if not error.startswith("control.") else error for error in errors)
+
+
+def _validate_relocalization(root: JsonMap, errors: list[str]) -> None:
+    base = "relocalization"
+    _keys(root, base, frozenset(("allowed", "default", "backend_world_frame", "prior_map_required", "map_to_odom_owners", "seed_providers")), errors)
+    _expect(root, f"{base}.allowed", list(RELOCALIZATION_ALLOWED), errors)
+    _expect(root, f"{base}.default", "none", errors)
+    _expect(root, f"{base}.backend_world_frame", "odom", errors)
+    _expect(root, f"{base}.prior_map_required", True, errors)
+    _keys(root, f"{base}.map_to_odom_owners", frozenset(RELOCALIZATION_OWNERS), errors)
+    for name, owners in RELOCALIZATION_OWNERS.items():
+        _expect(root, f"{base}.map_to_odom_owners.{name}", list(owners), errors)
+        _unique(root, f"{base}.map_to_odom_owners.{name}", errors)
+    _keys(root, f"{base}.seed_providers", frozenset(RELOCALIZATION_SEED_PROVIDERS), errors)
+    for name, providers in RELOCALIZATION_SEED_PROVIDERS.items():
+        _expect(root, f"{base}.seed_providers.{name}", list(providers), errors)
+        _unique(root, f"{base}.seed_providers.{name}", errors)
+
+
+def validate_launch_modes(root: JsonMap, contracts: RuntimeContractSet) -> tuple[str, ...]:
+    errors: list[str] = []
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "contract_digests", "allowed_modes", "modes", "relocalization")), errors)
+    _metadata(root, "launch_modes", errors)
+    _expect(root, "allowed_modes", list(MODE_NAMES), errors)
+    _validate_relocalization(root, errors)
+    _keys(root, "contract_digests", frozenset(("localization", "control")), errors)
+    for name, contract, path in (
+        ("localization", contracts.localization, contracts.localization_path),
+        ("control", contracts.control, contracts.control_path),
+    ):
+        base = f"contract_digests.{name}"
+        _keys(root, base, frozenset(("version", "sha256")), errors)
+        _expect(root, f"{base}.version", EXPECTED_METADATA["contract_version"], errors)
+        _expect(root, f"{base}.version", _get(contract, "contract_version"), errors)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        _expect(root, f"{base}.sha256", digest, errors)
+    _keys(root, "modes", frozenset(MODE_NAMES), errors)
+    owner_fields = ("dynamic_map_to_base", "static_base_to_lidar", "chassis_command_publisher", "mcu_writer")
+    for name, spec in MODE_SPECS.items():
+        base = f"modes.{name}"
+        _keys(root, base, frozenset(("backend", "nodes", "required_owners", "profile_requirement", "serial", "publishers", "motion")), errors)
+        _expect(root, f"{base}.backend", spec.backend, errors)
+        if _get(root, f"{base}.backend") not in BACKENDS:
+            errors.append(f"{base}.backend: unsupported backend")
+        _keys(root, f"{base}.nodes", frozenset(("allowlist", "required")), errors)
+        _expect(root, f"{base}.nodes.allowlist", list(spec.allowlist), errors)
+        _expect(root, f"{base}.nodes.required", list(spec.required), errors)
+        _unique(root, f"{base}.nodes.allowlist", errors)
+        _unique(root, f"{base}.nodes.required", errors)
+        required = _get(root, f"{base}.nodes.required")
+        if isinstance(required, list) and sum(backend in required for backend in ("super_lio", "small_point_lio")) > 1:
+            errors.append(f"{base}.nodes.required: simultaneous backends are forbidden")
+        _keys(root, f"{base}.required_owners", frozenset(owner_fields), errors)
+        for field, value in zip(owner_fields, spec.owners, strict=True):
+            _expect(root, f"{base}.required_owners.{field}", value, errors)
+        _expect(root, f"{base}.profile_requirement", spec.profile_requirement, errors)
+        _keys(root, f"{base}.serial", frozenset(("open_policy", "transport")), errors)
+        _expect(root, f"{base}.serial.open_policy", spec.serial[0], errors)
+        _expect(root, f"{base}.serial.transport", spec.serial[1], errors)
+        _keys(root, f"{base}.publishers", frozenset(("permitted", "forbidden")), errors)
+        _expect(root, f"{base}.publishers.permitted", list(spec.permitted_publishers), errors)
+        _expect(root, f"{base}.publishers.forbidden", list(spec.forbidden_publishers), errors)
+        _keys(root, f"{base}.motion", frozenset(("policy", "limits")), errors)
+        _expect(root, f"{base}.motion.policy", spec.motion[0], errors)
+        _expect(root, f"{base}.motion.limits", spec.motion[1], errors)
+    return tuple(f"launch_modes.{error}" if not error.startswith("launch_modes.") else error for error in errors)
