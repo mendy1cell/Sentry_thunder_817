@@ -307,6 +307,19 @@ packages:
       probe prefix path; with the throwaway install sourced it configures and
       builds cleanly.
 
+  - name: target_adapter
+    source_path: navigation/target_adapter
+    build_tool: ament_cmake
+    modes: [integrated]
+    status: required
+    owner: navigation-and-tf
+    build_probe: {result: success, wall_time_seconds: 4.2}
+    notes: >-
+      Task 6 seam: converts /tracker/target (auto_aim_interfaces/Target,
+      vision odom frame) into /tracker/autoaim (interfaces/TrackerOutput,
+      base_link) via TF2 with fail-closed suppression; composed by
+      modes_launch vision_targets:=true (default false).
+
   - name: relocalization_supervisor
     source_path: navigation/relocalization/relocalization_supervisor
     build_tool: ament_cmake
