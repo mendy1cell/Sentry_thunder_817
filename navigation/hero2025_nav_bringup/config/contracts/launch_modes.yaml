@@ -3,7 +3,8 @@ contract_version: "1.0.0"
 contract_set: "sentry27-runtime-v1"
 contract_digests:
   localization: {version: "1.0.0", sha256: "1f0e1fcf6b34932fd4f49867779376882686419370afac17725da8969095ae2e"}
-  control: {version: "1.0.0", sha256: "4fee8288b8c461710b3c29572250ae3cf3a9c29bc846a5b992be330b1d7f505f"}
+  control: {version: "1.0.0", sha256: "c85631295770572fca91f7a68fa7edb354fd8dbbf88b408e70e916f6bf8f51a4"}
+  referee: {version: "1.0.0", sha256: "c5d7df3c1abc1634c17e7ce160deaecace29b4822ca48b0fdf4571836d332e49"}
 
 allowed_modes: [super_lio, small_point_lio, replay, bench_loopback, hardware_smoke, vision_standalone, disabled]
 

@@ -29,6 +29,11 @@ def generate_launch_description():
         # ),
         Node(
             package='bt',
+            executable='referee_adapter',
+            name='referee_adapter',
+        ),
+        Node(
+            package='bt',
             executable='decision_node',
             name='decision_node',
             parameters=[

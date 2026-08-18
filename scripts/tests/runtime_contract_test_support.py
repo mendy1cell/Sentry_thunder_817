@@ -46,7 +46,7 @@ def _set_path(document: JsonMap, path: str, value: JsonValue) -> None:
 
 
 def _refresh_digest(contracts_dir: Path, filename: str) -> None:
-    if filename not in ("localization.yaml", "control.yaml"):
+    if filename not in ("localization.yaml", "control.yaml", "referee.yaml"):
         return
     contract_path = contracts_dir / filename
     launch_path = contracts_dir / "launch_modes.yaml"

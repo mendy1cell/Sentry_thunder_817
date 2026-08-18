@@ -256,6 +256,10 @@ def generate_launch_description():
 
     # vision_standalone sole MCU writer: physical serial is opt-in here and
     # only here (rm_serial_driver defaults use_physical_serial:=false).
+    # Command naming (task 5 B1): rm_serial_driver's legacy 526 subscriptions
+    # (/cmd_vel_chassis, /cmd_spin) are remapped onto the canonical command
+    # chain (/control/chassis_cmd_vel, /control/spin_cmd) so no ghost legacy
+    # subscriber remains; /robot_control already matches the canonical name.
     rm_serial_driver = Node(
         package='rm_serial_driver',
         executable='rm_serial_driver_node',
@@ -270,6 +274,10 @@ def generate_launch_description():
             'parity': 'none',
             'stop_bits': '1',
         }],
+        remappings=[
+            ('/cmd_vel_chassis', '/control/chassis_cmd_vel'),
+            ('/cmd_spin', '/control/spin_cmd'),
+        ],
         condition=IfCondition(
             PythonExpression(["'", mode, "' == 'vision_standalone'"])
         ),

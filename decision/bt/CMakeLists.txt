@@ -23,6 +23,7 @@ find_package(tf2_ros REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(yaml-cpp REQUIRED  )
 find_package(map_msgs REQUIRED  )
+find_package(rm_decision_interfaces REQUIRED)
 include_directories(
   include
 )
@@ -33,6 +34,10 @@ add_executable(decision_node
 
 add_executable(refree_pub
   src/refree_pub_test.cpp
+)
+
+add_executable(referee_adapter
+  src/referee_adapter.cpp
 )
 
 add_executable(radar_pub
@@ -83,10 +88,17 @@ ament_target_dependencies(radar_pub
   nlohmann_json
 )
 
+ament_target_dependencies(referee_adapter
+  rclcpp
+  serial_interfaces
+  rm_decision_interfaces
+)
+
 install(TARGETS
   decision_node
   refree_pub
   radar_pub
+  referee_adapter
   DESTINATION lib/${PROJECT_NAME}
 )
 

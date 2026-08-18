@@ -37,6 +37,43 @@ RELOCALIZATION_OWNERS: Final = {
 RELOCALIZATION_SEED_PROVIDERS: Final = {
     "auto": ("shinji",),
 }
+
+# Legacy 526 command names exist only as launch remap targets: remapping is
+# the single seam where canonical -> legacy naming converges, so a source-level
+# topic rename (which would reintroduce ghost subscribers) is a contract break.
+COMMAND_NAMING: Final = {
+    "canonical_chassis": "/control/chassis_cmd_vel",
+    "canonical_spin": "/control/spin_cmd",
+    "canonical_robot_control": "/robot_control",
+    "remap_policy": "launch_remap_only",
+    "single_chassis_publisher": "fake_vel_transform",
+}
+LEGACY_COMMAND_ALIASES: Final = (
+    ("/cmd_vel_chassis", "/control/chassis_cmd_vel", "rm_serial_driver"),
+    ("/cmd_spin", "/control/spin_cmd", "rm_serial_driver"),
+)
+
+# Task 5 C1: single referee track. Exactly one rm_decision_interfaces
+# publisher per mode (bridge in integrated, driver in vision_standalone); the
+# referee_adapter converts those three packets into the legacy refree_msg that
+# the behavior tree's blackboard already consumes.
+REFEREE_TOPICS: Final = {
+    "all_robot_hp": ("/all_robot_hp", "rm_decision_interfaces/msg/AllRobotHP", ("reliable", "volatile", "keep_last", 3)),
+    "robot_status": ("/robot_status", "rm_decision_interfaces/msg/RobotStatus", ("reliable", "volatile", "keep_last", 10)),
+    "game_status": ("/game_status", "rm_decision_interfaces/msg/GameStatus", ("reliable", "volatile", "keep_last", 1)),
+    "refree_msg": ("refree_msg", "serial_interfaces/msg/Refree", ("reliable", "volatile", "keep_last", 10)),
+}
+REFEREE_SOURCES: Final = {
+    "integrated": ("hardware_bridge",),
+    "vision_standalone": ("rm_serial_driver",),
+}
+REFEREE_ADAPTER: Final = {
+    "node": "referee_adapter",
+    "inputs": ("/all_robot_hp", "/robot_status", "/game_status"),
+    "output_topic": "refree_msg",
+    "output_type": "serial_interfaces/msg/Refree",
+    "consumer": "decision_node",
+}
 TRUSTED_OWNERS: Final = frozenset(
     (
         "none",
@@ -57,6 +94,8 @@ TRUSTED_OWNERS: Final = frozenset(
         "map_odom_identity",
         "target_adapter",
         "autoaim_tracker",
+        "referee_adapter",
+        "decision_node",
     )
 )
 

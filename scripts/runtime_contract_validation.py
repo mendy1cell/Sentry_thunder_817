@@ -9,8 +9,13 @@ import yaml
 
 from runtime_contract_spec import (
     BACKENDS,
+    COMMAND_NAMING,
+    LEGACY_COMMAND_ALIASES,
     MODE_NAMES,
     MODE_SPECS,
+    REFEREE_ADAPTER,
+    REFEREE_SOURCES,
+    REFEREE_TOPICS,
     RELOCALIZATION_ALLOWED,
     RELOCALIZATION_OWNERS,
     RELOCALIZATION_SEED_PROVIDERS,
@@ -42,8 +47,10 @@ class ContractParseError(Exception):
 class RuntimeContractSet:
     localization: JsonMap
     control: JsonMap
+    referee: JsonMap
     localization_path: Path
     control_path: Path
+    referee_path: Path
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -195,19 +202,27 @@ def validate_localization(root: JsonMap) -> tuple[str, ...]:
 
 def validate_control(root: JsonMap) -> tuple[str, ...]:
     errors: list[str] = []
-    _keys(root, "", frozenset((*EXPECTED_METADATA, "topics", "owners", "pipeline", "watchdog", "forbidden_direct_paths")), errors)
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "topics", "owners", "pipeline", "watchdog", "forbidden_direct_paths", "command_naming")), errors)
     _metadata(root, "control", errors)
-    _keys(root, "topics", frozenset(("nav_command", "chassis_command")), errors)
-    for name, topic in (("nav_command", "/control/nav_cmd_vel"), ("chassis_command", "/control/chassis_cmd_vel")):
+    _keys(root, "topics", frozenset(("nav_command", "chassis_command", "spin_command", "robot_control")), errors)
+    topic_specs = {
+        "nav_command": ("/control/nav_cmd_vel", "geometry_msgs/msg/Twist", ("reliable", "volatile", "keep_last", 10)),
+        "chassis_command": ("/control/chassis_cmd_vel", "geometry_msgs/msg/Twist", ("reliable", "volatile", "keep_last", 10)),
+        "spin_command": ("/control/spin_cmd", "example_interfaces/msg/Float32", ("reliable", "volatile", "keep_last", 10)),
+        "robot_control": ("/robot_control", "rm_decision_interfaces/msg/RobotControl", ("reliable", "volatile", "keep_last", 1)),
+    }
+    for name, (topic, interface, qos) in topic_specs.items():
         base = f"topics.{name}"
         _keys(root, base, frozenset(("name", "type", "qos")), errors)
         _expect(root, f"{base}.name", topic, errors)
-        _expect(root, f"{base}.type", "geometry_msgs/msg/Twist", errors)
-        _qos(root, f"{base}.qos", ("reliable", "volatile", "keep_last", 10), errors)
+        _expect(root, f"{base}.type", interface, errors)
+        _qos(root, f"{base}.qos", qos, errors)
     owner_specs = {
         "nav_command_publishers": ["nav2_controller", "test_command_source", "teleop_command_source"],
         "chassis_command_publishers": ["fake_vel_transform"],
         "chassis_command_subscribers": ["hardware_bridge"],
+        "spin_command_subscribers": ["fake_vel_transform"],
+        "robot_control_subscribers": ["hardware_bridge", "rm_serial_driver"],
         "mcu_writers": ["hardware_bridge"],
     }
     _keys(root, "owners", frozenset(owner_specs), errors)
@@ -229,7 +244,49 @@ def validate_control(root: JsonMap) -> tuple[str, ...]:
     _expect(root, "watchdog.zero_command_required", True, errors)
     forbidden = [f"{source} -> {destination}" for source in ("planner", "teleop_command_source", "lio_backend", "test_command_source", "rose") for destination in ("chassis", "mcu")]
     _expect(root, "forbidden_direct_paths", forbidden, errors)
+    _validate_command_naming(root, errors)
     return tuple(f"control.{error}" if not error.startswith("control.") else error for error in errors)
+
+
+def _validate_command_naming(root: JsonMap, errors: list[str]) -> None:
+    base = "command_naming"
+    _keys(root, base, frozenset(("canonical_chassis", "canonical_spin", "canonical_robot_control", "remap_policy", "single_chassis_publisher", "legacy_aliases")), errors)
+    for field in ("canonical_chassis", "canonical_spin", "canonical_robot_control", "remap_policy", "single_chassis_publisher"):
+        _expect(root, f"{base}.{field}", COMMAND_NAMING[field], errors)
+    aliases = _get(root, f"{base}.legacy_aliases")
+    if not isinstance(aliases, list):
+        errors.append(f"{base}.legacy_aliases: expected a list")
+        return
+    expected_aliases = [
+        {"legacy": legacy, "canonical": canonical, "subscriber": subscriber}
+        for legacy, canonical, subscriber in LEGACY_COMMAND_ALIASES
+    ]
+    if aliases != expected_aliases:
+        errors.append(f"{base}.legacy_aliases: expected {expected_aliases!r}")
+
+
+def validate_referee(root: JsonMap) -> tuple[str, ...]:
+    errors: list[str] = []
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "topics", "sources", "adapter")), errors)
+    _metadata(root, "referee", errors)
+    _keys(root, "topics", frozenset(REFEREE_TOPICS), errors)
+    for name, (topic, interface, qos) in REFEREE_TOPICS.items():
+        base = f"topics.{name}"
+        _keys(root, base, frozenset(("name", "type", "qos")), errors)
+        _expect(root, f"{base}.name", topic, errors)
+        _expect(root, f"{base}.type", interface, errors)
+        _qos(root, f"{base}.qos", qos, errors)
+    _keys(root, "sources", frozenset(REFEREE_SOURCES), errors)
+    for name, owners in REFEREE_SOURCES.items():
+        _expect(root, f"sources.{name}", list(owners), errors)
+        _unique(root, f"sources.{name}", errors)
+    _keys(root, "adapter", frozenset(REFEREE_ADAPTER), errors)
+    _expect(root, "adapter.node", REFEREE_ADAPTER["node"], errors)
+    _expect(root, "adapter.inputs", list(REFEREE_ADAPTER["inputs"]), errors)
+    _expect(root, "adapter.output_topic", REFEREE_ADAPTER["output_topic"], errors)
+    _expect(root, "adapter.output_type", REFEREE_ADAPTER["output_type"], errors)
+    _expect(root, "adapter.consumer", REFEREE_ADAPTER["consumer"], errors)
+    return tuple(f"referee.{error}" if not error.startswith("referee.") else error for error in errors)
 
 
 def _validate_relocalization(root: JsonMap, errors: list[str]) -> None:
@@ -255,10 +312,11 @@ def validate_launch_modes(root: JsonMap, contracts: RuntimeContractSet) -> tuple
     _metadata(root, "launch_modes", errors)
     _expect(root, "allowed_modes", list(MODE_NAMES), errors)
     _validate_relocalization(root, errors)
-    _keys(root, "contract_digests", frozenset(("localization", "control")), errors)
+    _keys(root, "contract_digests", frozenset(("localization", "control", "referee")), errors)
     for name, contract, path in (
         ("localization", contracts.localization, contracts.localization_path),
         ("control", contracts.control, contracts.control_path),
+        ("referee", contracts.referee, contracts.referee_path),
     ):
         base = f"contract_digests.{name}"
         _keys(root, base, frozenset(("version", "sha256")), errors)

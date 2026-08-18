@@ -16,6 +16,7 @@ from runtime_contract_validation import (
     validate_control,
     validate_launch_modes,
     validate_localization,
+    validate_referee,
 )
 from ws_paths import WorkspacePathError, contracts_dir
 
@@ -49,6 +50,7 @@ def main() -> int:
     paths = {
         "localization": directory / "localization.yaml",
         "control": directory / "control.yaml",
+        "referee": directory / "referee.yaml",
         "launch_modes": directory / "launch_modes.yaml",
     }
     loaded: dict[str, JsonMap] = {}
@@ -71,13 +73,16 @@ def main() -> int:
     errors = [
         *validate_localization(loaded["localization"]),
         *validate_control(loaded["control"]),
+        *validate_referee(loaded["referee"]),
         *validate_launch_modes(
             loaded["launch_modes"],
             RuntimeContractSet(
                 localization=loaded["localization"],
                 control=loaded["control"],
+                referee=loaded["referee"],
                 localization_path=paths["localization"],
                 control_path=paths["control"],
+                referee_path=paths["referee"],
             ),
         ),
     ]
