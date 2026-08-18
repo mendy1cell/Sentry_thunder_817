@@ -3,7 +3,7 @@
 
 #include "rune_solver/rune_solver_node.hpp"
 
-#include <cv_bridge/cv_bridge.h>
+#include <cv_bridge/cv_bridge.hpp>
 #include <rmw/qos_profiles.h>
 
 #include <rclcpp/qos.hpp>

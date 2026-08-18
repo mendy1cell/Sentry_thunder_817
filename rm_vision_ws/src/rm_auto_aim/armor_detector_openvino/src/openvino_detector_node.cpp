@@ -1,6 +1,6 @@
 #include <chrono>
 #include <cmath>
-#include <cv_bridge/cv_bridge.h>
+#include <cv_bridge/cv_bridge.hpp>
 #include <fmt/format.h>
 #include <rmw/qos_profiles.h>
 #include <tf2/LinearMath/Quaternion.h>
