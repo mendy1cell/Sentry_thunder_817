@@ -90,7 +90,10 @@ The bringup accepts `relocalization:=none|small_gicp|shinji|auto`
   `relocalization_supervisor` takes the freshest shinji result and feeds
   it back as a seed to small_gicp, which then resumes cheap tracking.
 
-In all non-`none` modes the backend runs `world_frame:=odom` (publishes
-`odom -> base_link`) and the relocalization node alone owns `map -> odom`.
-Missing/unreadable prior maps fail the launch before any node starts.
+In every mode the backend runs `world_frame:=odom` (publishes
+`odom -> base_link`), keeping the canonical `map -> odom -> base_link`
+chain (task 6). `map -> odom` is owned by the relocalization node alone
+when relocalization != none, or by the bringup identity publisher when
+`relocalization:=none`. Missing/unreadable prior maps fail the launch
+before any node starts.
 Actual convergence quality needs the field's prior map and real scans.

@@ -98,8 +98,9 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   prior_map:=/data/maps/field_map/
 ```
 
-**含义**：`relocalization:=none`（默认）时后端 odometry 在 `map` 帧
-（开机点=原点）；`!= none` 时后端切到 `odom` 帧，由重定位节点独占
+**含义**：所有模式下后端 odometry 都在 `odom` 帧（统一链路
+`map→odom→base_link`，task 6）；`relocalization:=none`（默认）时由
+bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独占
 `map→odom`。`prior_map` 缺省时启动即拒绝。细节见
 `docs/deployment/relocalization.md`。
 

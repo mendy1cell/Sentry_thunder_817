@@ -233,8 +233,14 @@ def main() -> int:
 
     def tf_static_publisher() -> list[str]:
         code, tf = sh("ros2 topic info /tf_static")
-        return ([] if "Publisher count: 1" in tf
-                else ["replay: expected one /tf_static publisher"])
+        code2, nodes = sh("ros2 node list")
+        problems = []
+        if "Publisher count: 2" not in tf:
+            problems.append("replay: expected two /tf_static publishers "
+                            "(robot_state_publisher + map_odom_identity)")
+        if "/map_odom_identity" not in nodes:
+            problems.append("replay: map_odom_identity node missing")
+        return problems
 
     def bench_chassis() -> list[str]:
         code, info = sh("ros2 topic info /control/chassis_cmd_vel")
