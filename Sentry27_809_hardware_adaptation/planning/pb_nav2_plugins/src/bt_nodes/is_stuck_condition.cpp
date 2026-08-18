@@ -181,7 +181,7 @@ BT::NodeStatus IsStuckCondition::tick()
 
 }  // namespace pb_nav2_plugins
 
-#include "behaviortree_cpp_v3/bt_factory.h"
+#include "behaviortree_cpp/bt_factory.h"
 BT_REGISTER_NODES(factory)
 {
   factory.registerNodeType<pb_nav2_plugins::IsStuckCondition>("IsStuckCondition");

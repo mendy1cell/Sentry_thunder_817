@@ -54,14 +54,15 @@ void BackUpFreeSpace::onCleanup() { costmap_client_.reset(); }
 // onRun – compute escape direction from the ESDF gradient
 // ---------------------------------------------------------------------------
 
-nav2_behaviors::Status BackUpFreeSpace::onRun(
+nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
   const std::shared_ptr<const BackUpAction::Goal> command)
 {
   // ---- 1. Wait for the GetCostmap service ----
   while (!costmap_client_->wait_for_service(std::chrono::seconds(1))) {
     if (!rclcpp::ok()) {
       RCLCPP_ERROR(logger_, "Interrupted while waiting for the costmap service.");
-      return nav2_behaviors::Status::FAILED;
+      return nav2_behaviors::ResultStatus{
+        nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
     }
     RCLCPP_WARN(logger_, "Costmap service not available, waiting...");
   }
@@ -70,27 +71,31 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
   auto future = costmap_client_->async_send_request(request);
   if (future.wait_for(std::chrono::seconds(3)) == std::future_status::timeout) {
     RCLCPP_ERROR(logger_, "Timed out waiting for costmap service response.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
   }
 
   auto response = future.get();
   if (!response) {
     RCLCPP_ERROR(logger_, "Received null response from costmap service.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
   }
   const auto & costmap_msg = response->map;
 
   // ---- 2. Build the local ESDF from the costmap message ----
   if (!esdf_.updateFromCostmapMsg(costmap_msg)) {
     RCLCPP_ERROR(logger_, "Failed to build local ESDF from costmap.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
   }
 
   // ---- 3. Obtain the current robot pose ----
   if (!nav2_util::getCurrentPose(
         initial_pose_, *tf_, global_frame_, robot_base_frame_, transform_tolerance_)) {
     RCLCPP_ERROR(logger_, "Initial robot pose is not available.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::TF_ERROR};
   }
 
   const double rx = initial_pose_.pose.position.x;
@@ -101,7 +106,8 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
     RCLCPP_INFO(
       logger_, "Robot is already in free space (d=%.3f m). Nothing to do.",
       esdf_.getDistance(rx, ry));
-    return nav2_behaviors::Status::SUCCEEDED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::SUCCEEDED, BackUpAction::Result::NONE};
   }
 
   // ---- 5. Compute escape direction from the ESDF gradient ----
@@ -111,7 +117,8 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
   const double grad_norm = std::hypot(gx, gy);
   if (grad_norm < 1e-6) {
     RCLCPP_WARN(logger_, "ESDF gradient is near zero – cannot determine escape direction.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
   }
 
   escape_dir_x_ = gx / grad_norm;
@@ -127,21 +134,23 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
     logger_, "BackUpFreeSpace: escaping %.2f m towards free space (dir=[%.2f, %.2f], d=%.3f m)",
     command_x_, escape_dir_x_, escape_dir_y_, esdf_.getDistance(rx, ry));
 
-  return nav2_behaviors::Status::SUCCEEDED;
+  return nav2_behaviors::ResultStatus{
+    nav2_behaviors::Status::SUCCEEDED, BackUpAction::Result::NONE};
 }
 
 // ---------------------------------------------------------------------------
 // onCycleUpdate – smooth ramp-up & distance-based exit
 // ---------------------------------------------------------------------------
 
-nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
+nav2_behaviors::ResultStatus BackUpFreeSpace::onCycleUpdate()
 {
   // ---- 1. Timeout check ----
   rclcpp::Duration time_remaining = end_time_ - clock_->now();
   if (time_remaining.seconds() < 0.0 && command_time_allowance_.seconds() > 0.0) {
     stopRobot();
     RCLCPP_WARN(logger_, "BackUpFreeSpace: exceeded time allowance – aborting.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::TIMEOUT};
   }
 
   // ---- 2. Current pose ----
@@ -149,7 +158,8 @@ nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
   if (!nav2_util::getCurrentPose(
         current_pose, *tf_, global_frame_, robot_base_frame_, transform_tolerance_)) {
     RCLCPP_ERROR(logger_, "Current robot pose is not available.");
-    return nav2_behaviors::Status::FAILED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::TF_ERROR};
   }
 
   const double rx = current_pose.pose.position.x;
@@ -160,7 +170,8 @@ nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
     stopRobot();
     RCLCPP_INFO(
       logger_, "BackUpFreeSpace: reached free space (d=%.3f m). Done.", esdf_.getDistance(rx, ry));
-    return nav2_behaviors::Status::SUCCEEDED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::SUCCEEDED, BackUpAction::Result::NONE};
   }
 
   // ---- 4. Maximum travel distance check ----
@@ -174,7 +185,8 @@ nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
   if (distance >= std::fabs(command_x_)) {
     stopRobot();
     RCLCPP_WARN(logger_, "BackUpFreeSpace: reached max travel distance – stopping.");
-    return nav2_behaviors::Status::SUCCEEDED;
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::SUCCEEDED, BackUpAction::Result::NONE};
   }
 
   // ---- 5. Smooth ramp-up speed ----
@@ -183,12 +195,14 @@ nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
   const double speed = MIN_SPEED + (max_speed_ - MIN_SPEED) * alpha;
 
   // ---- 6. Publish velocity command ----
-  auto cmd_vel = std::make_unique<geometry_msgs::msg::Twist>();
-  cmd_vel->linear.x = escape_dir_x_ * speed;
-  cmd_vel->linear.y = escape_dir_y_ * speed;
+  auto cmd_vel = std::make_unique<geometry_msgs::msg::TwistStamped>();
+  cmd_vel->header.stamp = clock_->now();
+  cmd_vel->header.frame_id = robot_base_frame_;
+  cmd_vel->twist.linear.x = escape_dir_x_ * speed;
+  cmd_vel->twist.linear.y = escape_dir_y_ * speed;
   vel_pub_->publish(std::move(cmd_vel));
 
-  return nav2_behaviors::Status::RUNNING;
+  return nav2_behaviors::ResultStatus{nav2_behaviors::Status::RUNNING, BackUpAction::Result::NONE};
 }
 
 }  // namespace pb_nav2_behaviors

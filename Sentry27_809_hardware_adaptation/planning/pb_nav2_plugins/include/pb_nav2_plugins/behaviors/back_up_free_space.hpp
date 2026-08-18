@@ -48,8 +48,9 @@ public:
   void onConfigure() override;
   void onCleanup() override;
 
-  nav2_behaviors::Status onRun(const std::shared_ptr<const BackUpAction::Goal> command) override;
-  nav2_behaviors::Status onCycleUpdate() override;
+  nav2_behaviors::ResultStatus onRun(
+    const std::shared_ptr<const BackUpAction::Goal> command) override;
+  nav2_behaviors::ResultStatus onCycleUpdate() override;
 
 protected:
   // Service client for obtaining the local costmap
