@@ -1,0 +1,10 @@
+{
+  "header": {"frame_id": "base_link"},
+  "targets": [
+    {
+      "id": "3",
+      "position": {"x": 0.0, "y": 0.0, "z": 0.75}
+    }
+  ],
+  "tracker_id": "3"
+}

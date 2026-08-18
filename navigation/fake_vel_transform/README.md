@@ -7,8 +7,8 @@
 - 订阅 `/control/nav_cmd_vel`、`/localization/odometry`、`/local_plan`、
   `/control/spin_cmd`；发布 `/control/chassis_cmd_vel`。
 - **帧语义显式分离**：`map_frame` 校验路径帧（恒为 map），
-  `odometry_frame` 校验里程计帧（无重定位=map，有重定位=odom，
-  由顶层 launch 自动派生）。
+  `odometry_frame` 校验里程计帧（恒为 odom，后端统一链路
+  map→odom→base_link，由顶层 launch 派生）。
 - **stale-zero**：任一参考过期/非法/NaN 时只发精确正零；steady_clock
   计时；发布边界时限有上下界断言。
 - **单实例**：Linux 抽象 socket 锁，无文件路径攻击面。
@@ -24,7 +24,7 @@
 # 台架（由 modes_launch 自动带起）：
 ros2 run fake_vel_transform fake_vel_transform_node --ros-args \
   -p mode:=bench_loopback -p map_frame:=map -p base_frame:=base_link \
-  -p odometry_frame:=map -p max_linear:=0.5 -p max_angular:=1.0 \
+  -p odometry_frame:=odom -p max_linear:=0.5 -p max_angular:=1.0 \
   -p command_timeout:=0.05 -p reference_timeout:=0.08
 
 # 实车（profile 验证后）：

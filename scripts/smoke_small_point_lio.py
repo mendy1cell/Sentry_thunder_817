@@ -73,7 +73,9 @@ def main() -> int:
 
 
 def smoke_modes_tf_static() -> list[str]:
-    """mode:=small_point_lio must expose exactly one /tf_static publisher."""
+    """mode:=small_point_lio must expose the canonical /tf_static graph:
+    robot_state_publisher (static base->lidar) + map_odom_identity
+    (static map->odom identity under relocalization:=none)."""
     problems: list[str] = []
     launch = subprocess.Popen(
         ["bash", "-c", " ".join(SOURCE_BRINGUP) + " "
@@ -86,7 +88,8 @@ def smoke_modes_tf_static() -> list[str]:
         def node_up() -> bool:
             code, out = sh_bringup("ros2 node list")
             return code == 0 and "/small_point_lio" in out and \
-                "/robot_state_publisher" in out
+                "/robot_state_publisher" in out and \
+                "/map_odom_identity" in out
 
         if not wait_for_bringup(node_up, 30):
             out = launch.stdout.read() if launch.stdout else ""
@@ -99,9 +102,9 @@ def smoke_modes_tf_static() -> list[str]:
             publishers = [
                 line for line in info.splitlines()
                 if "Publisher count" in line]
-            if not publishers or publishers[0].strip() != "Publisher count: 1":
+            if not publishers or publishers[0].strip() != "Publisher count: 2":
                 problems.append(
-                    f"modes: /tf_static publisher count != 1: "
+                    f"modes: /tf_static publisher count != 2: "
                     f"{publishers[0].strip() if publishers else 'none'}")
     finally:
         try:

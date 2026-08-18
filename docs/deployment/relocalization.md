@@ -16,7 +16,9 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   prior_map:=/data/maps/field_map/
 ```
 
-Default (`none`) keeps pure odometry: map origin = boot pose.
+Default (`none`) keeps pure odometry with the backend in `odom` frame and a
+bringup-level identity `map -> odom` publisher (canonical chain
+`map -> odom -> base_link`); map origin = boot pose.
 
 ## Small_gicp path
 
