@@ -48,12 +48,49 @@ bool BridgeCore::start(const TimePoint now) {
 }
 
 bool BridgeCore::handle_command(const ChassisTwist &command,
-                                const TimePoint now) {
+                                 const TimePoint now) {
   if (state_ != BridgeState::active) {
     return false;
   }
-  const auto encoded =
-      encode(command, config_.command_limits, config_.schema_version);
+  if (dispatch_encoded(
+          encode(command, config_.command_limits, config_.schema_version))) {
+    last_command_ = now;
+    return true;
+  }
+  return false;
+}
+
+bool BridgeCore::handle_vision_target(const VisionTarget &command,
+                                      const TimePoint now) {
+  (void)now;
+  if (state_ != BridgeState::active) {
+    return false;
+  }
+  return dispatch_encoded(
+      encode(command, config_.schema_version));
+}
+
+bool BridgeCore::handle_rune_command(const RuneCommand &command,
+                                     const TimePoint now) {
+  (void)now;
+  if (state_ != BridgeState::active) {
+    return false;
+  }
+  return dispatch_encoded(
+      encode(command, config_.schema_version));
+}
+
+bool BridgeCore::handle_robot_control(const RobotControl &command,
+                                      const TimePoint now) {
+  (void)now;
+  if (state_ != BridgeState::active) {
+    return false;
+  }
+  return dispatch_encoded(
+      encode(command, config_.schema_version));
+}
+
+bool BridgeCore::dispatch_encoded(const EncodeResult &encoded) {
   if (std::holds_alternative<ProtocolError>(encoded)) {
     ++counters_.rejected_commands;
     safe_stop(StopReason::rejected_command, true);
@@ -66,7 +103,6 @@ bool BridgeCore::handle_command(const ChassisTwist &command,
     return false;
   }
   ++counters_.command_frames;
-  last_command_ = now;
   return true;
 }
 
@@ -95,6 +131,10 @@ void BridgeCore::shutdown() {
   }
 }
 
+void BridgeCore::set_packet_observer(PacketObserver observer) {
+  packet_observer_ = std::move(observer);
+}
+
 BridgeSnapshot BridgeCore::snapshot() const {
   return {state_,       stop_reason_,  counters_, parser_.counters(),
           game_status_, robot_status_, team_hp_};
@@ -120,6 +160,9 @@ void BridgeCore::safe_stop(const StopReason reason, const bool attempt_zero) {
 
 void BridgeCore::handle_packets(const std::vector<Packet> &packets) {
   for (const auto &packet : packets) {
+    if (packet_observer_) {
+      packet_observer_(packet);
+    }
     if (const auto *game = std::get_if<GameStatus>(&packet)) {
       game_status_.emplace(map_game_status(*game));
       continue;

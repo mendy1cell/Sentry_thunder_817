@@ -160,7 +160,7 @@ TEST_F(HardwareBridgePty, RunsCommandAndWatchdogEndToEndOnPty) {
         return entry.key == "referee_publication";
       });
   ASSERT_NE(referee, values.end());
-  EXPECT_EQ(referee->value, "blocked_unsupported_fields");
+  EXPECT_EQ(referee->value, "rm_decision_interfaces");
   EXPECT_EQ(bridge->bridge_snapshot().state,
             sentry_hardware_bridge::BridgeState::stopped);
 }

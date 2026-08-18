@@ -203,16 +203,24 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions &options)
   reset_tracker_client_ =
       this->create_client<std_srvs::srv::Trigger>("/tracker/reset");
 
-  try {
-    serial_driver_->init_port(device_name_, *device_config_);
-    if (!serial_driver_->port()->is_open()) {
-      serial_driver_->port()->open();
-      receive_thread_ = std::thread(&RMSerialDriver::receiveDataVision, this);
+  use_physical_serial_ = this->declare_parameter("use_physical_serial", false);
+  if (use_physical_serial_) {
+    try {
+      serial_driver_->init_port(device_name_, *device_config_);
+      if (!serial_driver_->port()->is_open()) {
+        serial_driver_->port()->open();
+        receive_thread_ = std::thread(&RMSerialDriver::receiveDataVision, this);
+      }
+    } catch (const std::exception &ex) {
+      RCLCPP_ERROR(get_logger(), "Error creating serial port: %s - %s",
+                   device_name_.c_str(), ex.what());
+      throw ex;
     }
-  } catch (const std::exception &ex) {
-    RCLCPP_ERROR(get_logger(), "Error creating serial port: %s - %s",
-                 device_name_.c_str(), ex.what());
-    throw ex;
+  } else {
+    RCLCPP_INFO(get_logger(),
+                "Physical MCU serial disabled (use_physical_serial=false); "
+                "the MCU link must be owned by sentry_hardware_bridge or "
+                "enabled explicitly for vision standalone");
   }
 
   aiming_point_.header.frame_id = "odom";
@@ -260,7 +268,7 @@ RMSerialDriver::~RMSerialDriver() {
     receive_thread_.join();
   }
 
-  if (serial_driver_->port()->is_open()) {
+  if (use_physical_serial_ && serial_driver_->port()->is_open()) {
     serial_driver_->port()->close();
   }
 
@@ -507,6 +515,9 @@ void RMSerialDriver::receiveDataRobotStatus(std::vector<uint8_t> header) {
 //得判断数字识别映射是否准确
 void RMSerialDriver::sendDataVision(
     const auto_aim_interfaces::msg::Target::SharedPtr msg) {
+  if (!use_physical_serial_) {
+    return;
+  }
   const static std::map<std::string, uint8_t> ID_UNIT8_MAP{
       {"", 0},  {"outpost", 0}, {"1", 1}, {"1", 1},     {"2", 2},
       {"3", 3}, {"4", 4},       {"5", 5}, {"guard", 6}, {"base", 7}};
@@ -841,6 +852,9 @@ const char *RMSerialDriver::rearHandoffStateName() const {
 
 void RMSerialDriver::sendDataTwist(
     const geometry_msgs::msg::Twist::SharedPtr msg) {
+  if (!use_physical_serial_) {
+    return;
+  }
   try {
     SendPacketTwist packet;
     packet.linear_x = msg->linear.x;
@@ -864,6 +878,9 @@ void RMSerialDriver::sendDataTwist(
 
 void RMSerialDriver::sendRobotControl(
     const rm_decision_interfaces::msg::RobotControl::SharedPtr msg) {
+  if (!use_physical_serial_) {
+    return;
+  }
   try {
     SendPacketRobotControl packet;
     packet.stop_gimbal_scan = msg->stop_gimbal_scan;
@@ -882,6 +899,9 @@ void RMSerialDriver::sendRobotControl(
 
 void RMSerialDriver::sendCmdSpin(
     const example_interfaces::msg::Float32::SharedPtr msg) {
+  if (!use_physical_serial_) {
+    return;
+  }
   try {
     SendPacketRobotControl packet;
     packet.stop_gimbal_scan = false;
@@ -898,6 +918,9 @@ void RMSerialDriver::sendCmdSpin(
 
 void RMSerialDriver::sendDataRune(
     const auto_aim_interfaces::msg::GimbalCmd::SharedPtr msg) {
+  if (!use_physical_serial_) {
+    return;
+  }
   try {
     SendPacketRune packet;
     packet.yaw = msg->yaw;
@@ -1002,6 +1025,9 @@ void RMSerialDriver::getParams() {
 }
 
 void RMSerialDriver::reopenPort() {
+  if (!use_physical_serial_) {
+    return;
+  }
   RCLCPP_WARN(get_logger(), "Attempting to reopen port");
   try {
     if (serial_driver_->port()->is_open()) {

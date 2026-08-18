@@ -87,7 +87,9 @@ private:
                              bool front_fresh, bool rear_fresh);
   const char *rearHandoffStateName() const;
 
-  // Serial port
+  // Serial port (physical MCU access is opt-in via use_physical_serial;
+  // integrated modes leave it false so sentry_hardware_bridge owns the MCU)
+  bool use_physical_serial_ = false;
   std::unique_ptr<IoContext> owned_ctx_;
   std::string device_name_;
   std::unique_ptr<drivers::serial_driver::SerialPortConfig> device_config_;

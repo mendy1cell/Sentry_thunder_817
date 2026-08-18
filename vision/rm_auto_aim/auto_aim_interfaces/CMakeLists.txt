@@ -26,6 +26,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RuneTarget.msg"
   "msg/DebugRuneAngle.msg"
   "msg/GimbalCmd.msg"
+  "msg/GimbalState.msg"
+  "msg/VisionState.msg"
 
   DEPENDENCIES
   std_msgs

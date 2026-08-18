@@ -6,9 +6,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ament_cmake REQUIRED)
+find_package(auto_aim_interfaces REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rm_decision_interfaces REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(visualization_msgs REQUIRED)
 find_package(yaml_cpp_vendor REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
@@ -52,7 +58,8 @@ target_include_directories(${PROJECT_NAME}_node
     $<INSTALL_INTERFACE:include>)
 target_link_libraries(${PROJECT_NAME}_node ${PROJECT_NAME}_transport)
 ament_target_dependencies(${PROJECT_NAME}_node
-  diagnostic_msgs geometry_msgs rclcpp)
+  auto_aim_interfaces diagnostic_msgs geometry_msgs rclcpp
+  rm_decision_interfaces tf2 tf2_geometry_msgs tf2_ros visualization_msgs)
 target_compile_options(${PROJECT_NAME}_node PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(hardware_bridge src/hardware_bridge_main.cpp)
@@ -140,6 +147,22 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_hardware_bridge_pty diagnostic_msgs geometry_msgs rclcpp)
   target_compile_options(test_hardware_bridge_pty PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_definitions(test_hardware_bridge_pty PRIVATE
+    SENTRY_TEST_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/mcu_golden_frames.bin")
+
+  find_package(auto_aim_interfaces REQUIRED)
+  find_package(rm_decision_interfaces REQUIRED)
+  find_package(tf2 REQUIRED)
+  find_package(tf2_msgs REQUIRED)
+  find_package(visualization_msgs REQUIRED)
+  ament_add_gtest(test_hardware_bridge_interfaces_pty
+    test/test_hardware_bridge_interfaces_pty.cpp)
+  target_link_libraries(test_hardware_bridge_interfaces_pty ${PROJECT_NAME}_node util)
+  ament_target_dependencies(test_hardware_bridge_interfaces_pty
+    auto_aim_interfaces rm_decision_interfaces visualization_msgs tf2 tf2_msgs
+    diagnostic_msgs geometry_msgs rclcpp)
+  target_compile_options(test_hardware_bridge_interfaces_pty PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+  target_compile_definitions(test_hardware_bridge_interfaces_pty PRIVATE
     SENTRY_TEST_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/mcu_golden_frames.bin")
 
   ament_add_gtest(test_runtime_source_contract test/test_runtime_source_contract.cpp)
