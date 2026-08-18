@@ -2,11 +2,13 @@
 """Runtime gate for the exclusive LIO backend selector.
 
 Requires sourced ROS Jazzy plus installed super_lio and small_point_lio
-(SENTRY_SUPER_LIO_INSTALL / SENTRY_SMALL_POINT_LIO_INSTALL, defaults to the
-repository install/). Verifies every lio_backend value: exactly one backend
-node and one /localization/odometry publisher for each enabled backend,
-nothing for disabled, and a nonzero exit before node activation for unknown
-values.
+(SENTRY_SUPER_LIO_INSTALL / SENTRY_SMALL_POINT_LIO_INSTALL slots,
+SENTRY_WS_INSTALL, or <SENTRY_WS_ROOT or the scripts/ parent>/install; the
+selector launch file resolves via SENTRY_HERO_BRINGUP_LAUNCH_DIR — all
+resolved by scripts/ws_paths.py). Verifies every lio_backend value: exactly
+one backend node and one /localization/odometry publisher for each enabled
+backend, nothing for disabled, and a nonzero exit before node activation for
+unknown values.
 """
 
 from __future__ import annotations
@@ -16,17 +18,21 @@ import subprocess
 import sys
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAUNCH = os.path.join(
-    REPO, "planning", "hero2025_nav_bringup", "launch", "lio_bringup.launch.py"
-)
-SUPER_INSTALL = os.environ.get("SENTRY_SUPER_LIO_INSTALL", os.path.join(REPO, "install"))
-SPL_INSTALL = os.environ.get("SENTRY_SMALL_POINT_LIO_INSTALL", os.path.join(REPO, "install"))
-SOURCE = [
-    "source", "/opt/ros/jazzy/setup.bash", "&&",
-    "source", f"{SUPER_INSTALL}/setup.bash", "&&",
-    "source", f"{SPL_INSTALL}/setup.bash", "&&",
-]
+from ws_paths import WorkspacePathError, bringup_launch_file, install_root
+
+try:
+    SUPER_INSTALL = install_root("SENTRY_SUPER_LIO_INSTALL")
+    SPL_INSTALL = install_root("SENTRY_SMALL_POINT_LIO_INSTALL")
+    LAUNCH = str(bringup_launch_file(
+        "lio_bringup.launch.py", [SUPER_INSTALL, SPL_INSTALL]))
+    SOURCE = [
+        "source", "/opt/ros/jazzy/setup.bash", "&&",
+        "source", f"{SUPER_INSTALL}/setup.bash", "&&",
+        "source", f"{SPL_INSTALL}/setup.bash", "&&",
+    ]
+except WorkspacePathError as error:
+    print(f"lio selector gate: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
 
 
 def env() -> dict[str, str]:

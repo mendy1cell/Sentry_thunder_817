@@ -2,11 +2,12 @@
 """Runtime smoke for the extracted Small Point LIO package (launch-level).
 
 Requires a sourced ROS Jazzy environment and the built small_point_lio
-install (SENTRY_LIO_INSTALL or the repository install/). Verifies the
-node starts from the extracted launch file and shuts down cleanly, that the
-disabled backend mode launches nothing, and that mode:=small_point_lio
-(mode-level bringup) exposes exactly one /tf_static publisher
-(robot_state_publisher).
+install (SENTRY_LIO_INSTALL / SENTRY_BRINGUP_INSTALL slots, SENTRY_WS_INSTALL,
+or <SENTRY_WS_ROOT or the scripts/ parent>/install — resolved by
+scripts/ws_paths.py). Verifies the node starts from the extracted launch file
+and shuts down cleanly, that the disabled backend mode launches nothing, and
+that mode:=small_point_lio (mode-level bringup) exposes exactly one
+/tf_static publisher (robot_state_publisher).
 """
 
 from __future__ import annotations
@@ -16,13 +17,17 @@ import subprocess
 import sys
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INSTALL = os.environ.get("SENTRY_LIO_INSTALL", os.path.join(REPO, "install"))
-BRINGUP_INSTALL = os.environ.get(
-    "SENTRY_BRINGUP_INSTALL", os.path.join(REPO, "install"))
-SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&", "source", f"{INSTALL}/setup.bash", "&&"]
-SOURCE_BRINGUP = SOURCE + [
-    "source", f"{BRINGUP_INSTALL}/setup.bash", "&&"]
+from ws_paths import WorkspacePathError, install_root
+
+try:
+    INSTALL = install_root("SENTRY_LIO_INSTALL")
+    BRINGUP_INSTALL = install_root("SENTRY_BRINGUP_INSTALL")
+    SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&", "source", f"{INSTALL}/setup.bash", "&&"]
+    SOURCE_BRINGUP = SOURCE + [
+        "source", f"{BRINGUP_INSTALL}/setup.bash", "&&"]
+except WorkspacePathError as error:
+    print(f"small_point_lio smoke: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
 
 
 def env() -> dict[str, str]:

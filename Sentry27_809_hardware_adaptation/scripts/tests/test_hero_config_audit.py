@@ -6,9 +6,10 @@ the active set."""
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+REPO = repo_root()
 ACTIVE_CONFIGS = (
     REPO / "planning" / "hero2025_nav_bringup" / "config" / "nav2_params.yaml",
     REPO / "planning" / "dog_map" / "config" / "cfg.yaml",

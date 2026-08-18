@@ -16,8 +16,9 @@ from scripts.validate_lio_imports import (
     errors,
     load_manifest,
 )
+from scripts.ws_paths import repo_root
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = repo_root()
 
 
 class LioImportBasicsTests(unittest.TestCase):

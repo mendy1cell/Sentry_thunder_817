@@ -22,8 +22,9 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-# scripts/tests/test_bt_build_blockers.py -> repo root
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+_REPO_ROOT = repo_root()
 _BT_DIR = _REPO_ROOT / "decision" / "bt"
 _CMAKELISTS = _BT_DIR / "CMakeLists.txt"
 _THREAD_NODE = _BT_DIR / "include" / "thread_node.hpp"

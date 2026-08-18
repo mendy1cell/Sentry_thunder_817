@@ -6,11 +6,12 @@ import ast
 import json
 import re
 import unittest
-from pathlib import Path
 
 from scripts.validate_lio_imports import IMPORT_ROOT, load_manifest
 
-REPO = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+REPO = repo_root()
 SUPER_LIO = IMPORT_ROOT / "super_lio"
 NORMALIZED_TOPICS = ("/sensors/lidar", "/sensors/imu")
 OUTPUT_REMAPS = {

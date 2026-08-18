@@ -18,8 +18,9 @@ import re
 import unittest
 from pathlib import Path
 
-# scripts/tests/test_tracker_output_contract.py -> repo root
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+_REPO_ROOT = repo_root()
 _MSG_DIR = _REPO_ROOT / "interfaces" / "interfaces" / "msg"
 _CMAKELISTS = _MSG_DIR.parent / "CMakeLists.txt"
 

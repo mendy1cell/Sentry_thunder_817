@@ -17,23 +17,39 @@ from runtime_contract_validation import (
     validate_launch_modes,
     validate_localization,
 )
+from ws_paths import WorkspacePathError, contracts_dir
 
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Fail-closed validation for Sentry27 runtime contracts.",
     )
-    parser.add_argument("contracts_dir", type=Path, help="directory containing the three contract YAML files")
+    parser.add_argument(
+        "contracts_dir",
+        type=Path,
+        nargs="?",
+        help="directory containing the three contract YAML files (default: the "
+        "hero2025_nav_bringup contracts resolved from the workspace root — "
+        "override with SENTRY_CONTRACTS_DIR / SENTRY_WS_ROOT)",
+    )
     parser.add_argument("--mode", help="launch mode to validate; the full contract set is always checked")
     return parser.parse_args()
 
 
 def main() -> int:
     arguments = parse_arguments()
+    if arguments.contracts_dir is not None:
+        directory = arguments.contracts_dir
+    else:
+        try:
+            directory = contracts_dir()
+        except WorkspacePathError as error:
+            print(f"Runtime contract validation: FAIL: {error}", file=sys.stderr)
+            return 2
     paths = {
-        "localization": arguments.contracts_dir / "localization.yaml",
-        "control": arguments.contracts_dir / "control.yaml",
-        "launch_modes": arguments.contracts_dir / "launch_modes.yaml",
+        "localization": directory / "localization.yaml",
+        "control": directory / "control.yaml",
+        "launch_modes": directory / "launch_modes.yaml",
     }
     loaded: dict[str, JsonMap] = {}
     for name, path in paths.items():

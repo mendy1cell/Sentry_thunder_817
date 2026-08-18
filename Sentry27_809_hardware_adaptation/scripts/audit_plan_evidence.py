@@ -3,17 +3,31 @@
 
 Every completed plan task must have a valid ledger entry and an evidence
 artifact; every exception (cancelled/blocked) must be recorded explicitly.
+
+Paths resolve through scripts/ws_paths.py: the evidence tree lives under the
+workspace root (SENTRY_WS_ROOT, default the scripts/ parent) and the external
+plan/ledger source defaults to the retired Sentry27_809_base_hero worktree,
+overridable with SENTRY_PLAN_SOURCE_ROOT. An invalid workspace root exits 2
+with a diagnostic naming it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
-MAIN = Path("/home/ben/VSG/Sentry27_809_base_hero")
-WORKTREE = Path("/home/ben/VSG/Sentry_thunder_817/Sentry27_809_hardware_adaptation")
+from ws_paths import ENV_PLAN_SOURCE_ROOT, WorkspacePathError, repo_root
+
+try:
+    WORKTREE = repo_root()
+except WorkspacePathError as error:
+    print(f"F1 audit: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
+
+MAIN = Path(os.environ.get(ENV_PLAN_SOURCE_ROOT, "/home/ben/VSG/Sentry27_809_base_hero"))
 PLAN = MAIN / ".omo" / "plans" / "sentry-hardware-adaptation-lio-integration.md"
 LEDGER = MAIN / ".omo" / "start-work" / "ledger.jsonl"
 EVIDENCE = WORKTREE / ".omo" / "evidence"

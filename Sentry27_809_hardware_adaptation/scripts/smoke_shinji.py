@@ -6,6 +6,10 @@ hero launch, and asserts the graph contract: node up, /localization/
 cloud_registered subscription, /localization/relocalize service, /shinji/
 result publisher, and fail-closed rejection without a map directory.
 Alignment convergence requires real scans and is NOT asserted here.
+
+The install tree resolves via SENTRY_SHINJI_INSTALL, SENTRY_WS_INSTALL, or
+<SENTRY_WS_ROOT or the scripts/ parent>/install (scripts/ws_paths.py); an
+invalid path exits 2 with a diagnostic naming it.
 """
 
 from __future__ import annotations
@@ -17,10 +21,15 @@ import sys
 import tempfile
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INSTALL = os.environ.get("SENTRY_SHINJI_INSTALL", os.path.join(REPO, "install"))
-SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&",
-          "source", f"{INSTALL}/setup.bash", "&&"]
+from ws_paths import WorkspacePathError, install_root
+
+try:
+    INSTALL = install_root("SENTRY_SHINJI_INSTALL")
+    SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&",
+              "source", f"{INSTALL}/setup.bash", "&&"]
+except WorkspacePathError as error:
+    print(f"shinji gate: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
 
 
 def env() -> dict[str, str]:

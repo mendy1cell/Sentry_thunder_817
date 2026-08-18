@@ -18,7 +18,9 @@ import os
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+REPO = repo_root()
 DEFAULT_LAUNCH = (
     REPO / "planning" / "hero2025_nav_bringup" / "launch" / "navigation_launch.py"
 )

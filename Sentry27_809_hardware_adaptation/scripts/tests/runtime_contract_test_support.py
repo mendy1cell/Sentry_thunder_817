@@ -16,7 +16,9 @@ JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
 JsonMap: TypeAlias = dict[str, JsonValue]
 
-ROOT = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+ROOT = repo_root()
 CONTRACTS = ROOT / "planning" / "hero2025_nav_bringup" / "config" / "contracts"
 VALIDATOR = ROOT / "scripts" / "validate_runtime_contracts.py"
 

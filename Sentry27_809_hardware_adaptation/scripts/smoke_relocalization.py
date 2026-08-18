@@ -5,6 +5,12 @@ none | small_gicp | shinji | auto over the replay mode. Asserts the frame
 chain (backend odom->base_link when relocalization is active), the selected
 node set, and the fail-closed prior_map requirement. Convergence quality
 requires real scans and is NOT asserted.
+
+Workspace locations resolve through scripts/ws_paths.py: install tree via
+SENTRY_MATRIX_INSTALL (or SENTRY_WS_INSTALL, default <SENTRY_WS_ROOT or the
+scripts/ parent>/install) and the launch file via
+SENTRY_HERO_BRINGUP_LAUNCH_DIR. An invalid path exits 2 with a diagnostic
+naming it before any ROS process starts.
 """
 
 from __future__ import annotations
@@ -31,23 +37,25 @@ except ModuleNotFoundError:
         ["bash", "-c", "source /opt/ros/jazzy/setup.bash && exec python3 \"$0\" \"$@\"", *sys.argv],
     )
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAUNCH = os.path.join(
-    REPO, "planning", "hero2025_nav_bringup", "launch", "modes_launch.py"
-)
+from ws_paths import WorkspacePathError, bringup_launch_file, install_root
+
+try:
+    INSTALLS = [install_root("SENTRY_MATRIX_INSTALL")]
+    LAUNCH = str(bringup_launch_file("modes_launch.py", INSTALLS))
+    SOURCE = ["source", "/opt/ros/jazzy/setup.bash"]
+    for install in INSTALLS:
+        SOURCE += ["&&", "source", f"{install}/setup.bash"]
+    SOURCE += [
+        "&&",
+        "export",
+        "LD_LIBRARY_PATH=$(printf '%s' \"$LD_LIBRARY_PATH\" | tr ':' '\\n' | rg -v '/opt/MVS' | paste -sd:)",
+    ]
+    SOURCE += ["&&"]
+except WorkspacePathError as error:
+    print(f"relocalization gate: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
+
 SMOKE_DOMAIN_ID = str(100 + os.getpid() % 100)
-INSTALLS = [os.environ["SENTRY_MATRIX_INSTALL"]] if os.environ.get("SENTRY_MATRIX_INSTALL") else [
-    os.path.join(REPO, "install"),
-]
-SOURCE = ["source", "/opt/ros/jazzy/setup.bash"]
-for install in INSTALLS:
-    SOURCE += ["&&", "source", f"{install}/setup.bash"]
-SOURCE += [
-    "&&",
-    "export",
-    "LD_LIBRARY_PATH=$(printf '%s' \"$LD_LIBRARY_PATH\" | tr ':' '\\n' | rg -v '/opt/MVS' | paste -sd:)",
-]
-SOURCE += ["&&"]
 
 
 def env() -> dict[str, str]:

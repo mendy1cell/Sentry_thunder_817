@@ -29,8 +29,9 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-# scripts/tests/test_actual_robot_source_manifest.py -> repo root
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+_REPO_ROOT = repo_root()
 _MANIFEST = _REPO_ROOT / "docs" / "hardware" / "actual-robot-source-manifest.json"
 
 _SCHEMA_VERSION = 1

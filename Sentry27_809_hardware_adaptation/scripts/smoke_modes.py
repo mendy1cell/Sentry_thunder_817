@@ -6,6 +6,12 @@ fake_vel_transform, super_lio, small_point_lio, sentry_bench_nodes, and
 hero2025_nav_bringup. Verifies the exact contract node set and topic
 ownership per mode, the bench PTY policy, and the hardware_smoke fail-closed
 profile rejection.
+
+Workspace locations resolve through scripts/ws_paths.py: install tree via
+SENTRY_MATRIX_INSTALL (or SENTRY_WS_INSTALL, default <SENTRY_WS_ROOT or the
+scripts/ parent>/install) and the launch file via
+SENTRY_HERO_BRINGUP_LAUNCH_DIR (default the hero2025_nav_bringup source or
+installed share tree). An invalid path exits 2 with a diagnostic naming it.
 """
 
 from __future__ import annotations
@@ -18,18 +24,26 @@ import sys
 import tempfile
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAUNCH = os.path.join(
-    REPO, "planning", "hero2025_nav_bringup", "launch", "modes_launch.py"
-)
+from ws_paths import WorkspacePathError, bringup_launch_file, install_root
+
+
+def _resolve_paths() -> tuple[str, list[str]]:
+    installs = [install_root("SENTRY_MATRIX_INSTALL")]
+    launch = str(bringup_launch_file("modes_launch.py", installs))
+    source = ["source", "/opt/ros/jazzy/setup.bash"]
+    for install in installs:
+        source += ["&&", "source", f"{install}/setup.bash"]
+    source += ["&&"]
+    return launch, source
+
+
+try:
+    LAUNCH, SOURCE = _resolve_paths()
+except WorkspacePathError as error:
+    print(f"modes gate: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
+
 SMOKE_DOMAIN_ID = str(100 + os.getpid() % 100)
-INSTALLS = [os.environ["SENTRY_MATRIX_INSTALL"]] if os.environ.get("SENTRY_MATRIX_INSTALL") else [
-    os.path.join(REPO, "install"),
-]
-SOURCE = ["source", "/opt/ros/jazzy/setup.bash"]
-for install in INSTALLS:
-    SOURCE += ["&&", "source", f"{install}/setup.bash"]
-SOURCE += ["&&"]
 
 
 def env() -> dict[str, str]:

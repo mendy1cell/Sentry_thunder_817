@@ -295,3 +295,11 @@ def validate_launch_modes(root: JsonMap, contracts: RuntimeContractSet) -> tuple
         _expect(root, f"{base}.motion.policy", spec.motion[0], errors)
         _expect(root, f"{base}.motion.limits", spec.motion[1], errors)
     return tuple(f"launch_modes.{error}" if not error.startswith("launch_modes.") else error for error in errors)
+
+
+if __name__ == "__main__":
+    # STARTUP.md §4 runs this library as a gate; delegate to the CLI sibling so
+    # the no-argument invocation really validates (it used to exit 0 vacuously).
+    import validate_runtime_contracts as _cli
+
+    raise SystemExit(_cli.main())

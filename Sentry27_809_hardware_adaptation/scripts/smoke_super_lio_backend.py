@@ -2,7 +2,8 @@
 """Runtime smoke for the Super-LIO normalized backend (launch-level).
 
 Requires a sourced ROS Jazzy environment and the built super_lio install
-(SENTRY_LIO_INSTALL or the repository install/). Verifies:
+(SENTRY_LIO_INSTALL, SENTRY_WS_INSTALL, or <SENTRY_WS_ROOT or the scripts/
+parent>/install — resolved by scripts/ws_paths.py). Verifies:
 node starts, normalized output remaps and services exist, disabled backend
 launches nothing, and the LIVOX lidar type fails closed on builds without
 the livox input path.
@@ -15,9 +16,14 @@ import subprocess
 import sys
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INSTALL = os.environ.get("SENTRY_LIO_INSTALL", os.path.join(REPO, "install"))
-SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&", "source", f"{INSTALL}/setup.bash", "&&"]
+from ws_paths import WorkspacePathError, install_root
+
+try:
+    INSTALL = install_root("SENTRY_LIO_INSTALL")
+    SOURCE = ["source", "/opt/ros/jazzy/setup.bash", "&&", "source", f"{INSTALL}/setup.bash", "&&"]
+except WorkspacePathError as error:
+    print(f"super_lio smoke: FAIL: {error}", file=sys.stderr)
+    raise SystemExit(2) from None
 
 
 def env() -> dict[str, str]:

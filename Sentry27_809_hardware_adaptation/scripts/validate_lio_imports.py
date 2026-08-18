@@ -16,7 +16,11 @@ import sys
 from pathlib import Path
 from typing import Final
 
-REPO_ROOT: Final = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.ws_paths import repo_root
+
+REPO_ROOT: Final = repo_root()
 IMPORT_ROOT: Final = REPO_ROOT / "perception" / "super_lio"
 MANIFEST_PATH: Final = IMPORT_ROOT / "import_manifest.json"
 LIVE_ENV: Final = "SENTRY27_VERIFY_ROBOT_SOURCES"

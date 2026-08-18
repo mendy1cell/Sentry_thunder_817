@@ -7,8 +7,10 @@ import unittest
 from pathlib import Path
 
 from scripts.validate_relocalization_imports import IMPORT_ROOT, errors, load_manifest
+from scripts.ws_paths import repo_root
 
 PKG = IMPORT_ROOT
+SMOKE_SCRIPT = repo_root() / "scripts" / "smoke_relocalization.py"
 CORE = PKG / "src" / "small_gicp_relocalization.cpp"
 MATH_FILES = (
     "src/ground_constraint.cpp",
@@ -76,12 +78,12 @@ class SmallGicpNormalizationTests(unittest.TestCase):
         self.assertNotIn('"/shinji/query"', source)
 
     def test_auto_smoke_uses_production_teaser_features(self) -> None:
-        smoke = (PKG.parents[2] / "scripts" / "smoke_relocalization.py").read_text()
+        smoke = SMOKE_SCRIPT.read_text()
         self.assertIn("shinji_fpfh_fixture", smoke)
         self.assertNotIn("shinji_teaser_enabled:=false", smoke)
 
     def test_auto_smoke_arms_all_ordered_topic_observers(self) -> None:
-        smoke = (PKG.parents[2] / "scripts" / "smoke_relocalization.py").read_text()
+        smoke = SMOKE_SCRIPT.read_text()
         self.assertIn("def await_topics_in_order", smoke)
         self.assertIn("/localization/map_to_odom_seed", smoke)
         self.assertIn("rclpy.create_node", smoke)

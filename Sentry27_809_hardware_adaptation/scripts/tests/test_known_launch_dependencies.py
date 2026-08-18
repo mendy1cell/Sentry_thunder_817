@@ -24,8 +24,9 @@ import unittest
 from pathlib import Path
 from typing import TypedDict
 
-# scripts/tests/test_known_launch_dependencies.py -> repo root
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+_REPO_ROOT = repo_root()
 _BRINGUP_LAUNCH = (
     _REPO_ROOT
     / "planning"

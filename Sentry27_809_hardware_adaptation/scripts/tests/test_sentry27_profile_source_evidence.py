@@ -17,12 +17,12 @@ import hashlib
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
 import yaml
 
-# scripts/tests/test_sentry27_profile_source_evidence.py -> repo root
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+from scripts.ws_paths import repo_root
+
+_REPO_ROOT = repo_root()
 _PROFILE = (
     _REPO_ROOT / "planning" / "hero2025_nav_bringup" / "config"
     / "robot_profiles" / "sentry27.yaml"
