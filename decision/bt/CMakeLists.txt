@@ -40,6 +40,10 @@ add_executable(referee_adapter
   src/referee_adapter.cpp
 )
 
+add_executable(tovision_adapter
+  src/tovision_adapter.cpp
+)
+
 add_executable(radar_pub
   src/radar_pub_test.cpp)
 target_link_libraries(decision_node
@@ -94,11 +98,18 @@ ament_target_dependencies(referee_adapter
   rm_decision_interfaces
 )
 
+ament_target_dependencies(tovision_adapter
+  rclcpp
+  serial_interfaces
+  rm_decision_interfaces
+)
+
 install(TARGETS
   decision_node
   refree_pub
   radar_pub
   referee_adapter
+  tovision_adapter
   DESTINATION lib/${PROJECT_NAME}
 )
 

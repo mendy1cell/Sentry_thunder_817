@@ -19,6 +19,7 @@ from runtime_contract_spec import (
     RELOCALIZATION_ALLOWED,
     RELOCALIZATION_OWNERS,
     RELOCALIZATION_SEED_PROVIDERS,
+    TOVISION_ADAPTER,
     TRUSTED_OWNERS,
 )
 
@@ -202,14 +203,17 @@ def validate_localization(root: JsonMap) -> tuple[str, ...]:
 
 def validate_control(root: JsonMap) -> tuple[str, ...]:
     errors: list[str] = []
-    _keys(root, "", frozenset((*EXPECTED_METADATA, "topics", "owners", "pipeline", "watchdog", "forbidden_direct_paths", "command_naming")), errors)
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "topics", "owners", "pipeline", "watchdog", "forbidden_direct_paths", "command_naming", "decision_routing")), errors)
     _metadata(root, "control", errors)
-    _keys(root, "topics", frozenset(("nav_command", "chassis_command", "spin_command", "robot_control")), errors)
+    _keys(root, "topics", frozenset(("nav_command", "chassis_command", "spin_command", "robot_control", "tovision_decision", "carrot_pose", "rune_carrot_pose")), errors)
     topic_specs = {
         "nav_command": ("/control/nav_cmd_vel", "geometry_msgs/msg/Twist", ("reliable", "volatile", "keep_last", 10)),
         "chassis_command": ("/control/chassis_cmd_vel", "geometry_msgs/msg/Twist", ("reliable", "volatile", "keep_last", 10)),
         "spin_command": ("/control/spin_cmd", "example_interfaces/msg/Float32", ("reliable", "volatile", "keep_last", 10)),
         "robot_control": ("/robot_control", "rm_decision_interfaces/msg/RobotControl", ("reliable", "volatile", "keep_last", 1)),
+        "tovision_decision": ("/tovision", "serial_interfaces/msg/Tovision", ("reliable", "volatile", "keep_last", 1)),
+        "carrot_pose": ("/carrot_pose", "interfaces/msg/NavOutput", ("best_effort", "volatile", "keep_last", 5)),
+        "rune_carrot_pose": ("/rune_carrot_pose", "interfaces/msg/NavOutput", ("best_effort", "volatile", "keep_last", 5)),
     }
     for name, (topic, interface, qos) in topic_specs.items():
         base = f"topics.{name}"
@@ -223,12 +227,27 @@ def validate_control(root: JsonMap) -> tuple[str, ...]:
         "chassis_command_subscribers": ["hardware_bridge"],
         "spin_command_subscribers": ["fake_vel_transform"],
         "robot_control_subscribers": ["hardware_bridge", "rm_serial_driver"],
+        "robot_control_publishers": [TOVISION_ADAPTER["node"]],
+        "tovision_publishers": [TOVISION_ADAPTER["publisher"]],
+        "tovision_subscribers": [TOVISION_ADAPTER["node"]],
+        "carrot_pose_publishers": ["hero_mpc_controller"],
+        "rune_carrot_pose_publishers": ["decision_node"],
         "mcu_writers": ["hardware_bridge"],
     }
     _keys(root, "owners", frozenset(owner_specs), errors)
     for name, expected in owner_specs.items():
         _expect(root, f"owners.{name}", expected, errors)
         _unique(root, f"owners.{name}", errors)
+    routing = {
+        "publisher": TOVISION_ADAPTER["publisher"],
+        "adapter": TOVISION_ADAPTER["node"],
+        "input_topic": TOVISION_ADAPTER["input_topic"],
+        "output_topic": TOVISION_ADAPTER["output_topic"],
+        "spin_translation": TOVISION_ADAPTER["spin_translation"],
+    }
+    _keys(root, "decision_routing", frozenset(routing), errors)
+    for name, expected in routing.items():
+        _expect(root, f"decision_routing.{name}", expected, errors)
     pipeline = {
         "nav_command_input": "/control/nav_cmd_vel",
         "transform": "fake_vel_transform",

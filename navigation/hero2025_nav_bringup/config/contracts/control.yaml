@@ -19,13 +19,30 @@ topics:
     name: "/robot_control"
     type: "rm_decision_interfaces/msg/RobotControl"
     qos: {reliability: reliable, durability: volatile, history: keep_last, depth: 1}
+  tovision_decision:
+    name: "/tovision"
+    type: "serial_interfaces/msg/Tovision"
+    qos: {reliability: reliable, durability: volatile, history: keep_last, depth: 1}
+  carrot_pose:
+    name: "/carrot_pose"
+    type: "interfaces/msg/NavOutput"
+    qos: {reliability: best_effort, durability: volatile, history: keep_last, depth: 5}
+  rune_carrot_pose:
+    name: "/rune_carrot_pose"
+    type: "interfaces/msg/NavOutput"
+    qos: {reliability: best_effort, durability: volatile, history: keep_last, depth: 5}
 
 owners:
   nav_command_publishers: [nav2_controller, test_command_source, teleop_command_source]
   chassis_command_publishers: [fake_vel_transform]
   chassis_command_subscribers: [hardware_bridge]
   spin_command_subscribers: [fake_vel_transform]
+  robot_control_publishers: [tovision_adapter]
   robot_control_subscribers: [hardware_bridge, rm_serial_driver]
+  tovision_publishers: [decision_node]
+  tovision_subscribers: [tovision_adapter]
+  carrot_pose_publishers: [hero_mpc_controller]
+  rune_carrot_pose_publishers: [decision_node]
   mcu_writers: [hardware_bridge]
 
 command_naming:
@@ -37,6 +54,13 @@ command_naming:
   legacy_aliases:
     - {legacy: "/cmd_vel_chassis", canonical: "/control/chassis_cmd_vel", subscriber: rm_serial_driver}
     - {legacy: "/cmd_spin", canonical: "/control/spin_cmd", subscriber: rm_serial_driver}
+
+decision_routing:
+  publisher: decision_node
+  adapter: tovision_adapter
+  input_topic: "/tovision"
+  output_topic: "/robot_control"
+  spin_translation: forbidden_by_frozen_protocol
 
 pipeline:
   nav_command_input: "/control/nav_cmd_vel"

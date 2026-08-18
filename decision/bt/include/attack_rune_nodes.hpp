@@ -30,9 +30,10 @@ class PublishNavOutputNode : public SyncActionNode {
         tf_listener_ =
             std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-        // 创建发布者
+        // Sole /carrot_pose publisher is hero_mpc_controller (navigation
+        // carrot); the BT rune/outpost pointer publishes /rune_carrot_pose.
         publisher_ = node_->create_publisher<interfaces::msg::NavOutput>(
-            "/carrot_pose", rclcpp::SensorDataQoS());
+            "/rune_carrot_pose", rclcpp::SensorDataQoS());
     }
 
     static PortsList providedPorts() {

@@ -53,6 +53,21 @@ LEGACY_COMMAND_ALIASES: Final = (
     ("/cmd_spin", "/control/spin_cmd", "rm_serial_driver"),
 )
 
+# Task 8 F2: /tovision -> bridge-owned 0xA3 routing. The frozen MCU protocol
+# hero_mapping (sentry_hardware_bridge/config/mcu_protocol.yaml) marks every
+# Tovision field unsupported_by_source_protocol with behavior
+# leave_unavailable_and_emit_diagnostic, so the adapter forwards only the
+# provably-safe zero projection and refuses degree->rad/s translation.
+TOVISION_ADAPTER: Final = {
+    "node": "tovision_adapter",
+    "input_topic": "/tovision",
+    "input_type": "serial_interfaces/msg/Tovision",
+    "output_topic": "/robot_control",
+    "output_type": "rm_decision_interfaces/msg/RobotControl",
+    "spin_translation": "forbidden_by_frozen_protocol",
+    "publisher": "decision_node",
+}
+
 # Task 5 C1: single referee track. Exactly one rm_decision_interfaces
 # publisher per mode (bridge in integrated, driver in vision_standalone); the
 # referee_adapter converts those three packets into the legacy refree_msg that
@@ -96,6 +111,8 @@ TRUSTED_OWNERS: Final = frozenset(
         "autoaim_tracker",
         "referee_adapter",
         "decision_node",
+        "tovision_adapter",
+        "hero_mpc_controller",
     )
 )
 
@@ -188,7 +205,7 @@ MODE_SPECS: Final = {
     ),
     "bench_loopback": ModeSpec(
         backend="disabled",
-        allowlist=("test_command_source", "bench_reference_source", "fake_vel_transform", "hardware_bridge"),
+        allowlist=("test_command_source", "bench_reference_source", "fake_vel_transform", "hardware_bridge", "referee_adapter", "decision_node", "tovision_adapter"),
         required=("test_command_source", "bench_reference_source", "fake_vel_transform", "hardware_bridge"),
         owners=("none", "none", "fake_vel_transform", "hardware_bridge"),
         profile_requirement="none",
@@ -205,11 +222,23 @@ MODE_SPECS: Final = {
             "hardware_bridge -> /all_robot_hp",
             "hardware_bridge -> /robot_status",
             "hardware_bridge -> /game_status",
+            "referee_adapter -> /refree_msg",
+            "decision_node -> /tovision",
+            "decision_node -> /rune_carrot_pose",
+            "decision_node -> /nav_output",
+            "decision_node -> /RuneActivateCommand",
+            "decision_node -> /arrived_at_goal",
+            "decision_node -> /hp_danger_status",
+            "decision_node -> /guard_attack_vis",
+            "tovision_adapter -> /robot_control",
         ),
         forbidden_publishers=(
             "test_command_source -> /control/chassis_cmd_vel",
             "test_command_source -> mcu",
             "rm_serial_driver -> mcu",
+            "decision_node -> /control/chassis_cmd_vel",
+            "decision_node -> mcu",
+            "tovision_adapter -> mcu",
         ),
         motion=("synthetic_only", "synthetic_fixture"),
     ),
@@ -226,6 +255,9 @@ MODE_SPECS: Final = {
             "hardware_bridge",
             "target_adapter",
             "autoaim_tracker",
+            "referee_adapter",
+            "decision_node",
+            "tovision_adapter",
         ),
         required=(
             "super_lio",
@@ -263,6 +295,15 @@ MODE_SPECS: Final = {
             "autoaim_tracker -> /global_targets",
             "autoaim_tracker -> /MaskID",
             "autoaim_tracker -> /autoaim_tracker/global_targets_marker",
+            "referee_adapter -> /refree_msg",
+            "decision_node -> /tovision",
+            "decision_node -> /rune_carrot_pose",
+            "decision_node -> /nav_output",
+            "decision_node -> /RuneActivateCommand",
+            "decision_node -> /arrived_at_goal",
+            "decision_node -> /hp_danger_status",
+            "decision_node -> /guard_attack_vis",
+            "tovision_adapter -> /robot_control",
         ),
         forbidden_publishers=(
             "super_lio -> /tf_static",
@@ -272,6 +313,9 @@ MODE_SPECS: Final = {
             "test_command_source -> mcu",
             "fake_vel_transform -> mcu",
             "rm_serial_driver -> mcu",
+            "decision_node -> /control/chassis_cmd_vel",
+            "decision_node -> mcu",
+            "tovision_adapter -> mcu",
         ),
         motion=("profile_bounded", "robot_profile"),
     ),

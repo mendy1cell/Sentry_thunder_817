@@ -290,7 +290,7 @@ class ControlAutoAim : public SyncActionNode {
         int allow_bullet_17mm = 0;
         int competition_stage = 0;
 
-        getInput("allow_bullet_17mm", allow_bullet_17mm);
+        getInput("bullet_17mm", allow_bullet_17mm);
         getInput("competition_stage", competition_stage);
 
         std::cout << "allow_bullet_17mm:" << allow_bullet_17mm << std::endl;

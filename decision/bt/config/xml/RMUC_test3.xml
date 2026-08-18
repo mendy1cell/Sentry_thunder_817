@@ -6,7 +6,7 @@
         <Sequence>
             <!-- 赛前检查 - 使用单次初始化，数据由独立线程实时更新 -->
             <LogMessage message="选择自瞄模式"/>
-            <ControlAutoAim allow_bullet_17mm ="{allow_bullet_17mm}" competition_stage = "{competition_stage}"/>
+            <ControlAutoAim bullet_17mm ="{bullet_17mm}" competition_stage = "{competition_stage}"/>
             <!-- 比赛类型检查 -->
             <LogMessage message="检查比赛类型，比赛类型为：{competition_type}"/>
             <CheckValue value="{competition_type}" expected="4" operator="eq"/>

@@ -17,6 +17,12 @@ identity static publisher when relocalization:=none.
 
 `vision_targets:=true` (default false) additionally composes
 target_adapter + nav_cv_bridge from launch/vision_targets.launch.py.
+
+`decision:=true` (default false, task 8) composes the decision layer
+(referee_adapter + decision_node + tovision_adapter) from the bt package's
+decision_launch.py — bench_loopback/hardware_smoke only, rejected anywhere
+else before any node activates. Without referee input the tree idles
+fail-closed (zero-safe /robot_control only).
 """
 
 import os
@@ -84,6 +90,14 @@ def validate_mode(context, *args, **kwargs):
             f"vision_targets requires a localization mode, got mode '{mode}': "
             "target_adapter needs the map->odom->base_link frame chain that "
             "bench_loopback/disabled modes do not publish"
+        )
+    decision = LaunchConfiguration('decision').perform(context)
+    if decision == 'true' and mode not in ('bench_loopback', 'hardware_smoke'):
+        raise RuntimeError(
+            "decision requires a referee-data owner (bench_loopback or "
+            f"hardware_smoke), got mode '{mode}': without the bridge referee "
+            "uplink the decision layer has no canonical referee track and "
+            "must not run"
         )
     if mode == 'vision_standalone':
         device = LaunchConfiguration('device_path').perform(context)
@@ -353,6 +367,21 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('vision_targets')),
     )
 
+    # Opt-in decision layer (task 8 F1): referee_adapter + decision_node +
+    # tovision_adapter, allowed only where the bridge referee uplink exists.
+    # Fail-closed default false; the tree idles safely without referee data.
+    decision_include = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([
+                FindPackageShare('bt'),
+                'launch',
+                'decision_launch.py',
+            ])
+        ),
+        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        condition=IfCondition(LaunchConfiguration('decision')),
+    )
+
     disabled_log = LogInfo(
         msg='bringup mode disabled: no nodes launched, no motion, no sensor input',
         condition=IfCondition(
@@ -392,6 +421,12 @@ def generate_launch_description():
             description='compose target_adapter + nav_cv_bridge '
                         '(super_lio|small_point_lio|replay|hardware_smoke '
                         'only); default false keeps modes untouched'),
+        DeclareLaunchArgument(
+            'decision', default_value='false',
+            description='compose the decision layer (referee_adapter + '
+                        'decision_node + tovision_adapter; bench_loopback|'
+                        'hardware_smoke only); default false keeps decision '
+                        'startup fail-closed'),
         OpaqueFunction(function=validate_mode),
         lio_include,
         map_odom_identity,
@@ -400,6 +435,7 @@ def generate_launch_description():
         shinji_reloc,
         supervisor,
         vision_targets_include,
+        decision_include,
         replay_source,
         test_command_source,
         bench_reference_source,
