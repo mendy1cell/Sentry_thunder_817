@@ -23,21 +23,25 @@ outputs:
     topic: "/localization/odometry"
     type: "nav_msgs/msg/Odometry"
     qos: {reliability: reliable, durability: volatile, history: keep_last, depth: 10}
-    frame: map
+    frame: odom
     child_frame: base_link
     owner: selected_backend
   cloud_registered:
     topic: "/localization/cloud_registered"
     type: "sensor_msgs/msg/PointCloud2"
     qos: {reliability: best_effort, durability: volatile, history: keep_last, depth: 1}
-    frame: map
+    frame: odom
     owner: selected_backend
 
 transforms:
   dynamic:
-    parent: map
+    parent: odom
     child: base_link
     owners: [selected_backend]
+  map_to_odom:
+    parent: map
+    child: odom
+    owners: [map_odom_identity, small_gicp_relocalization, shinji]
   static:
     parent: base_link
     child: profile.frames.lidar

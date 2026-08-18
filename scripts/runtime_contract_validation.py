@@ -156,7 +156,7 @@ def validate_localization(root: JsonMap) -> tuple[str, ...]:
     for path, expected in (
         ("outputs.odometry.topic", "/localization/odometry"),
         ("outputs.odometry.type", "nav_msgs/msg/Odometry"),
-        ("outputs.odometry.frame", "map"),
+        ("outputs.odometry.frame", "odom"),
         ("outputs.odometry.child_frame", "base_link"),
         ("outputs.odometry.owner", "selected_backend"),
     ):
@@ -166,14 +166,15 @@ def validate_localization(root: JsonMap) -> tuple[str, ...]:
     for path, expected in (
         ("outputs.cloud_registered.topic", "/localization/cloud_registered"),
         ("outputs.cloud_registered.type", "sensor_msgs/msg/PointCloud2"),
-        ("outputs.cloud_registered.frame", "map"),
+        ("outputs.cloud_registered.frame", "odom"),
         ("outputs.cloud_registered.owner", "selected_backend"),
     ):
         _expect(root, path, expected, errors)
     _qos(root, "outputs.cloud_registered.qos", ("best_effort", "volatile", "keep_last", 1), errors)
-    _keys(root, "transforms", frozenset(("dynamic", "static", "backend_static_tf_allowed", "identity_backend_static_tf_allowed")), errors)
+    _keys(root, "transforms", frozenset(("dynamic", "map_to_odom", "static", "backend_static_tf_allowed", "identity_backend_static_tf_allowed")), errors)
     for name, expected in (
-        ("dynamic", ("map", "base_link", ["selected_backend"])),
+        ("dynamic", ("odom", "base_link", ["selected_backend"])),
+        ("map_to_odom", ("map", "odom", ["map_odom_identity", "small_gicp_relocalization", "shinji"])),
         ("static", ("base_link", "profile.frames.lidar", ["robot_state_publisher"])),
     ):
         _keys(root, f"transforms.{name}", frozenset(("parent", "child", "owners")), errors)
@@ -266,7 +267,7 @@ def validate_launch_modes(root: JsonMap, contracts: RuntimeContractSet) -> tuple
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         _expect(root, f"{base}.sha256", digest, errors)
     _keys(root, "modes", frozenset(MODE_NAMES), errors)
-    owner_fields = ("dynamic_map_to_base", "static_base_to_lidar", "chassis_command_publisher", "mcu_writer")
+    owner_fields = ("odom_to_base", "static_base_to_lidar", "chassis_command_publisher", "mcu_writer")
     for name, spec in MODE_SPECS.items():
         base = f"modes.{name}"
         _keys(root, base, frozenset(("backend", "nodes", "required_owners", "profile_requirement", "serial", "publishers", "motion")), errors)

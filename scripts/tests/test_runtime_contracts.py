@@ -59,7 +59,7 @@ class RuntimeContractCliTests(unittest.TestCase):
             ("inputs.imu.topic", "/legacy/imu"),
             ("inputs.imu.type", "sensor_msgs/msg/PointCloud2"),
             ("outputs.odometry.topic", "/legacy/odometry"),
-            ("outputs.odometry.frame", "odom"),
+            ("outputs.odometry.frame", "map"),
             ("outputs.odometry.child_frame", "base_footprint"),
             ("outputs.odometry.qos.depth", 1),
             ("outputs.cloud_registered.qos.reliability", "reliable"),
@@ -72,6 +72,28 @@ class RuntimeContractCliTests(unittest.TestCase):
                     ("localization.yaml", path, value),
                     (f"localization.{path}",),
                 )
+
+    def test_rejects_wrong_frame_chain_edges(self) -> None:
+        cases: tuple[tuple[str, JsonValue], ...] = (
+            ("transforms.dynamic.parent", "map"),
+            ("transforms.dynamic.child", "odom"),
+            ("transforms.map_to_odom.parent", "odom"),
+            ("transforms.map_to_odom.child", "base_link"),
+            ("transforms.map_to_odom.owners", ["map_odom_identity", "shinji"]),
+        )
+        for path, value in cases:
+            with self.subTest(path=path):
+                self.assert_rejected(
+                    ("localization.yaml", path, value),
+                    (f"localization.{path}",),
+                )
+
+    def test_rejects_unknown_map_to_odom_owner_for_none(self) -> None:
+        self.assert_rejected(
+            ("launch_modes.yaml", "relocalization.map_to_odom_owners.none",
+             ["shinji"]),
+            ("launch_modes.relocalization.map_to_odom_owners.none",),
+        )
 
     def test_rejects_duplicate_and_second_owners(self) -> None:
         self.assert_rejected(

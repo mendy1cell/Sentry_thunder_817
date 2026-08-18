@@ -3,8 +3,10 @@
 Exactly one backend may run: `super_lio`, `small_point_lio`, or `disabled`.
 Unknown or ambiguous selections fail the launch before any node is activated.
 Both backends publish the normalized /localization/odometry and
-/localization/cloud_registered topics and own the dynamic map->base_link TF;
-robot_state_publisher must not publish that transform (Task 15 wiring).
+/localization/cloud_registered topics and own the dynamic odom->base_link TF
+(world_frame=odom, task 6 canonical chain); map->odom belongs to the
+relocalization node or the bringup identity publisher, and
+robot_state_publisher must not publish the backend edge (Task 15 wiring).
 """
 
 from launch import LaunchDescription
@@ -86,10 +88,11 @@ def generate_launch_description():
             'lio_backend', default_value='disabled',
             description='super_lio | small_point_lio | disabled'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
-        DeclareLaunchArgument('world_frame', default_value='map',
-                              description='world frame for the backend: map '
-                                          '(default) or odom when a '
-                                          'relocalization node owns map->odom'),
+        DeclareLaunchArgument('world_frame', default_value='odom',
+                              description='world frame for the backend: odom '
+                                          '(default, task 6 canonical chain) '
+                                          'or map for standalone mapping '
+                                          'sessions without the chain'),
         OpaqueFunction(function=validate_backend),
         super_lio_include,
         small_point_lio_include,

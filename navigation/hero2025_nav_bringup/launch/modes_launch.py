@@ -9,6 +9,14 @@ launch before any node is activated. Serial policy per mode:
     - hardware_smoke requires the validated robot profile and fails closed
       before any open while the profile is incomplete (configured:false);
     - all other modes never launch the hardware bridge.
+
+Frame chain (task 6): localization-running modes always publish
+map -> odom -> base_link. The LIO backend runs world_frame=odom and owns
+odom->base_link; map->odom is owned by the relocalization node, or by the
+identity static publisher when relocalization:=none.
+
+`vision_targets:=true` (default false) additionally composes
+target_adapter + nav_cv_bridge from launch/vision_targets.launch.py.
 """
 
 import os
@@ -37,6 +45,7 @@ ALLOWED_MODES = (
     'replay',
     'bench_loopback',
     'hardware_smoke',
+    'vision_standalone',
     'disabled',
 )
 ALLOWED_RELOCALIZATION = ('none', 'small_gicp', 'shinji', 'auto')
@@ -68,6 +77,22 @@ def validate_mode(context, *args, **kwargs):
             "relocalization nodes have no cloud source in bench_loopback/"
             "disabled modes"
         )
+    vision_targets = LaunchConfiguration('vision_targets').perform(context)
+    if vision_targets == 'true' and mode not in (
+            'super_lio', 'small_point_lio', 'replay', 'hardware_smoke'):
+        raise RuntimeError(
+            f"vision_targets requires a localization mode, got mode '{mode}': "
+            "target_adapter needs the map->odom->base_link frame chain that "
+            "bench_loopback/disabled modes do not publish"
+        )
+    if mode == 'vision_standalone':
+        device = LaunchConfiguration('device_path').perform(context)
+        if not device:
+            raise RuntimeError(
+                "vision_standalone requires an explicit device_path: "
+                "rm_serial_driver opens the MCU serial directly and has no "
+                "fallback device"
+            )
     return []
 
 
@@ -85,9 +110,9 @@ def generate_launch_description():
 
     relocalization = LaunchConfiguration('relocalization')
     prior_map = LaunchConfiguration('prior_map')
-    reloc_world_frame = PythonExpression([
-        "'odom' if '", LaunchConfiguration('relocalization'),
-        "' != 'none' else 'map'"
+    lio_modes = PythonExpression([
+        "'", mode, "' in ['super_lio', 'small_point_lio', "
+        "'replay', 'hardware_smoke']"
     ])
 
     lio_backend_value = PythonExpression([
@@ -101,10 +126,26 @@ def generate_launch_description():
         ),
         launch_arguments={'lio_backend': lio_backend_value,
                           'use_sim_time': use_sim_time,
-                          'world_frame': reloc_world_frame}.items(),
-        condition=IfCondition(
-            PythonExpression(["'", mode, "' in ['super_lio', 'small_point_lio', 'replay', 'hardware_smoke']"])
-        ),
+                          'world_frame': 'odom'}.items(),
+        condition=IfCondition(lio_modes),
+    )
+
+    # TF ownership invariant: backend owns odom->base_link; map->odom is
+    # owned by the relocalization node, or by this identity publisher when
+    # relocalization:=none.
+    identity_condition = PythonExpression([
+        "'", relocalization, "' == 'none' and '", mode,
+        "' in ['super_lio', 'small_point_lio', 'replay', 'hardware_smoke']",
+    ])
+    map_odom_identity = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='map_odom_identity',
+        arguments=[
+            '--x', '0', '--y', '0', '--z', '0',
+            '--qx', '0', '--qy', '0', '--qz', '0', '--qw', '1',
+            '--frame-id', 'map', '--child-frame-id', 'odom'],
+        condition=IfCondition(identity_condition),
     )
 
     robot_state_publisher = Node(
@@ -143,6 +184,7 @@ def generate_launch_description():
         package='sentry_bench_nodes',
         executable='bench_reference_source',
         name='bench_reference_source',
+        parameters=[{'odom_frame': 'odom'}],
         condition=IfCondition(
             PythonExpression(["'", mode, "' == 'bench_loopback'"])
         ),
@@ -165,6 +207,7 @@ def generate_launch_description():
         package='sentry_bench_nodes',
         executable='bench_reference_source',
         name='bench_reference_source',
+        parameters=[{'odom_frame': 'odom'}],
         condition=IfCondition(hardware_smoke_fixture),
     )
 
@@ -185,7 +228,7 @@ def generate_launch_description():
             'reference_timeout': 0.08,
             'static_spin': 0.0,
             'forward_input_angular_z': True,
-            'odometry_frame': reloc_world_frame,
+            'odometry_frame': 'odom',
         }],
         condition=IfCondition(
             PythonExpression(["'", mode, "' in ['bench_loopback', 'hardware_smoke']"])
@@ -208,6 +251,27 @@ def generate_launch_description():
         }],
         condition=IfCondition(
             PythonExpression(["'", mode, "' in ['bench_loopback', 'hardware_smoke']"])
+        ),
+    )
+
+    # vision_standalone sole MCU writer: physical serial is opt-in here and
+    # only here (rm_serial_driver defaults use_physical_serial:=false).
+    rm_serial_driver = Node(
+        package='rm_serial_driver',
+        executable='rm_serial_driver_node',
+        name='rm_serial_driver',
+        output='screen',
+        parameters=[{
+            'use_sim_time': use_sim_time,
+            'use_physical_serial': True,
+            'device_name': device_path,
+            'baud_rate': 115200,
+            'flow_control': 'none',
+            'parity': 'none',
+            'stop_bits': '1',
+        }],
+        condition=IfCondition(
+            PythonExpression(["'", mode, "' == 'vision_standalone'"])
         ),
     )
 
@@ -271,6 +335,16 @@ def generate_launch_description():
         ),
     )
 
+    # Opt-in vision target seam (task 6 D1-lite): target_adapter +
+    # nav_cv_bridge fusion; task 9 owns the full integrated vision bringup.
+    vision_targets_include = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(bringup_pkg, 'launch', 'vision_targets.launch.py')
+        ),
+        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        condition=IfCondition(LaunchConfiguration('vision_targets')),
+    )
+
     disabled_log = LogInfo(
         msg='bringup mode disabled: no nodes launched, no motion, no sensor input',
         condition=IfCondition(
@@ -290,7 +364,8 @@ def generate_launch_description():
                 bringup_pkg, 'config', 'robot_profiles', 'sentry27.yaml')),
         DeclareLaunchArgument(
             'device_path', default_value='',
-            description='bench_loopback PTY slave path (explicit, no fallback)'),
+            description='bench_loopback PTY slave path or vision_standalone '
+                        'MCU serial device (explicit, no fallback)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument(
             'bench_fixture', default_value='false',
@@ -304,12 +379,19 @@ def generate_launch_description():
             'prior_map', default_value='',
             description='prior PCD file (small_gicp) or map directory '
                         '(shinji/auto); required when relocalization != none'),
+        DeclareLaunchArgument(
+            'vision_targets', default_value='false',
+            description='compose target_adapter + nav_cv_bridge '
+                        '(super_lio|small_point_lio|replay|hardware_smoke '
+                        'only); default false keeps modes untouched'),
         OpaqueFunction(function=validate_mode),
         lio_include,
+        map_odom_identity,
         robot_state_publisher,
         small_gicp_reloc,
         shinji_reloc,
         supervisor,
+        vision_targets_include,
         replay_source,
         test_command_source,
         bench_reference_source,
@@ -317,5 +399,6 @@ def generate_launch_description():
         smoke_bench_reference_source,
         fake_vel_transform,
         hardware_bridge,
+        rm_serial_driver,
         disabled_log,
     ])

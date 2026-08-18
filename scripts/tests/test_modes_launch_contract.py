@@ -181,11 +181,14 @@ class ModesLaunchContractTests(unittest.TestCase):
     def test_relocalization_requires_prior_map(self) -> None:
         self.assertIn("prior_map is required", self.source)
 
-    def test_backend_world_frame_switches_to_odom(self) -> None:
-        self.assertIn("reloc_world_frame", self.source)
-        self.assertIn("'odom' if", self.source)
-        self.assertIn("'world_frame': reloc_world_frame", self.source)
-        self.assertIn("'odometry_frame': reloc_world_frame", self.source)
+    def test_backend_world_frame_is_canonical_odom(self) -> None:
+        # Task 6: backend world_frame is constant odom (owns odom->base_link)
+        # in every mode; map->odom comes from the relocalization node or the
+        # identity publisher under relocalization:=none.
+        self.assertIn("'world_frame': 'odom'", self.source)
+        self.assertNotIn("reloc_world_frame", self.source)
+        self.assertIn("'odometry_frame': 'odom'", self.source)
+        self.assertIn("map_odom_identity", self.source)
 
     def test_relocalization_nodes_composed(self) -> None:
         self.assertIn("small_gicp_relocalization", self.source)
