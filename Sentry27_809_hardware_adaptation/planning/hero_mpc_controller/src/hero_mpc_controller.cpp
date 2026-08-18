@@ -50,7 +50,7 @@
 #include <rclcpp/qos.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
-#include "nav2_core/exceptions.hpp"
+#include "nav2_core/planner_exceptions.hpp"
 #include "pluginlib/class_list_macros.hpp"
 
 using nav2_util::declare_parameter_if_not_declared;
