@@ -91,7 +91,7 @@ class McuProtocolBasicsTests(unittest.TestCase):
         schema = load_schema()
         expected: set[str] = set()
         for message in ("Refree", "Radar", "Tovision"):
-            path = ROOT / "interfaces/serial_interfaces/msg" / f"{message}.msg"
+            path = ROOT / "common/serial_interfaces/msg" / f"{message}.msg"
             for line in path.read_text(encoding="utf-8").splitlines():
                 declaration = line.split("#", 1)[0].strip()
                 if declaration:

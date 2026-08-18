@@ -22,7 +22,7 @@ from scripts.ws_paths import repo_root
 
 REPO = repo_root()
 DEFAULT_LAUNCH = (
-    REPO / "planning" / "hero2025_nav_bringup" / "launch" / "navigation_launch.py"
+    REPO / "navigation" / "hero2025_nav_bringup" / "launch" / "navigation_launch.py"
 )
 # Overridable so the mutation self-check can run the identical suite against a
 # scratch copy of the launch file.

@@ -41,7 +41,7 @@ former_trees:
 packages:
   # ------- former rm_vision_ws tree (11 packages) -------
   - name: armor_detector
-    source_path: rm_auto_aim/armor_detector
+    source_path: vision/rm_auto_aim/armor_detector
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -52,7 +52,7 @@ packages:
       detector types selectable).
 
   - name: armor_detector_openvino
-    source_path: rm_auto_aim/armor_detector_openvino
+    source_path: vision/rm_auto_aim/armor_detector_openvino
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -71,7 +71,7 @@ packages:
       depend on it.
 
   - name: armor_tracker
-    source_path: rm_auto_aim/armor_tracker
+    source_path: vision/rm_auto_aim/armor_tracker
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -79,7 +79,7 @@ packages:
     build_probe: {result: success, wall_time_seconds: 0.32}
 
   - name: auto_aim_interfaces
-    source_path: rm_auto_aim/auto_aim_interfaces
+    source_path: vision/rm_auto_aim/auto_aim_interfaces
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -90,7 +90,7 @@ packages:
       consumed by the planned target adapter (integration plan task 6).
 
   - name: rune_detector
-    source_path: rm_auto_aim/rune_detector
+    source_path: vision/rm_auto_aim/rune_detector
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -105,7 +105,7 @@ packages:
       rm_vision_bringup node_params and the /carrot_pose decision seam.
 
   - name: rune_solver
-    source_path: rm_auto_aim/rune_solver
+    source_path: vision/rm_auto_aim/rune_solver
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -119,7 +119,7 @@ packages:
       rune_detector.
 
   - name: rm_decision_interfaces
-    source_path: rm_decision_interfaces
+    source_path: vision/rm_decision_interfaces
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -130,7 +130,7 @@ packages:
       (integration plan A2: bridge reuses rm_decision_interfaces).
 
   - name: rm_gimbal_description
-    source_path: rm_gimbal_description
+    source_path: vision/rm_gimbal_description
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -141,7 +141,7 @@ packages:
       (vision odom->gimbal_link vs LIO map->odom->base_link).
 
   - name: rm_serial_driver
-    source_path: rm_serial_driver
+    source_path: vision/rm_serial_driver
     build_tool: ament_cmake
     modes: [vision_standalone]
     status: required
@@ -154,7 +154,7 @@ packages:
       (integration plan A3/A4).
 
   - name: rm_vision_bringup
-    source_path: rm_vision_bringup
+    source_path: vision/rm_vision_bringup
     build_tool: ament_cmake
     modes: [vision_standalone]
     status: required
@@ -165,7 +165,7 @@ packages:
       sentry_bringup surface in later plan tasks.
 
   - name: hik_camera
-    source_path: ros2_hik_camera
+    source_path: vision/ros2_hik_camera
     build_tool: ament_cmake
     modes: [integrated, vision_standalone]
     status: required
@@ -202,7 +202,7 @@ packages:
       awareness. Tracked as an integration risk.
 
   - name: interfaces
-    source_path: interfaces/interfaces
+    source_path: common/interfaces
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -214,7 +214,7 @@ packages:
       nav_cv_bridge, hero_mpc_controller and the planned target adapter.
 
   - name: serial_interfaces
-    source_path: interfaces/serial_interfaces
+    source_path: common/serial_interfaces
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -225,7 +225,7 @@ packages:
       guardrails).
 
   - name: sentry_hardware_bridge
-    source_path: interfaces/sentry_hardware_bridge
+    source_path: common/sentry_hardware_bridge
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -235,7 +235,7 @@ packages:
       Sole physical MCU reader/writer for integrated mode (plan A1/A2/A4).
 
   - name: shinji
-    source_path: perception/global_localization/shinji
+    source_path: navigation/global_localization/shinji
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -247,7 +247,7 @@ packages:
       objects (see evidence file).
 
   - name: teaserpp
-    source_path: perception/global_localization/shinji/thirdparty/teaserpp
+    source_path: navigation/global_localization/shinji/thirdparty/teaserpp
     build_tool: ament_cmake
     colcon_discovery: nested-under-shinji
     modes: []
@@ -266,7 +266,7 @@ packages:
       (pre-dates this task; left untouched).
 
   - name: hero_lidar_scan
-    source_path: perception/hero_lidar_scan
+    source_path: navigation/hero_lidar_scan
     build_tool: ament_cmake
     colcon_discovery: colcon-ignore
     modes: []
@@ -281,7 +281,7 @@ packages:
     build_probe: {result: success, wall_time_seconds: 0.3}
 
   - name: lidar_merge
-    source_path: perception/lidar_merge
+    source_path: navigation/lidar_merge
     build_tool: ament_cmake
     colcon_discovery: colcon-ignore
     modes: []
@@ -295,7 +295,7 @@ packages:
     build_probe: {result: success, wall_time_seconds: 0.27}
 
   - name: nav_cv_bridge
-    source_path: perception/nav_cv_bridge
+    source_path: navigation/nav_cv_bridge
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -308,7 +308,7 @@ packages:
       builds cleanly.
 
   - name: relocalization_supervisor
-    source_path: perception/relocalization/relocalization_supervisor
+    source_path: navigation/relocalization/relocalization_supervisor
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -316,7 +316,7 @@ packages:
     build_probe: {result: success, wall_time_seconds: 0.94}
 
   - name: small_gicp
-    source_path: perception/relocalization/thirdparty/small_gicp
+    source_path: navigation/relocalization/thirdparty/small_gicp
     build_tool: cmake
     modes: [integrated]
     status: required
@@ -328,7 +328,7 @@ packages:
       discovers it normally.
 
   - name: small_gicp_relocalization
-    source_path: perception/relocalization/small_gicp_relocalization
+    source_path: navigation/relocalization/small_gicp_relocalization
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -336,7 +336,7 @@ packages:
     build_probe: {result: success, wall_time_seconds: 1.06}
 
   - name: small_point_lio
-    source_path: perception/small_point_lio
+    source_path: navigation/small_point_lio
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -346,7 +346,7 @@ packages:
       One of the two supported LIO backends (mode:=small_point_lio).
 
   - name: basic
-    source_path: perception/super_lio/basic
+    source_path: navigation/super_lio/basic
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -355,7 +355,7 @@ packages:
     notes: Dependency of super_lio.
 
   - name: super_lio
-    source_path: perception/super_lio/super_lio
+    source_path: navigation/super_lio/super_lio
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -365,7 +365,7 @@ packages:
       Default recommended LIO backend (mode:=super_lio).
 
   - name: dog_map
-    source_path: planning/dog_map
+    source_path: navigation/dog_map
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -374,7 +374,7 @@ packages:
     notes: Map server referenced by hero2025_nav_bringup bringup_launch.py.
 
   - name: fake_vel_transform
-    source_path: planning/fake_vel_transform
+    source_path: navigation/fake_vel_transform
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -385,7 +385,7 @@ packages:
       (/control/nav_cmd_vel -> /control/chassis_cmd_vel).
 
   - name: fast_layer
-    source_path: planning/fast_layer
+    source_path: navigation/fast_layer
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -394,7 +394,7 @@ packages:
     notes: nav2 costmap layer plugin (fast_layer::FastLayer) used by nav config.
 
   - name: hero2025_nav_bringup
-    source_path: planning/hero2025_nav_bringup
+    source_path: navigation/hero2025_nav_bringup
     build_tool: ament_cmake
     modes: [integrated, sim]
     status: required
@@ -405,7 +405,7 @@ packages:
       (simulation mode entry).
 
   - name: hero_mpc_controller
-    source_path: planning/hero_mpc_controller
+    source_path: navigation/hero_mpc_controller
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -421,7 +421,7 @@ packages:
       system dependency not installed. Provisioning/fix is a later task.
 
   - name: pb_minco_smoother
-    source_path: planning/pb_minco_smoother
+    source_path: navigation/pb_minco_smoother
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -437,7 +437,7 @@ packages:
       build. Re-probe after pb_nav2_plugins is fixed.
 
   - name: pb_nav2_plugins
-    source_path: planning/pb_nav2_plugins
+    source_path: navigation/pb_nav2_plugins
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -454,7 +454,7 @@ packages:
       nav2). Source fix is a later task.
 
   - name: sentry_bench_nodes
-    source_path: planning/sentry_bench_nodes
+    source_path: navigation/sentry_bench_nodes
     build_tool: ament_cmake
     modes: [integrated]
     status: required
@@ -465,19 +465,19 @@ packages:
       modes (replay, bench_loopback) that integrated-mode gates rely on.
 
   - name: livox_ros_driver2
-    source_path: simulation/livox_ros_driver2/src
+    source_path: common/livox_ros_driver2/src
     build_tool: ament_cmake
     modes: [integrated]
     status: required
     owner: navigation-and-tf
     build_probe: {result: success, wall_time_seconds: 1.51}
     notes: >-
-      Lives under simulation/ but is the real Livox Mid-360 device driver
+      Lives under common/ but is the real Livox Mid-360 device driver
       needed by the physical robot's LIO backends; NOT used in sim mode (gz
       publishes /livox topics natively).
 
   - name: gz_livox_simulation
-    source_path: simulation/gz_livox_simulation
+    source_path: common/gz_livox_simulation
     build_tool: ament_cmake
     modes: [sim]
     status: required
@@ -486,7 +486,7 @@ packages:
     notes: Gazebo Sim 8/Harmonic rotating Livox raycast simulator (sim_launch.py).
 
   - name: ign_sim_pointcloud_tool
-    source_path: simulation/ign_sim_pointcloud_tool
+    source_path: common/ign_sim_pointcloud_tool
     build_tool: ament_cmake
     modes: [sim]
     status: required
@@ -494,7 +494,7 @@ packages:
     build_probe: {result: success, wall_time_seconds: 0.54}
 
   - name: ros2_livox_simulation
-    source_path: simulation/livox_laser_simulation_RO2
+    source_path: common/livox_laser_simulation_RO2
     build_tool: ament_cmake
     modes: [sim]
     status: required
@@ -503,7 +503,7 @@ packages:
     notes: Livox Mid-360 scan-pattern assets for the Gazebo Sim raycast adapter.
 
   - name: pb_rm_simulation
-    source_path: simulation/pb_rm_simulation
+    source_path: common/pb_rm_simulation
     build_tool: ament_cmake
     modes: [sim]
     status: required

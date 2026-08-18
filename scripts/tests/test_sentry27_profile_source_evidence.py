@@ -24,7 +24,7 @@ from scripts.ws_paths import repo_root
 
 _REPO_ROOT = repo_root()
 _PROFILE = (
-    _REPO_ROOT / "planning" / "hero2025_nav_bringup" / "config"
+    _REPO_ROOT / "navigation" / "hero2025_nav_bringup" / "config"
     / "robot_profiles" / "sentry27.yaml"
 )
 _MANIFEST = _REPO_ROOT / "docs" / "hardware" / "actual-robot-source-manifest.json"

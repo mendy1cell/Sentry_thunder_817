@@ -8,7 +8,7 @@ import unittest
 from scripts.ws_paths import repo_root
 
 REPO = repo_root()
-LAUNCH = REPO / "planning" / "hero2025_nav_bringup" / "launch" / "lio_bringup.launch.py"
+LAUNCH = REPO / "navigation" / "hero2025_nav_bringup" / "launch" / "lio_bringup.launch.py"
 
 
 class LioSelectorContractTests(unittest.TestCase):

@@ -1339,7 +1339,7 @@ packets:
       symbol: rm_serial_driver::SendPacketRobotControl.checksum
       path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
 fixtures:
-  container: interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin
+  container: common/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin
   container_sha256: c7cdfe7bf85a103c9e0368dfebf59eba78bb6b01cfdd9ff43d2328a7f40f60a6
   index:
   - name: vision_state_nonzero

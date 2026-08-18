@@ -117,7 +117,7 @@ if(BUILD_TESTING)
   target_link_libraries(test_transport_profile ${PROJECT_NAME}_transport util)
   target_compile_options(test_transport_profile PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_definitions(test_transport_profile PRIVATE
-    SENTRY_CURRENT_PROFILE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../planning/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml")
+    SENTRY_CURRENT_PROFILE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../navigation/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml")
 
   ament_add_gtest(test_posix_identity test/test_posix_identity.cpp)
   target_link_libraries(test_posix_identity ${PROJECT_NAME}_transport util)
@@ -146,7 +146,7 @@ if(BUILD_TESTING)
   target_compile_options(test_runtime_source_contract PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_definitions(test_runtime_source_contract PRIVATE
     SENTRY_PACKAGE_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}"
-    SENTRY_LAUNCH_MODES_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../planning/hero2025_nav_bringup/config/contracts/launch_modes.yaml")
+    SENTRY_LAUNCH_MODES_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../navigation/hero2025_nav_bringup/config/contracts/launch_modes.yaml")
 endif()
 
 ament_package()

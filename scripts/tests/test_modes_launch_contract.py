@@ -10,9 +10,9 @@ import yaml
 from scripts.ws_paths import repo_root
 
 REPO = repo_root()
-LAUNCH = REPO / "planning" / "hero2025_nav_bringup" / "launch" / "modes_launch.py"
+LAUNCH = REPO / "navigation" / "hero2025_nav_bringup" / "launch" / "modes_launch.py"
 CONTRACT_YAML = (
-    REPO / "planning" / "hero2025_nav_bringup" / "config" / "contracts"
+    REPO / "navigation" / "hero2025_nav_bringup" / "config" / "contracts"
     / "launch_modes.yaml"
 )
 

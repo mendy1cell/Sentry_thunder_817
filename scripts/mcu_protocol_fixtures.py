@@ -106,7 +106,7 @@ def validate_fixtures(
 ) -> None:
     fixtures = schema.fixtures
     expected_container = (
-        "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin"
+        "common/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin"
     )
     if fixtures.container != expected_container:
         raise ProtocolValidationError(

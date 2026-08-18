@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.ws_paths import repo_root
 
 REPO_ROOT: Final = repo_root()
-IMPORT_ROOT: Final = REPO_ROOT / "perception" / "small_point_lio"
+IMPORT_ROOT: Final = REPO_ROOT / "navigation" / "small_point_lio"
 MANIFEST_PATH: Final = IMPORT_ROOT / "import_manifest.json"
 LIVE_ENV: Final = "SENTRY27_VERIFY_REFERENCE"
 REFERENCE_COMMIT: Final = "ad527217ccc0b065b63cf1d9645a26968994ea5c"

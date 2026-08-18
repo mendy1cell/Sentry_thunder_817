@@ -126,7 +126,7 @@ class BringupLaunchFileTests(unittest.TestCase):
             self.assertEqual(
                 resolved,
                 DEFAULT_ROOT
-                / "planning"
+                / "navigation"
                 / "hero2025_nav_bringup"
                 / "launch"
                 / "modes_launch.py",
@@ -178,7 +178,7 @@ class ContractsDirTests(unittest.TestCase):
             self.assertEqual(
                 contracts_dir(),
                 DEFAULT_ROOT
-                / "planning"
+                / "navigation"
                 / "hero2025_nav_bringup"
                 / "config"
                 / "contracts",

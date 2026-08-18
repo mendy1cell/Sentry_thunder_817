@@ -1,2 +1,2 @@
-perception/super_lio/** -text
-perception/global_localization/** -text
+navigation/super_lio/** -text
+navigation/global_localization/** -text

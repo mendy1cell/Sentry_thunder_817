@@ -3,7 +3,7 @@
 The HERO base declares ``Target[] targets`` in TrackerOutput.msg but no
 ``Target.msg`` exists anywhere in the repository, so the interfaces package
 fails during rosidl type-description generation. The only consumer,
-``perception/nav_cv_bridge/src/autoaim_tracker.cpp`` (autoaimCallback, line
+``navigation/nav_cv_bridge/src/autoaim_tracker.cpp`` (autoaimCallback, line
 61), reads only ``target.id`` and ``target.position`` from each element, which
 is exactly the payload of the existing ``GlobalTarget.msg`` (``string id``,
 ``geometry_msgs/Point position``). This test locks TrackerOutput to
@@ -21,7 +21,7 @@ from pathlib import Path
 from scripts.ws_paths import repo_root
 
 _REPO_ROOT = repo_root()
-_MSG_DIR = _REPO_ROOT / "interfaces" / "interfaces" / "msg"
+_MSG_DIR = _REPO_ROOT / "common" / "interfaces" / "msg"
 _CMAKELISTS = _MSG_DIR.parent / "CMakeLists.txt"
 
 _TRACKER_OUTPUT = _MSG_DIR / "TrackerOutput.msg"

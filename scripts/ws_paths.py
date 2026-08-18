@@ -16,11 +16,11 @@ a sibling workspace):
              ``SENTRY_WS_INSTALL``, else ``<root>/install``.  Every install
              tree must contain ``setup.bash``.
   launch     ``SENTRY_HERO_BRINGUP_LAUNCH_DIR`` directory, else the source
-             tree ``<root>/planning/hero2025_nav_bringup/launch``, else the
-             installed share tree of the resolved install(s).
+              tree ``<root>/navigation/hero2025_nav_bringup/launch``, else the
+              installed share tree of the resolved install(s).
   contracts  ``SENTRY_CONTRACTS_DIR`` directory, else the source tree
-             ``<root>/planning/hero2025_nav_bringup/config/contracts``, else
-             the installed share tree of the resolved install(s).
+              ``<root>/navigation/hero2025_nav_bringup/config/contracts``, else
+              the installed share tree of the resolved install(s).
 
 An explicitly set environment variable is validated strictly: a wrong value is
 an error, never a silent fallback.  Every failure raises ``WorkspacePathError``
@@ -42,7 +42,7 @@ ENV_CONTRACTS_DIR = "SENTRY_CONTRACTS_DIR"
 ENV_PLAN_SOURCE_ROOT = "SENTRY_PLAN_SOURCE_ROOT"
 
 BRINGUP_PACKAGE = "hero2025_nav_bringup"
-_SOURCE_BRINGUP = ("planning", BRINGUP_PACKAGE)
+_SOURCE_BRINGUP = ("navigation", BRINGUP_PACKAGE)
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 

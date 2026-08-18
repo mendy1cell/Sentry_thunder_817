@@ -23,7 +23,7 @@ from pathlib import Path
 from scripts.ws_paths import repo_root
 
 _REPO_ROOT = repo_root()
-_MSG_DIR = _REPO_ROOT / "interfaces" / "interfaces" / "msg"
+_MSG_DIR = _REPO_ROOT / "common" / "interfaces" / "msg"
 _CMAKELISTS = _MSG_DIR.parent / "CMakeLists.txt"
 
 _GIMBAL_DECISION = _MSG_DIR / "Gimbaldecision.msg"

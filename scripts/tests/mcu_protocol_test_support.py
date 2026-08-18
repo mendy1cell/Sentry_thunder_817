@@ -17,9 +17,9 @@ from scripts.mcu_protocol_yaml import (
 from scripts.ws_paths import repo_root
 
 ROOT = repo_root()
-SCHEMA_PATH = ROOT / "interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml"
+SCHEMA_PATH = ROOT / "common/sentry_hardware_bridge/config/mcu_protocol.yaml"
 FIXTURE_PATH = (
-    ROOT / "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin"
+    ROOT / "common/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin"
 )
 
 

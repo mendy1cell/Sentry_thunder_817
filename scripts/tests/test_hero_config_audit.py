@@ -11,12 +11,12 @@ from scripts.ws_paths import repo_root
 
 REPO = repo_root()
 ACTIVE_CONFIGS = (
-    REPO / "planning" / "hero2025_nav_bringup" / "config" / "nav2_params.yaml",
-    REPO / "planning" / "dog_map" / "config" / "cfg.yaml",
+    REPO / "navigation" / "hero2025_nav_bringup" / "config" / "nav2_params.yaml",
+    REPO / "navigation" / "dog_map" / "config" / "cfg.yaml",
 )
 INACTIVE_LEGACY = (
-    "perception/hero_lidar_scan/config/params.yaml",
-    "perception/lidar_merge/config/cfg.yaml",
+    "navigation/hero_lidar_scan/config/params.yaml",
+    "navigation/lidar_merge/config/cfg.yaml",
 )
 FORBIDDEN_PATTERNS = (
     "/odin1/",
@@ -61,13 +61,13 @@ class HeroConfigAuditTests(unittest.TestCase):
         self.assertNotIn("global_frame: odom", text)
 
     def test_no_duplicate_lidar_merge_blocks(self) -> None:
-        merge_dir = REPO / "perception" / "lidar_merge" / "config"
+        merge_dir = REPO / "navigation" / "lidar_merge" / "config"
         files = sorted(p.name for p in merge_dir.glob("cfg*.yaml"))
         self.assertEqual(files, ["cfg.yaml"])
 
     def test_navigation_output_lands_on_normalized_topic(self) -> None:
         launch = (
-            REPO / "planning" / "hero2025_nav_bringup" / "launch" / "navigation_launch.py"
+            REPO / "navigation" / "hero2025_nav_bringup" / "launch" / "navigation_launch.py"
         ).read_text()
         self.assertIn("/control/nav_cmd_vel", launch)
         self.assertNotIn("cmd_vel_nav2_result", launch)

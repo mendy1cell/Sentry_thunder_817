@@ -124,7 +124,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
 # 六个运行时门禁（全过 = 可以提交）
 python3 scripts/validate_runtime_contracts.py \
-  planning/hero2025_nav_bringup/config/contracts
+  navigation/hero2025_nav_bringup/config/contracts
 python3 scripts/smoke_super_lio_backend.py
 python3 scripts/smoke_small_point_lio.py
 python3 scripts/smoke_lio_selector.py

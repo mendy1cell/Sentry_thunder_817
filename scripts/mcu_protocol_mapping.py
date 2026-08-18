@@ -80,7 +80,7 @@ def _unsupported(destination: str) -> RosMapping:
 def _expected_ros(repo_root: Path) -> dict[str, RosMapping]:
     expected: dict[str, RosMapping] = {}
     for message in ("Refree", "Radar", "Tovision"):
-        path = repo_root / "interfaces/serial_interfaces/msg" / f"{message}.msg"
+        path = repo_root / "common/serial_interfaces/msg" / f"{message}.msg"
         for field in _message_fields(path):
             destination = f"{message}.{field}"
             expected[destination] = _unsupported(destination)

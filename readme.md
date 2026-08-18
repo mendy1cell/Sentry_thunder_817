@@ -158,7 +158,7 @@
 
 ### 2.6 Gazebo Sim 8 仿真(无硬件运行整条导航链)
 
-- `simulation/` 移植并适配了 **Gazebo Sim 8 (Harmonic)** 仿真:
+- `common/` 移植并适配了 **Gazebo Sim 8 (Harmonic)** 仿真:
   `gz_livox_simulation`(Livox CustomMsg 点云 + IMU + 全向底盘)+
   `pb_rm_simulation`(RMUC2024/2026、RMUL2024 场地)。
 - 场地 mesh 降面优化(**36 万 → 1.5 万面**),**RTF 达到 1.0 实时**;
@@ -180,35 +180,36 @@
 启动/构建命令见 STARTUP.md）。
 
 ```
-rm_auto_aim/                  自瞄检测/跟踪/打符算法包（原 rm_vision_ws/src/rm_auto_aim）
-rm_decision_interfaces/       自瞄侧裁判系统消息（原 rm_vision_ws/src）
-rm_gimbal_description/       云台/相机 URDF（原 rm_vision_ws/src）
-rm_serial_driver/             自瞄独立模式串口驱动（原 rm_vision_ws/src）
-rm_vision_bringup/            自瞄独立模式 bringup（原 rm_vision_ws/src）
-ros2_hik_camera/              HIK 相机驱动（package: hik_camera，原 rm_vision_ws/src）
-interfaces/
-  sentry_hardware_bridge/      实车 MCU 协议:契约、codec、安全桥接节点(我的)
-  serial_interfaces/           HERO 原有裁判/雷达消息(上游原样)
-  interfaces/                  HERO 原有规划消息(上游原样)
-perception/
+vision/                       自瞄域(原 rm_vision_ws/src 六包,task 12 归入)
+  rm_auto_aim/                自瞄检测/跟踪/打符算法包
+  rm_decision_interfaces/     自瞄侧裁判系统消息
+  rm_gimbal_description/      云台/相机 URDF
+  rm_serial_driver/           自瞄独立模式串口驱动
+  rm_vision_bringup/          自瞄独立模式 bringup
+  ros2_hik_camera/            HIK 相机驱动(package: hik_camera)
+navigation/                   导航域(原 perception/ + planning/ 合并,task 12 归入)
   super_lio/                   Super-LIO 后端(字节级导入 + 归一适配)(我的)
   small_point_lio/             Small Point LIO 后端(最小提取 + 归一适配)(我的)
   global_localization/shinji/  第二梯队全局重定位(TEASER++ + GICP)(我的)
   relocalization/
     small_gicp_relocalization/ 第一梯队重定位(实车同款)(我的)
     relocalization_supervisor/ 梯度升级监督节点(我的)
+  nav_cv_bridge/               视觉目标桥接(上游原样)
   lidar_merge/ hero_lidar_scan/ 历史双雷达节点(上游原样,matrix 记录为 deferred,
                                目录内有 COLCON_IGNORE,不参与统一构建)
-planning/
   fake_vel_transform/          唯一底盘命令发布者(速度变换 + stale-zero)(我的)
   hero2025_nav_bringup/        归一契约 + 六模式组装 + 导航配置 + URDF(我的)
   sentry_bench_nodes/          合成回放源 / 测试命令源(我的)
   dog_map/ hero_mpc_controller/ pb_minco_smoother/ pb_nav2_plugins/
                                HERO 原有导航算法(上游原样,仅接线)
-decision/
+  zenoh_bridge.json5           zenoh 桥接配置(随 perception/ 迁入)
+decision/                     决策域
   bt/                          行为树自定义节点(我的接线)
   BehaviorTree.CPP/            行为树库 4.6.2(vendored)
-simulation/
+common/                       共享域(原 interfaces/ + simulation/ 合并,task 12 归入)
+  sentry_hardware_bridge/      实车 MCU 协议:契约、codec、安全桥接节点(我的)
+  serial_interfaces/           HERO 原有裁判/雷达消息(上游原样)
+  interfaces/                  HERO 原有规划消息(上游原样)
   gz_livox_simulation/         Gazebo Sim 8 仿真核心(Livox 点云 + IMU + 底盘)
   pb_rm_simulation/            RoboMaster 场地(RMUC2024/2026、RMUL2024)
   livox_laser_simulation_RO2/  mid360 扫描模式资产(package: ros2_livox_simulation)
@@ -222,9 +223,10 @@ docs/
 package_matrix.yaml            40 包分类矩阵(37 required / 3 deferred)
 ```
 
-（vision 各包此前位于 `rm_vision_ws/src/`、本目录其余内容此前位于
-`Sentry27_809_hardware_adaptation/`，task 3 已整体平移合并——历史出处仅作
-溯源记录。）
+（vision 各包此前位于 `rm_vision_ws/src/`、其余内容此前位于
+`Sentry27_809_hardware_adaptation/`；task 3 整体平移到仓库根，task 12 按
+用户指定的领域结构归入 vision/ navigation/ decision/ common/ 四个域目录
+——历史出处仅作溯源记录。）
 
 ---
 

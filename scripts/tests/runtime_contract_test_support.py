@@ -19,7 +19,7 @@ JsonMap: TypeAlias = dict[str, JsonValue]
 from scripts.ws_paths import repo_root
 
 ROOT = repo_root()
-CONTRACTS = ROOT / "planning" / "hero2025_nav_bringup" / "config" / "contracts"
+CONTRACTS = ROOT / "navigation" / "hero2025_nav_bringup" / "config" / "contracts"
 VALIDATOR = ROOT / "scripts" / "validate_runtime_contracts.py"
 
 

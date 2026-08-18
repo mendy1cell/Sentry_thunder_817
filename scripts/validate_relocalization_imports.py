@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.ws_paths import repo_root
 
 REPO_ROOT: Final = repo_root()
-IMPORT_ROOT: Final = REPO_ROOT / "perception" / "relocalization" / "small_gicp_relocalization"
+IMPORT_ROOT: Final = REPO_ROOT / "navigation" / "relocalization" / "small_gicp_relocalization"
 MANIFEST_PATH: Final = IMPORT_ROOT / "import_manifest.json"
 LIVE_ENV: Final = "SENTRY27_VERIFY_ROBOT_SOURCES"
 SOURCE_COMMIT: Final = "f7997ba6f686869810d1fec0e13cf92ede226f88"

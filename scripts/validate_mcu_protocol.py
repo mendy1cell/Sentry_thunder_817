@@ -31,9 +31,9 @@ def main() -> int:
     _ = parser.parse_args()
     check_doc = "--check-doc" in sys.argv[1:]
     root = Path(__file__).resolve().parents[1]
-    schema_path = root / "interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml"
+    schema_path = root / "common/sentry_hardware_bridge/config/mcu_protocol.yaml"
     fixture_path = (
-        root / "interfaces/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin"
+        root / "common/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin"
     )
     document_path = root / "docs/hardware/mcu-field-map.md"
     try:

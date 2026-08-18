@@ -30,7 +30,7 @@ Default (`none`) keeps pure odometry: map origin = boot pose.
 ## Shinji path
 
 1. Prepare the three prior maps with `thirdparty/preprocess` (see
-   `perception/global_localization/shinji/thirdparty/preprocess/`).
+   `navigation/global_localization/shinji/thirdparty/preprocess/`).
 2. Boot anywhere; TEASER++ solves without an initial guess and publishes
    `map -> odom` on `/shinji/result`. In `relocalization:=shinji` the Shinji
    node also broadcasts TF; in `relocalization:=auto` it leaves TF ownership

@@ -4,7 +4,7 @@
 from the package launch directory, but neither file exists in this worktree.
 Until Task 16 replaces the localization chain, the absent files are a known
 defect that must stay explicitly recorded in
-``planning/hero2025_nav_bringup/config/known_launch_dependencies.json`` so a
+``navigation/hero2025_nav_bringup/config/known_launch_dependencies.json`` so a
 silently re-introduced dangling include cannot slip through, and so the record
 cannot go stale (claiming a missing file that now exists).
 
@@ -29,7 +29,7 @@ from scripts.ws_paths import repo_root
 _REPO_ROOT = repo_root()
 _BRINGUP_LAUNCH = (
     _REPO_ROOT
-    / "planning"
+    / "navigation"
     / "hero2025_nav_bringup"
     / "launch"
     / "bringup_launch.py"
@@ -37,7 +37,7 @@ _BRINGUP_LAUNCH = (
 _LAUNCH_DIR = _BRINGUP_LAUNCH.parent
 _RECORD = (
     _REPO_ROOT
-    / "planning"
+    / "navigation"
     / "hero2025_nav_bringup"
     / "config"
     / "known_launch_dependencies.json"

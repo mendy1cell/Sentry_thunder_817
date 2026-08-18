@@ -25,7 +25,7 @@
 
 ### 1.1 MCU 线协议已经冻结
 
-`interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml` 以 SHA256 锁定 526 旧栈的 `packet.hpp`、`crc.cpp` 与驱动行为。协议为 115200 8N1、little-endian、CRC16 reflected `0x8408`（init `0xffff`，末两字节 low/high，覆盖前 `N-2` 字节）。
+`common/sentry_hardware_bridge/config/mcu_protocol.yaml` 以 SHA256 锁定 526 旧栈的 `packet.hpp`、`crc.cpp` 与驱动行为。协议为 115200 8N1、little-endian、CRC16 reflected `0x8408`（init `0xffff`，末两字节 low/high，覆盖前 `N-2` 字节）。
 
 关键报文如下：
 
