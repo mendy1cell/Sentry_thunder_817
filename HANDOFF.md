@@ -3,7 +3,7 @@
 > 日期: 2026-08-17
 > 当前自瞄基底: `/home/ben/VSG/reference/rm_vision_ws`
 > 旧自瞄/MCU 协议权威来源: `/home/ben/VSG/sentry_526night (副本)/rm_vision_526`
-> 最终整机目标: `/home/ben/VSG/Sentry_thunder_817/Sentry27_809_hardware_adaptation`
+> 最终整机目标: `/home/ben/VSG/Sentry_thunder_817`（统一工作区根；本 ws 已并入，见 HANDOFF 末尾与 STARTUP.md）
 > QD 参考实现: `/home/ben/VSG/reference/QD_Vision2026-main`
 
 本版基于四套代码的实测对照重写。当前只改好独立运行的自瞄包；与 Sentry27 整机的桥接、导航和决策整合明确留到后续阶段，但本计划不再做会阻断整合的协议决定。
@@ -25,7 +25,7 @@
 
 ### 1.1 MCU 线协议已经冻结
 
-`Sentry27_809_hardware_adaptation/interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml` 以 SHA256 锁定 526 旧栈的 `packet.hpp`、`crc.cpp` 与驱动行为。协议为 115200 8N1、little-endian、CRC16 reflected `0x8408`（init `0xffff`，末两字节 low/high，覆盖前 `N-2` 字节）。
+`interfaces/sentry_hardware_bridge/config/mcu_protocol.yaml` 以 SHA256 锁定 526 旧栈的 `packet.hpp`、`crc.cpp` 与驱动行为。协议为 115200 8N1、little-endian、CRC16 reflected `0x8408`（init `0xffff`，末两字节 low/high，覆盖前 `N-2` 字节）。
 
 关键报文如下：
 

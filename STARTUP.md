@@ -1,19 +1,20 @@
 # Sentry27 启动手册
 
-本手册覆盖归一化集成后的全部启动方式。所有命令都从
-`/home/ben/VSG/Sentry_thunder_817/Sentry27_809_hardware_adaptation` 目录执行。
+本手册覆盖归一化集成后的全部启动方式。仓库根目录即统一 colcon 工作区，
+所有命令都从 `/home/ben/VSG/Sentry_thunder_817` 目录执行。
 
 ## 0. 环境准备（每台新机器一次）
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 
-# 一次性构建全部包（依赖顺序自动解析）：
+# 一次性构建全部 37 个矩阵内包（依赖顺序自动解析）：
+# - vendored behaviortree_cpp 覆盖系统包，必须 --allow-overriding；
+# - hero_mpc_controller 依赖 acados（装在 /home/ben/acados，v0.5.4），
+#   默认路径指向不存在的 <root>/src/third_party/acados，必须用 -D 覆盖。
 colcon build --symlink-install \
-  --packages-select basic super_lio small_point_lio \
-  sentry_hardware_bridge fake_vel_transform \
-  sentry_bench_nodes relocalization_supervisor \
-  small_gicp_relocalization shinji hero2025_nav_bringup
+  --allow-overriding behaviortree_cpp \
+  --cmake-args -DACADOS_INSTALL_DIR=/home/ben/acados
 
 # 每次打开新终端：
 source install/setup.bash

@@ -32,6 +32,10 @@ find_package(Eigen3 REQUIRED)
 # acados 配置
 # =============================================================================
 # 设置 acados 安装路径（请根据实际安装位置修改）
+# NOTE(task3): ../../.. 从 planning/hero_mpc_controller 向上三级 = 统一工作区
+# 仓库根。默认值 <root>/src/third_party/acados 是上游布局的遗留假设，本机
+# 不存在；统一构建必须传 -DACADOS_INSTALL_DIR=/home/ben/acados
+# （acados v0.5.4，见 STARTUP.md 第 0 节与 package_matrix.yaml）。
 get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 set(ACADOS_INSTALL_DIR "${PROJECT_ROOT}/src/third_party/acados" CACHE PATH "Path to acados installation")
 

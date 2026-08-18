@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Validate package_matrix.yaml against the two colcon trees of this monorepo.
+"""Validate package_matrix.yaml against the unified colcon workspace.
+
+The repository root IS the single colcon workspace root (task 3 of
+.omo/plans/robot-package-integration.md re-homed every package directory
+here; the former rm_vision_ws/ and Sentry27_809_hardware_adaptation/
+sub-workspaces no longer exist).
 
 Checks (all must pass for exit 0):
   * Schema: every package has name, source_path, owner, status, build_probe,
     and a non-empty modes list unless deferred; deferred entries carry a
     defer_reason and empty modes; no package is both required and deferred.
-  * Cross-check: every matrix package appears in `colcon list` output of its
-    tree, except entries explicitly annotated with `colcon_discovery:` and a
-    matching on-disk package.xml (nested packages invisible to colcon
-    discovery). Conversely, every colcon-discovered package must be in the
-    matrix.
+  * Cross-check: every matrix package appears in `colcon list` output of the
+    workspace root, except entries explicitly annotated with
+    `colcon_discovery:` and a matching on-disk package.xml (packages hidden
+    from colcon by a COLCON_IGNORE marker or nested below another package
+    root). Conversely, every colcon-discovered package must be in the matrix.
   * Query mode: `--check-package NAME` exits 0 naming its modes for a
     required package, exits 1 with the recorded defer_reason for a deferred
     package, exits 1 for an unknown name.
@@ -29,10 +34,10 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-TREES = {
-    "rm_vision_ws": REPO_ROOT / "rm_vision_ws",
-    "sentry27": REPO_ROOT / "Sentry27_809_hardware_adaptation",
-}
+# The repo root IS the colcon workspace root (flat unified layout, task 3).
+WORKSPACE_ROOT = REPO_ROOT
+COLCON_IGNORE = "colcon-ignore"
+NESTED = "nested-under-shinji"
 VALID_MODES = {"integrated", "vision_standalone", "sim"}
 VALID_STATUS = {"required", "deferred"}
 VALID_OWNERS = {
@@ -47,17 +52,17 @@ VALID_PROBE_RESULTS = {"success", "failure", "skipped"}
 COLCON_TIMEOUT_SECONDS = 120
 
 
-def run_colcon_list(tree_path: Path) -> set[str]:
-    """Return package names reported by `colcon list` inside tree_path.
+def run_colcon_list() -> set[str]:
+    """Return package names reported by `colcon list` at the workspace root.
 
-    colcon list writes bookkeeping entries into <tree>/log/ by default; the
-    trees' log/ directories are standing state this validator must not
-    mutate, so logging is redirected to a throwaway directory.
+    colcon list writes bookkeeping entries into <root>/log/ by default; that
+    directory is standing state this validator must not mutate, so logging
+    is redirected to a throwaway directory.
     """
     with tempfile.TemporaryDirectory(prefix="task1-colcon-list-") as tmp_log:
         cmd = (
             f"source {os.environ.get('ROS_SETUP', '/opt/ros/jazzy/setup.bash')} "
-            f"&& cd '{tree_path}' && colcon --log-base '{tmp_log}' list"
+            f"&& cd '{WORKSPACE_ROOT}' && colcon --log-base '{tmp_log}' list"
         )
         try:
             proc = subprocess.run(
@@ -67,10 +72,12 @@ def run_colcon_list(tree_path: Path) -> set[str]:
                 timeout=COLCON_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired:
-            raise SystemExit(f"ERROR: colcon list timed out in {tree_path}")
+            raise SystemExit(
+                f"ERROR: colcon list timed out in {WORKSPACE_ROOT}"
+            )
     if proc.returncode != 0:
         raise SystemExit(
-            f"ERROR: colcon list failed in {tree_path}: {proc.stderr.strip()}"
+            f"ERROR: colcon list failed in {WORKSPACE_ROOT}: {proc.stderr.strip()}"
         )
     return {line.split()[0] for line in proc.stdout.splitlines() if line.strip()}
 
@@ -134,30 +141,34 @@ def validate_schema(packages: list[dict]) -> list[str]:
     return errors
 
 
-def validate_cross_check(packages: list[dict], colcon_names: dict[str, set[str]]) -> list[str]:
+def validate_cross_check(packages: list[dict], colcon_names: set[str]) -> list[str]:
     errors: list[str] = []
     matrix_names: set[str] = set()
     for pkg in packages:
         name = pkg.get("name")
         matrix_names.add(name)
-        tree = pkg.get("tree")
-        if tree not in colcon_names:
-            errors.append(f"{name}: unknown tree {tree!r}")
-            continue
-        if name in colcon_names[tree]:
+        if name in colcon_names:
             continue
         discovery = pkg.get("colcon_discovery")
         src = REPO_ROOT / pkg.get("source_path", "")
-        if discovery:
+        if discovery in (COLCON_IGNORE, NESTED):
             if not (src / "package.xml").is_file():
                 errors.append(
-                    f"{name}: colcon_discovery annotation but no package.xml at {src}"
+                    f"{name}: colcon_discovery={discovery} but no package.xml at {src}"
                 )
+            if discovery == COLCON_IGNORE and not (src / "COLCON_IGNORE").is_file():
+                errors.append(
+                    f"{name}: colcon_discovery=colcon-ignore but no COLCON_IGNORE "
+                    f"marker at {src}"
+                )
+        elif discovery:
+            errors.append(f"{name}: unknown colcon_discovery {discovery!r}")
         else:
-            errors.append(f"{name}: not present in `colcon list` output of tree '{tree}'")
+            errors.append(
+                f"{name}: not present in `colcon list` output of the workspace root"
+            )
 
-    discovered = set().union(*colcon_names.values())
-    missing = discovered - matrix_names
+    missing = colcon_names - matrix_names
     for name in sorted(missing):
         errors.append(f"{name}: discovered by colcon but absent from matrix")
     return errors
@@ -196,7 +207,7 @@ def main() -> int:
     if args.check_package:
         return check_package(matrix, args.check_package)
 
-    colcon_names = {tree: run_colcon_list(path) for tree, path in TREES.items()}
+    colcon_names = run_colcon_list()
 
     errors = validate_schema(matrix["packages"])
     errors += validate_cross_check(matrix["packages"], colcon_names)
@@ -212,7 +223,7 @@ def main() -> int:
     print(
         f"OK: {len(matrix['packages'])} packages validated "
         f"({len(required)} required, {len(deferred)} deferred); "
-        f"colcon discovery cross-check passed for both trees."
+        f"colcon discovery cross-check passed for the unified workspace root."
     )
     return 0
 

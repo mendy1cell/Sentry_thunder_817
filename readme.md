@@ -176,7 +176,16 @@
 
 ## 3. 工作树结构
 
+仓库根目录即统一 colcon 工作区（build/ install/ log/ 生成在根目录；
+启动/构建命令见 STARTUP.md）。
+
 ```
+rm_auto_aim/                  自瞄检测/跟踪/打符算法包（原 rm_vision_ws/src/rm_auto_aim）
+rm_decision_interfaces/       自瞄侧裁判系统消息（原 rm_vision_ws/src）
+rm_gimbal_description/       云台/相机 URDF（原 rm_vision_ws/src）
+rm_serial_driver/             自瞄独立模式串口驱动（原 rm_vision_ws/src）
+rm_vision_bringup/            自瞄独立模式 bringup（原 rm_vision_ws/src）
+ros2_hik_camera/              HIK 相机驱动（package: hik_camera，原 rm_vision_ws/src）
 interfaces/
   sentry_hardware_bridge/      实车 MCU 协议:契约、codec、安全桥接节点(我的)
   serial_interfaces/           HERO 原有裁判/雷达消息(上游原样)
@@ -188,7 +197,8 @@ perception/
   relocalization/
     small_gicp_relocalization/ 第一梯队重定位(实车同款)(我的)
     relocalization_supervisor/ 梯度升级监督节点(我的)
-  lidar_merge/ hero_lidar_scan/ 历史双雷达节点(上游原样,记录为 inactive)
+  lidar_merge/ hero_lidar_scan/ 历史双雷达节点(上游原样,matrix 记录为 deferred,
+                               目录内有 COLCON_IGNORE,不参与统一构建)
 planning/
   fake_vel_transform/          唯一底盘命令发布者(速度变换 + stale-zero)(我的)
   hero2025_nav_bringup/        归一契约 + 六模式组装 + 导航配置 + URDF(我的)
@@ -209,7 +219,12 @@ scripts/
 docs/
   hardware/                    协议字段映射、实车源码哈希清单
   deployment/                  启动流程、回退、冷启动操作
+package_matrix.yaml            40 包分类矩阵(37 required / 3 deferred)
 ```
+
+（vision 各包此前位于 `rm_vision_ws/src/`、本目录其余内容此前位于
+`Sentry27_809_hardware_adaptation/`，task 3 已整体平移合并——历史出处仅作
+溯源记录。）
 
 ---
 

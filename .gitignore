@@ -30,5 +30,13 @@
 *.mcap
 bags/
 
+# Generated acceptance/replay reports (from former Sentry27 .gitignore, task 3)
+reports/replay/
+
+# Simulation build artifacts (regenerable: livox SDK lib, obstacle plugins)
+# (from former Sentry27 .gitignore, task 3)
+simulation/**/lib/*.so
+simulation/livox_ros_driver2/src/lib/*.so
+
 # OS
 .DS_Store

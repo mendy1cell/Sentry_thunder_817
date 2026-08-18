@@ -12,7 +12,7 @@ modified by the adaptation.
 Revert order is the reverse dependency order (highest task first):
 
 ```
-git -C /home/ben/VSG/Sentry_thunder_817/Sentry27_809_hardware_adaptation log --oneline
+git -C /home/ben/VSG/Sentry_thunder_817 log --oneline
 # Identify the merge point: the last commit is the adaptation head.
 # Partial rollback (e.g. remove only the LIO backends while keeping the
 # protocol/bridge):
