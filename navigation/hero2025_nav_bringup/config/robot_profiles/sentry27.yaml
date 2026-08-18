@@ -163,3 +163,15 @@ chassis:
   max_linear_speed: {value: 2.4, source: navigation_config, evidence: *manifest_static_document}
   max_angular_speed: {value: 2.8, source: navigation_config, evidence: *manifest_static_document}
   watchdog_timeout: {value: null, source: null, evidence: {path: null, sha256: null, source_date: null, evidence_kind: static_document}}
+
+perception:
+  # Radar station input (/tracker/radar) is not confirmed equipped on this
+  # robot; the hardware fact remains BLOCKED. false => nav_cv_bridge emits the
+  # defined empty radar input (no subscription, no fabricated targets).
+  radar_equipped: false
+  # MaskID exemption-zone masking requires a validated color map; no checked-in
+  # color-map fixture exists yet, so masking is disabled and the map paths stay
+  # null until a real field map is produced (never fabricate one).
+  mask_id_enabled: false
+  color_map_file: null
+  yaml_file: null

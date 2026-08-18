@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <string>
+#include <sstream>
 #include <vector>
 #include <iostream>
 #include <opencv2/opencv.hpp>
@@ -23,22 +25,44 @@ T yaml_get_value(const YAML::Node & node, const std::string & key)
     throw YAML::Exception(e.mark, ss.str());
   }
 }
+
 class ColorMapModel
 {
 public:
   ColorMapModel(
-    const std::string & color_map_file, const std::string & yaml_file){
-    color_map_file_ = color_map_file;
-    yaml_file_ = yaml_file;
-    // 加载彩色区域地图图像
+    const std::string & color_map_file, const std::string & yaml_file)
+    : color_map_file_(color_map_file),
+      yaml_file_(yaml_file),
+      image_width_(0),
+      resolution_(0.0),
+      origin_(2, 0.0),
+      image_height_(0),
+      image_size_(0),
+      color_map_(nullptr),
+      valid_(false)
+  {
+    // 加载彩色区域地图图像；不可读/空图像时保持 valid_ == false，调用方须
+    // 在构造后检查 IsValid() 并 fail-closed。
     ReadFileAndCreateMap();
+    if (!valid_) return;
 
-    origin_ = std::vector<double>(2, 0.0);
-    // 解析 YAML 文件获取地图信息
-    YAML::Node node = YAML::LoadFile(yaml_file_);
-    resolution_ = yaml_get_value<double>(node, "resolution");
-    origin_ = yaml_get_value<std::vector<double>>(node, "origin");
+    // 解析 YAML 文件获取地图信息；缺失或畸形时同样保持 fail-closed。
+    try {
+      YAML::Node node = YAML::LoadFile(yaml_file_);
+      resolution_ = yaml_get_value<double>(node, "resolution");
+      origin_ = yaml_get_value<std::vector<double>>(node, "origin");
+      if (resolution_ <= 0 || origin_.size() < 2) {
+        valid_ = false;
+      }
+    } catch (const YAML::Exception &) {
+      valid_ = false;
     }
+  }
+
+  ~ColorMapModel() { delete[] color_map_; }
+
+  // 地图是否成功加载；调用方必须在构造后检查并 fail-closed。
+  bool IsValid() const { return valid_; }
 
   bool World2ColorMap(double & wx, double & wy, unsigned & mx, unsigned & my){
     if (resolution_ <= 0) {
@@ -56,6 +80,7 @@ public:
   }
  void ReadFileAndCreateMap()
 {
+  valid_ = false;
   // 1. 彩色地图读取
   cv::Mat image = cv::imread(this->color_map_file_, 1);
   if (image.empty()) return;
@@ -63,7 +88,7 @@ public:
   this->image_height_ = image.rows;
   this->image_width_ = image.cols;
   this->image_size_ = this->image_height_ * this->image_width_;
-  
+
   // 释放旧内存（如果有的话），防止多次调用内存泄漏
   if (this->color_map_) delete[] this->color_map_;
   this->color_map_ = new uint8_t[this->image_size_];
@@ -72,7 +97,7 @@ public:
   cv::Mat hsv_image;
   cv::cvtColor(image, hsv_image, cv::COLOR_BGR2HSV);
 
-  // 3. 设定 HSV 阈值（重点：限制 S 和 V 排除黑白灰）
+  // 3. 设定 HSV 阈值（重点：限制 S 和 V 排除黑白灰）
   const uint8_t MIN_S = 60;  // 饱和度下限：过滤洗白了的淡颜色 / 白色
   const uint8_t MIN_V = 50;  // 亮度下限：过滤暗色 / 黑色
 
@@ -81,7 +106,7 @@ public:
     for (int i = range.start; i < range.end; ++i) {
       // 获取当前行的首地址
       const cv::Vec3b * hsv_row_ptr = hsv_image.ptr<cv::Vec3b>(i);
-      
+
       for (int j = 0; j < hsv_image.cols; ++j) {
         uint8_t h = hsv_row_ptr[j][0];
         uint8_t s = hsv_row_ptr[j][1];
@@ -99,22 +124,11 @@ public:
     }
   });
 
-  // 4. 输出 color_map_ 到图片，调试用
-  cv::Mat res_mat = cv::Mat::zeros(image.size(), CV_8UC3); // 默认全黑
-  for (int i = 0; i < res_mat.rows; ++i) {
-    cv::Vec3b * res_row_ptr = res_mat.ptr<cv::Vec3b>(i);
-    for (int j = 0; j < res_mat.cols; ++j) {
-      int index = i * this->image_width_ + j;
-      if (this->color_map_[index] == RED) {
-        res_row_ptr[j] = cv::Vec3b(0, 0, 255); // BGR: 红色
-      }
-    }
-  }
-  
-  cv::imwrite("/home/dji/hero2026_-sentry/src/perception/nav_cv_bridge/debug_img/res.png", res_mat);
+  valid_ = true;
 }
   /* 提取彩色区域地图指定位置信息*/
   inline int GetColorMapInfo(unsigned int mx, unsigned int my){
+    if (!valid_ || color_map_ == nullptr) return ERROR_CODE;
     if (mx >= image_width_ || my >= image_height_) {
       std::cerr << "Pixel coordinates out of bounds: (" << mx << ", " << my << ")\n";
       return ERROR_CODE;
@@ -150,7 +164,8 @@ private:
   std::vector<double> origin_;
   size_t image_height_;
   size_t image_size_;
-    uint8_t* color_map_;
+  uint8_t* color_map_;
+  bool valid_;
 };
 
 }  // namespace colorMap

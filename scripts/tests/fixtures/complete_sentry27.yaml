@@ -141,3 +141,9 @@ chassis:
   max_linear_speed: {value: 1.5, source: chassis_test, evidence: *calibration_evidence}
   max_angular_speed: {value: 2.0, source: chassis_test, evidence: *calibration_evidence}
   watchdog_timeout: {value: 0.2, source: safety_analysis, evidence: *static_evidence}
+
+perception:
+  radar_equipped: false
+  mask_id_enabled: false
+  color_map_file: null
+  yaml_file: null

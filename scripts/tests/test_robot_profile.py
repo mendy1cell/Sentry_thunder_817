@@ -229,6 +229,101 @@ class RobotProfileCliTests(unittest.TestCase):
         self.assertIn("profile", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_rejects_missing_perception_block(self) -> None:
+        # Given
+        profile = complete_text().replace(
+            "perception:\n"
+            "  radar_equipped: false\n"
+            "  mask_id_enabled: false\n"
+            "  color_map_file: null\n"
+            "  yaml_file: null",
+            "",
+            1,
+        )
+
+        # When / Then
+        self.assert_rejected(profile, ("perception:",))
+
+    def test_rejects_missing_radar_equipped(self) -> None:
+        # Given / When / Then
+        self.assert_rejected(
+            complete_text().replace("  radar_equipped: false\n", "", 1),
+            ("perception.radar_equipped",),
+        )
+
+    def test_rejects_non_bool_radar_equipped(self) -> None:
+        # Given / When / Then
+        self.assert_rejected(
+            complete_text().replace(
+                "  radar_equipped: false", '  radar_equipped: "false"', 1
+            ),
+            ("perception.radar_equipped",),
+        )
+
+    def test_rejects_missing_mask_id_enabled(self) -> None:
+        # Given / When / Then
+        self.assert_rejected(
+            complete_text().replace("  mask_id_enabled: false\n", "", 1),
+            ("perception.mask_id_enabled",),
+        )
+
+    def test_rejects_mask_enabled_without_color_map_paths(self) -> None:
+        # Given
+        profile = complete_text().replace(
+            "  mask_id_enabled: false", "  mask_id_enabled: true", 1
+        )
+
+        # When / Then
+        self.assert_rejected(
+            profile,
+            ("perception.color_map_file", "perception.yaml_file"),
+        )
+
+    def test_rejects_mask_enabled_with_unreadable_color_map(self) -> None:
+        # Given
+        profile = complete_text().replace(
+            "  mask_id_enabled: false", "  mask_id_enabled: true", 1
+        )
+        profile = profile.replace(
+            "  color_map_file: null",
+            '  color_map_file: "/definitely/missing/map.png"',
+            1,
+        )
+        profile = profile.replace(
+            "  yaml_file: null",
+            '  yaml_file: "/definitely/missing/map.yaml"',
+            1,
+        )
+
+        # When / Then
+        self.assert_rejected(
+            profile,
+            ("perception.color_map_file", "perception.yaml_file"),
+        )
+
+    def test_accepts_mask_enabled_with_readable_color_map(self) -> None:
+        # Given: mask enabled and both paths resolve to an existing file.
+        profile = complete_text().replace(
+            "  mask_id_enabled: false", "  mask_id_enabled: true", 1
+        )
+        profile = profile.replace(
+            "  color_map_file: null",
+            '  color_map_file: "__EVIDENCE_PATH__"',
+            1,
+        )
+        profile = profile.replace(
+            "  yaml_file: null",
+            '  yaml_file: "__EVIDENCE_PATH__"',
+            1,
+        )
+
+        # When
+        result = run_profile(profile)
+
+        # Then
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Profile validation: PASS", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

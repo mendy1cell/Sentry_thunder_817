@@ -164,6 +164,41 @@ def _validate_topics(root: JsonMap, errors: list[str]) -> None:
             errors.append(f"{base}.qos.depth: expected a positive integer")
 
 
+def _validate_perception(
+    root: JsonMap, profile_dir: Path, errors: list[str]
+) -> None:
+    perception = root.get("perception")
+    if not isinstance(perception, dict):
+        errors.append(
+            "perception: expected a mapping with radar_equipped and mask_id_enabled"
+        )
+        return
+    radar_equipped = perception.get("radar_equipped")
+    if not isinstance(radar_equipped, bool):
+        errors.append(
+            "perception.radar_equipped: required boolean (radar hardware fact; "
+            "false until confirmed equipped)"
+        )
+    mask_id_enabled = perception.get("mask_id_enabled")
+    if not isinstance(mask_id_enabled, bool):
+        errors.append("perception.mask_id_enabled: required boolean")
+    if mask_id_enabled is True:
+        for field in ("color_map_file", "yaml_file"):
+            path_value = perception.get(field)
+            if not isinstance(path_value, str) or not path_value.strip():
+                errors.append(
+                    f"perception.{field}: required readable file path when "
+                    "mask_id_enabled is true"
+                )
+                continue
+            candidate = Path(path_value)
+            resolved = candidate if candidate.is_absolute() else profile_dir / candidate
+            if not resolved.is_file():
+                errors.append(
+                    f"perception.{field}: color-map artifact must be a readable file"
+                )
+
+
 def _validate_cameras(root: JsonMap, errors: list[str]) -> None:
     cameras = root.get("cameras")
     if not isinstance(cameras, list) or not cameras:
@@ -213,6 +248,7 @@ def validate_profile(root: JsonMap, profile_path: Path) -> tuple[str, ...]:
     _validate_serial(root, errors)
     _validate_network(root, errors)
     _validate_topics(root, errors)
+    _validate_perception(root, profile_path.resolve().parent, errors)
     _validate_cameras(root, errors)
     if _get(root, "lidar.topic") != _get(root, "topics.lidar.name"):
         errors.append("lidar.topic: must match topics.lidar.name")
