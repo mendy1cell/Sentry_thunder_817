@@ -92,6 +92,12 @@ def generate_launch_description():
         "'false' if '", device_path, "' else 'true'"
     ])
 
+    # Perception pass-through (F2 B1): defaults mirror the sentry27 profile
+    # facts (mask_id_enabled false, null color-map paths), so the integrated
+    # vision seam starts cleanly. Enabling mask_id_enabled:=true here
+    # requires profile-backed color_map_file/yaml_file (validated per
+    # profile by scripts/robot_profile_validation.py); the node fails
+    # closed loudly without them.
     integrated_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(bringup_pkg, 'launch', 'modes_launch.py')
@@ -106,6 +112,9 @@ def generate_launch_description():
             'relocalization': LaunchConfiguration('relocalization'),
             'prior_map': LaunchConfiguration('prior_map'),
             'bench_fixture': LaunchConfiguration('bench_fixture'),
+            'mask_id_enabled': LaunchConfiguration('mask_id_enabled'),
+            'color_map_file': LaunchConfiguration('color_map_file'),
+            'yaml_file': LaunchConfiguration('yaml_file'),
             'use_sim_time': use_sim_time,
         }.items(),
         condition=IfCondition(
@@ -176,6 +185,20 @@ def generate_launch_description():
             description='hardware_smoke synthetic bench fixture (integrated '
                         'without device_path only); default off keeps '
                         'zeros-only behavior'),
+        DeclareLaunchArgument(
+            'mask_id_enabled', default_value='false',
+            description='integrated vision seam: autoaim_tracker MaskID '
+                        'masking (sentry27 profile perception fact); true '
+                        'requires profile-backed color_map_file + yaml_file '
+                        'and fails closed without them'),
+        DeclareLaunchArgument(
+            'color_map_file', default_value='',
+            description='color-map image for MaskID masking (required when '
+                        'mask_id_enabled:=true)'),
+        DeclareLaunchArgument(
+            'yaml_file', default_value='',
+            description='color-map YAML for MaskID masking (required when '
+                        'mask_id_enabled:=true)'),
         DeclareLaunchArgument(
             'use_sim_time', default_value='false',
             description='must stay false outside sim'),

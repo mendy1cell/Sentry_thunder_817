@@ -359,11 +359,21 @@ def generate_launch_description():
 
     # Opt-in vision target seam (task 6 D1-lite): target_adapter +
     # nav_cv_bridge fusion; task 9 owns the full integrated vision bringup.
+    # Perception pass-through (F2 B1): defaults mirror the sentry27 profile
+    # facts (mask_id_enabled false, no color map). Enabling
+    # mask_id_enabled:=true requires profile-backed color_map_file/yaml_file
+    # (validated per profile by scripts/robot_profile_validation.py); the
+    # node fails closed loudly without them.
     vision_targets_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(bringup_pkg, 'launch', 'vision_targets.launch.py')
         ),
-        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'mask_id_enabled': LaunchConfiguration('mask_id_enabled'),
+            'color_map_file': LaunchConfiguration('color_map_file'),
+            'yaml_file': LaunchConfiguration('yaml_file'),
+        }.items(),
         condition=IfCondition(LaunchConfiguration('vision_targets')),
     )
 
@@ -421,6 +431,20 @@ def generate_launch_description():
             description='compose target_adapter + nav_cv_bridge '
                         '(super_lio|small_point_lio|replay|hardware_smoke '
                         'only); default false keeps modes untouched'),
+        DeclareLaunchArgument(
+            'mask_id_enabled', default_value='false',
+            description='autoaim_tracker MaskID masking (sentry27 profile '
+                        'perception fact); true requires profile-backed '
+                        'color_map_file + yaml_file and fails closed '
+                        'without them'),
+        DeclareLaunchArgument(
+            'color_map_file', default_value='',
+            description='color-map image for MaskID masking (required when '
+                        'mask_id_enabled:=true)'),
+        DeclareLaunchArgument(
+            'yaml_file', default_value='',
+            description='color-map YAML for MaskID masking (required when '
+                        'mask_id_enabled:=true)'),
         DeclareLaunchArgument(
             'decision', default_value='false',
             description='compose the decision layer (referee_adapter + '

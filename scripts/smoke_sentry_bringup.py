@@ -11,7 +11,12 @@ per top-level mode of ``sentry_bringup.launch.py``:
       appears (no bridge serial);
     - integrated without device_path maps to hardware_smoke and REFUSES to
       start the bridge without a validated profile (fail-closed before any
-      serial open);
+      serial open); its auto-composed vision seam must be ALIVE: the
+      autoaim_tracker fusion node stays up (F2 B1: it used to die silently
+      on the un-plumbed mask-id defaults);
+    - integrated with mask_id_enabled:=true but no color-map paths still
+      FAILS CLOSED loudly: autoaim_tracker exits with the MaskID FATAL
+      instead of fabricating a color map;
     - integrated with a PTY device_path maps to bench_loopback semantics
       (command chain + decision layer behind the bridge);
     - sim launches the gz arena with NO physical-serial node of any kind.
@@ -205,10 +210,22 @@ def main() -> int:
 
         problems += run_mode(
             "mode:=integrated",
-            expect=("/super_lio",),
+            expect=("/super_lio", "/autoaim_tracker"),
             expect_absent=("/hardware_bridge", "/fake_vel_transform",
                            "/rm_serial_driver"),
             output_must_contain="rejected",
+        )[0]
+
+        # F2 B1 fail-closed probe: mask enabled without profile-backed
+        # color-map paths must kill autoaim_tracker loudly, never start it
+        # with a fabricated map.
+        problems += run_mode(
+            "mode:=integrated mask_id_enabled:=true",
+            expect=("/super_lio",),
+            expect_absent=("/autoaim_tracker",),
+            output_must_contain=(
+                "MaskID filtering is enabled but color-map inputs are "
+                "not set"),
         )[0]
 
         problems += run_mode(

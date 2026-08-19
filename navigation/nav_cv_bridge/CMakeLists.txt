@@ -16,7 +16,6 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(OpenCV REQUIRED)
-find_package(serial_interfaces REQUIRED)
 find_package(yaml-cpp REQUIRED)
 add_executable(autoaim_tracker_node
   src/autoaim_tracker.cpp
@@ -41,7 +40,6 @@ ament_target_dependencies(autoaim_tracker_node
   tf2
   tf2_ros
   tf2_geometry_msgs
-  serial_interfaces
 )
 
 install(TARGETS autoaim_tracker_node
