@@ -36,6 +36,56 @@ class RuntimeContractCliTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("Runtime contract validation: PASS", result.stdout)
 
+    def test_accepts_top_level_bringup_modes(self) -> None:
+        for mode in ("integrated", "vision_standalone", "sim"):
+            with self.subTest(mode=mode):
+                result = run_contract_cli(mode=mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Runtime contract validation: PASS", result.stdout)
+
+    def test_rejects_unsafe_top_level_bringup_selections(self) -> None:
+        cases: tuple[tuple[str, str, JsonValue, str], ...] = (
+            ("sentry_bringup.yaml", "modes.sim.serial.open_policy", "required",
+             "sentry_bringup.modes.sim.serial.open_policy"),
+            ("sentry_bringup.yaml", "modes.sim.fail_closed.physical_serial", "allowed",
+             "sentry_bringup.modes.sim.fail_closed.physical_serial"),
+            ("sentry_bringup.yaml", "default_selection.launches_nodes", True,
+             "sentry_bringup.default_selection.launches_nodes"),
+            ("sentry_bringup.yaml", "default_selection.opens_serial", True,
+             "sentry_bringup.default_selection.opens_serial"),
+            ("sentry_bringup.yaml", "default_selection.mode", "integrated",
+             "sentry_bringup.default_selection.mode"),
+            ("sentry_bringup.yaml", "allowed_modes",
+             ["integrated", "sim", "production"],
+             "sentry_bringup.allowed_modes"),
+            ("sentry_bringup.yaml", "modes.integrated.required_owners.mcu_writer",
+             "rm_serial_driver",
+             "sentry_bringup.modes.integrated.required_owners.mcu_writer"),
+            ("sentry_bringup.yaml", "modes.integrated.underlying_modes",
+             ["vision_standalone"],
+             "sentry_bringup.modes.integrated.underlying_modes.vision_standalone"),
+            ("sentry_bringup.yaml", "modes.integrated.fail_closed.no_device_path_profile_gate",
+             "open_and_retry",
+             "sentry_bringup.modes.integrated.fail_closed.no_device_path_profile_gate"),
+            ("sentry_bringup.yaml", "modes.vision_standalone.fail_closed.bridge_serial",
+             "allowed",
+             "sentry_bringup.modes.vision_standalone.fail_closed.bridge_serial"),
+            ("sentry_bringup.yaml", "modes.vision_standalone.required_owners.referee_publisher",
+             "hardware_bridge",
+             "sentry_bringup.modes.vision_standalone.required_owners.referee_publisher"),
+            ("sentry_bringup.yaml", "entrypoint", "modes_launch.py",
+             "sentry_bringup.entrypoint"),
+        )
+        for filename, path, value, field_path in cases:
+            with self.subTest(path=path):
+                self.assert_rejected((filename, path, value), (field_path,))
+
+    def test_rejects_missing_sentry_bringup_contract(self) -> None:
+        missing = run_contract_cli(ContractFixture(missing="sentry_bringup.yaml"))
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("sentry_bringup", missing.stderr)
+        self.assertNotIn("Traceback", missing.stderr)
+
     def test_rejects_unknown_key_mode_backend_qos_and_type(self) -> None:
         cases: tuple[tuple[str, str, JsonValue, str], ...] = (
             ("localization.yaml", "unexpected", True, "localization.unexpected"),

@@ -1,0 +1,64 @@
+schema_version: 1
+contract_version: "1.0.0"
+contract_set: "sentry27-runtime-v1"
+entrypoint: sentry_bringup.launch.py
+
+# Task 9 unified top-level bringup: exactly three user-facing modes compose
+# the launch_modes contract surface. The top level owns no graph nodes; all
+# node allowlists, serial policy, and ownership invariants are inherited
+# from the referenced launch_modes.yaml entries (cross-checked at
+# validation time against runtime_contract_spec.MODE_SPECS, control.yaml
+# single-writer tables, and referee.yaml source tracks).
+allowed_modes: [integrated, vision_standalone, sim]
+
+# No mode argument selected = zero-node safe state: nothing launches, no
+# motion, no serial. Hardware never activates by default.
+default_selection:
+  mode: ""
+  launches_nodes: false
+  opens_serial: false
+  policy: zero_node_safe_state
+
+modes:
+  integrated:
+    composes: modes_launch.py
+    # device_path given -> bench_loopback (PTY bench semantics);
+    # absent -> hardware_smoke (validated robot profile required, refuses
+    # before any serial open while configured:false).
+    underlying_modes: [hardware_smoke, bench_loopback]
+    required_owners:
+      mcu_writer: hardware_bridge
+      chassis_command_publisher: fake_vel_transform
+      referee_publisher: hardware_bridge
+      carrot_pose_publisher: hero_mpc_controller
+      rune_carrot_pose_publisher: decision_node
+    serial: {open_policy: required, transport: pty_or_profile_device}
+    fail_closed:
+      no_device_path_profile_gate: validated_profile_required_before_serial
+      device_path_selection: bench_loopback_pty_semantics
+      default_motion: zero
+  vision_standalone:
+    composes: modes_launch.py
+    underlying_modes: [vision_standalone]
+    required_owners:
+      mcu_writer: rm_serial_driver
+      chassis_command_publisher: none
+      referee_publisher: rm_serial_driver
+      carrot_pose_publisher: none
+      rune_carrot_pose_publisher: none
+    serial: {open_policy: required, transport: explicit_device}
+    fail_closed:
+      device_path_required: explicit_no_fallback
+      bridge_serial: forbidden
+  sim:
+    composes: sim_launch.py
+    underlying_modes: []
+    required_owners:
+      mcu_writer: none
+      chassis_command_publisher: none
+      referee_publisher: none
+      carrot_pose_publisher: none
+      rune_carrot_pose_publisher: none
+    serial: {open_policy: forbidden, transport: none}
+    fail_closed:
+      physical_serial: forbidden

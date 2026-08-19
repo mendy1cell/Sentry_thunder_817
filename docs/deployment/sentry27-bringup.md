@@ -22,6 +22,15 @@ the moment the profile validates; nothing here claims the smoke has run.
 - `python3 scripts/runtime_contract_validation.py` exit 0.
 - `ros2 launch hero2025_nav_bringup modes_launch.py mode:=disabled` exits
   with no nodes.
+
+> **Top-level entry (task 9).** The unified surface
+> `ros2 launch hero2025_nav_bringup sentry_bringup.launch.py mode:=integrated`
+> (without `device_path`) maps to `modes_launch mode:=hardware_smoke` plus the
+> vision-target and decision composition, so the profile gate and the bounded
+> smoke procedure below apply unchanged: with `sentry27.yaml` still
+> `configured:false`, integrated refuses to start before opening the serial —
+> the BLOCKED boundary is identical. `mode:=integrated device_path:=/dev/pts/N`
+> instead selects bench_loopback (PTY) semantics.
 - Preflight (each check is a separate step; abort on first failure):
   1. Graph: exactly one backend node, one `/localization/odometry` publisher,
      one `/control/chassis_cmd_vel` publisher (fake_vel_transform), one

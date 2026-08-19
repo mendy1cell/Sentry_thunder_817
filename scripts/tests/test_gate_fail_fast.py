@@ -34,6 +34,7 @@ SMOKE_SCRIPTS = (
     "smoke_shinji.py",
     "smoke_modes.py",
     "smoke_relocalization.py",
+    "smoke_sentry_bringup.py",
 )
 
 INVALID_ROOT = "/nonexistent/sentry/ws"
@@ -80,7 +81,7 @@ class GateFailFastTests(unittest.TestCase):
                 self.assert_rejected(script, {ENV_WS_ROOT: INVALID_ROOT})
 
     def test_matrix_install_probes_rejected(self) -> None:
-        for script in ("smoke_modes.py", "smoke_relocalization.py"):
+        for script in ("smoke_modes.py", "smoke_relocalization.py", "smoke_sentry_bringup.py"):
             with self.subTest(script=script):
                 self.assert_rejected(
                     script, {"SENTRY_MATRIX_INSTALL": INVALID_INSTALL}
@@ -103,7 +104,7 @@ class GateFailFastTests(unittest.TestCase):
         self.assert_rejected("smoke_shinji.py", {"SENTRY_SHINJI_INSTALL": INVALID_INSTALL})
 
     def test_launch_dir_probes_rejected(self) -> None:
-        for script in ("smoke_modes.py", "smoke_lio_selector.py", "smoke_relocalization.py"):
+        for script in ("smoke_modes.py", "smoke_lio_selector.py", "smoke_relocalization.py", "smoke_sentry_bringup.py"):
             with self.subTest(script=script):
                 self.assert_rejected(script, {ENV_BRINGUP_LAUNCH_DIR: INVALID_DIR})
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from runtime_contract_spec import MODE_NAMES
+from runtime_contract_spec import MODE_NAMES, TOP_LEVEL_MODE_NAMES
 from runtime_contract_validation import (
     ContractParseError,
     JsonMap,
@@ -17,6 +17,7 @@ from runtime_contract_validation import (
     validate_launch_modes,
     validate_localization,
     validate_referee,
+    validate_sentry_bringup,
 )
 from ws_paths import WorkspacePathError, contracts_dir
 
@@ -29,9 +30,9 @@ def parse_arguments() -> argparse.Namespace:
         "contracts_dir",
         type=Path,
         nargs="?",
-        help="directory containing the three contract YAML files (default: the "
-        "hero2025_nav_bringup contracts resolved from the workspace root — "
-        "override with SENTRY_CONTRACTS_DIR / SENTRY_WS_ROOT)",
+        help="directory containing the contract YAML files (default: the "
+             "hero2025_nav_bringup contracts resolved from the workspace root — "
+             "override with SENTRY_CONTRACTS_DIR / SENTRY_WS_ROOT)",
     )
     parser.add_argument("--mode", help="launch mode to validate; the full contract set is always checked")
     return parser.parse_args()
@@ -52,6 +53,7 @@ def main() -> int:
         "control": directory / "control.yaml",
         "referee": directory / "referee.yaml",
         "launch_modes": directory / "launch_modes.yaml",
+        "sentry_bringup": directory / "sentry_bringup.yaml",
     }
     loaded: dict[str, JsonMap] = {}
     for name, path in paths.items():
@@ -85,8 +87,21 @@ def main() -> int:
                 referee_path=paths["referee"],
             ),
         ),
+        *validate_sentry_bringup(
+            loaded["sentry_bringup"],
+            RuntimeContractSet(
+                localization=loaded["localization"],
+                control=loaded["control"],
+                referee=loaded["referee"],
+                localization_path=paths["localization"],
+                control_path=paths["control"],
+                referee_path=paths["referee"],
+            ),
+        ),
     ]
-    if arguments.mode is not None and arguments.mode not in MODE_NAMES:
+    if (arguments.mode is not None
+            and arguments.mode not in MODE_NAMES
+            and arguments.mode not in TOP_LEVEL_MODE_NAMES):
         errors.append(f"mode: unsupported launch mode {arguments.mode!r}")
     if errors:
         print("Runtime contract validation: FAIL", file=sys.stderr)

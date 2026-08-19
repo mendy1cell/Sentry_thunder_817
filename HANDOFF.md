@@ -413,6 +413,14 @@ MCU 固件时间戳定义与采样时刻
 
 ## 6. 未来整合预留（本轮不实现）
 
+> **状态更新（task 9，2026-08）**：本节标注"本轮不实现"的四个整合缝
+> 已在统一工作区 `/home/ben/VSG/Sentry_thunder_817` 落地——串口单主
+> `sentry_hardware_bridge`（6.1）、`target_adapter` 目标帧适配（6.2）、
+> 单一 frame 链（6.3）、`/tovision → 0xA3` 决策到视觉路由（6.4）分别由
+> 整合任务 4/6/7/8 完成，统一顶层入口见 `STARTUP.md` §1
+> `sentry_bringup.launch.py`（integrated | vision_standalone | sim）。
+> 本节保留原计划文字作为溯源。
+
 ### 6.1 串口主权
 
 最终 Sentry27 栈中 `sentry_hardware_bridge` 是唯一 MCU writer（合同要求单主，且使用设备锁）。整合时自瞄不得再独占串口。

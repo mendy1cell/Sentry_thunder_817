@@ -19,6 +19,10 @@ from runtime_contract_spec import (
     RELOCALIZATION_ALLOWED,
     RELOCALIZATION_OWNERS,
     RELOCALIZATION_SEED_PROVIDERS,
+    TOP_LEVEL_DEFAULT_SELECTION,
+    TOP_LEVEL_ENTRYPOINT,
+    TOP_LEVEL_MODE_NAMES,
+    TOP_LEVEL_MODE_SPECS,
     TOVISION_ADAPTER,
     TRUSTED_OWNERS,
 )
@@ -33,6 +37,19 @@ EXPECTED_METADATA: Final = {
     "contract_set": "sentry27-runtime-v1",
 }
 QOS_KEYS: Final = frozenset(("reliability", "durability", "history", "depth"))
+OWNER_SPECS: Final = {
+    "nav_command_publishers": ["nav2_controller", "test_command_source", "teleop_command_source"],
+    "chassis_command_publishers": ["fake_vel_transform"],
+    "chassis_command_subscribers": ["hardware_bridge"],
+    "spin_command_subscribers": ["fake_vel_transform"],
+    "robot_control_subscribers": ["hardware_bridge", "rm_serial_driver"],
+    "robot_control_publishers": [TOVISION_ADAPTER["node"]],
+    "tovision_publishers": [TOVISION_ADAPTER["publisher"]],
+    "tovision_subscribers": [TOVISION_ADAPTER["node"]],
+    "carrot_pose_publishers": ["hero_mpc_controller"],
+    "rune_carrot_pose_publishers": ["decision_node"],
+    "mcu_writers": ["hardware_bridge"],
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,19 +238,7 @@ def validate_control(root: JsonMap) -> tuple[str, ...]:
         _expect(root, f"{base}.name", topic, errors)
         _expect(root, f"{base}.type", interface, errors)
         _qos(root, f"{base}.qos", qos, errors)
-    owner_specs = {
-        "nav_command_publishers": ["nav2_controller", "test_command_source", "teleop_command_source"],
-        "chassis_command_publishers": ["fake_vel_transform"],
-        "chassis_command_subscribers": ["hardware_bridge"],
-        "spin_command_subscribers": ["fake_vel_transform"],
-        "robot_control_subscribers": ["hardware_bridge", "rm_serial_driver"],
-        "robot_control_publishers": [TOVISION_ADAPTER["node"]],
-        "tovision_publishers": [TOVISION_ADAPTER["publisher"]],
-        "tovision_subscribers": [TOVISION_ADAPTER["node"]],
-        "carrot_pose_publishers": ["hero_mpc_controller"],
-        "rune_carrot_pose_publishers": ["decision_node"],
-        "mcu_writers": ["hardware_bridge"],
-    }
+    owner_specs = OWNER_SPECS
     _keys(root, "owners", frozenset(owner_specs), errors)
     for name, expected in owner_specs.items():
         _expect(root, f"owners.{name}", expected, errors)
@@ -373,6 +378,78 @@ def validate_launch_modes(root: JsonMap, contracts: RuntimeContractSet) -> tuple
         _expect(root, f"{base}.motion.policy", spec.motion[0], errors)
         _expect(root, f"{base}.motion.limits", spec.motion[1], errors)
     return tuple(f"launch_modes.{error}" if not error.startswith("launch_modes.") else error for error in errors)
+
+
+def validate_sentry_bringup(root: JsonMap, contracts: RuntimeContractSet) -> tuple[str, ...]:
+    """Task 9: the unified top-level bringup contract (sentry_bringup.yaml).
+
+    The top level composes launch_modes entries and owns no nodes itself;
+    every ownership value here must agree with the underlying MODE_SPECS,
+    the control contract's single-writer tables, and the referee tracks.
+    """
+    errors: list[str] = []
+    _keys(root, "", frozenset((*EXPECTED_METADATA, "entrypoint", "allowed_modes", "default_selection", "modes")), errors)
+    _metadata(root, "sentry_bringup", errors)
+    _expect(root, "entrypoint", TOP_LEVEL_ENTRYPOINT, errors)
+    _expect(root, "allowed_modes", list(TOP_LEVEL_MODE_NAMES), errors)
+    default_fields = frozenset(TOP_LEVEL_DEFAULT_SELECTION)
+    _keys(root, "default_selection", default_fields, errors)
+    for field, expected in TOP_LEVEL_DEFAULT_SELECTION.items():
+        _expect(root, f"default_selection.{field}", expected, errors)
+    _keys(root, "modes", frozenset(TOP_LEVEL_MODE_SPECS), errors)
+    for name, spec in TOP_LEVEL_MODE_SPECS.items():
+        base = f"modes.{name}"
+        _keys(root, base, frozenset(("composes", "underlying_modes", "required_owners", "serial", "fail_closed")), errors)
+        _expect(root, f"{base}.composes", spec.composes, errors)
+        _expect(root, f"{base}.underlying_modes", list(spec.underlying_modes), errors)
+        underlying = _get(root, f"{base}.underlying_modes")
+        if isinstance(underlying, list):
+            for mode in underlying:
+                if mode not in MODE_SPECS:
+                    errors.append(f"{base}.underlying_modes: unknown launch mode {mode!r}")
+        _keys(root, f"{base}.required_owners", frozenset(pair[0] for pair in spec.required_owners), errors)
+        for field, expected in spec.required_owners:
+            _expect(root, f"{base}.required_owners.{field}", expected, errors)
+        _keys(root, f"{base}.serial", frozenset(("open_policy", "transport")), errors)
+        _expect(root, f"{base}.serial.open_policy", spec.serial[0], errors)
+        _expect(root, f"{base}.serial.transport", spec.serial[1], errors)
+        _keys(root, f"{base}.fail_closed", frozenset(pair[0] for pair in spec.fail_closed), errors)
+        for field, expected in spec.fail_closed:
+            _expect(root, f"{base}.fail_closed.{field}", expected, errors)
+        if isinstance(underlying, list):
+            for mode in underlying:
+                if mode in MODE_SPECS and MODE_SPECS[mode].owners[3] != spec.required_owners[0][1]:
+                    errors.append(
+                        f"{base}.underlying_modes.{mode}: disagrees with the "
+                        f"top-level MCU writer {spec.required_owners[0][1]!r}"
+                    )
+    # The control contract tables describe the integrated command chain, so
+    # only the integrated top-level mode is cross-checked against them;
+    # vision_standalone runs its own driver track and sim runs no chain.
+    integrated = dict(TOP_LEVEL_MODE_SPECS["integrated"].required_owners)
+    control_owners = contracts.control.get("owners")
+    if isinstance(control_owners, dict):
+        for field, control_key in (
+            ("mcu_writer", "mcu_writers"),
+            ("chassis_command_publisher", "chassis_command_publishers"),
+            ("carrot_pose_publisher", "carrot_pose_publishers"),
+            ("rune_carrot_pose_publisher", "rune_carrot_pose_publishers"),
+        ):
+            control_list = control_owners.get(control_key)
+            if control_list != [integrated[field]]:
+                errors.append(
+                    f"modes.integrated.required_owners.{field}: "
+                    f"{integrated[field]!r} disagrees with "
+                    f"control.owners.{control_key}"
+                )
+    for track_name, owners in REFEREE_SOURCES.items():
+        expected = dict(TOP_LEVEL_MODE_SPECS[track_name].required_owners)["referee_publisher"]
+        if len(owners) == 1 and owners[0] != expected:
+            errors.append(
+                f"modes.{track_name}.required_owners.referee_publisher: "
+                f"{expected!r} disagrees with referee.sources.{track_name}"
+            )
+    return tuple(f"sentry_bringup.{error}" if not error.startswith("sentry_bringup.") else error for error in errors)
 
 
 if __name__ == "__main__":

@@ -20,17 +20,62 @@ colcon build --symlink-install \
 source install/setup.bash
 ```
 
-## 1. 最常用：默认启动（安全，无动作）
+## 1. 统一顶层启动（推荐入口）
+
+一条命令起全车：`sentry_bringup.launch.py` 把六模式矩阵收口成三档。
 
 ```bash
-ros2 launch hero2025_nav_bringup modes_launch.py
+# 默认（不传 mode）= 零节点安全态：不启动任何节点、不动、不开串口
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py
 ```
 
-**什么都不启动**——没有节点、没有运动、没有串口。这是设计上的默认值：
-只有显式指定模式和（必要时）通过验证的 profile，系统才会动。任何不确定
-的情况下，先用这一条。
+| 顶层 mode | 底层映射 | 串口主权 | 说明 |
+|---|---|---|---|
+| `integrated` | `hardware_smoke`（无 `device_path`）或 `bench_loopback`（有 `device_path`） | 仅 `hardware_bridge` | 整车图：定位 + 目标适配 + 决策层 + 桥 |
+| `vision_standalone` | `modes_launch mode:=vision_standalone` | 仅 `rm_serial_driver`（显式 device_path，无回退） | 独立自瞄 + 旧 MCU 联调；不启动 bridge |
+| `sim` | `sim_launch.py`（world/backend/headless） | 无（禁止 `device_path`） | Gazebo Sim 8 场地，零物理串口 |
 
-## 2. 各用途启动方式
+### 1.1 整机（integrated）
+
+```bash
+# 台架（无实车）：PTY 环回，命令链全链路 + 决策层
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
+  mode:=integrated device_path:=/dev/pts/N
+
+# 实车：需要完整通过验证的 profile（当前 BLOCKED，见 §2.4）
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py mode:=integrated
+```
+
+`integrated` 不带 `device_path` 时等价 `hardware_smoke` + `vision_targets:=true`
++ `decision:=true`：目标适配与决策层一并组成，且**必须先有通过验证的
+profile，否则在开串口前拒绝启动**（fail-closed）。带 `device_path` 时等价
+`bench_loopback` + `decision:=true`（台架语义；`vision_targets` 因无
+`map→odom→base_link` 链自动关闭）。
+
+### 1.2 独立自瞄（vision_standalone）
+
+```bash
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
+  mode:=vision_standalone device_path:=/dev/ttyUSB0
+```
+
+`rm_serial_driver` 直接开 MCU 串口（显式 `device_path`，无回退）；
+`hardware_bridge` 不启动。
+
+### 1.3 仿真（sim）
+
+```bash
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
+  mode:=sim world:=rmuc_2026 headless:=true
+# 或 ./scripts/run_sim.sh
+```
+
+零物理串口（传 `device_path` 即报错拒绝）。需要 Gazebo 资产
+（`gz_livox_simulation` + `pb_rm_simulation`）。
+
+## 2. 六模式矩阵（modes_launch.py 底层）
+
+顶层之外，`modes_launch.py` 仍直接可用作细粒度入口。
 
 ### 2.1 只看定位（选一个后端）
 
@@ -106,13 +151,28 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 
 ## 3. 参数速查
 
+顶层 `sentry_bringup.launch.py`：
+
 | 参数 | 值 | 默认 | 说明 |
 |---|---|---|---|
-| `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / disabled | disabled | 启动模式 |
+| `mode` | integrated / vision_standalone / sim | 空 | 空 = 零节点安全态 |
+| `backend` | super_lio / small_point_lio | super_lio | integrated 定位与 sim 后端 |
+| `device_path` | /dev/pts/N 或 /dev/ttyUSB0 | 空 | integrated→台架环回；vision_standalone 必需；sim 禁止 |
+| `relocalization` | none / small_gicp / shinji / auto | none | integrated 实车路径 |
+| `prior_map` | 路径 | 空 | 重定位必需 |
+| `world` / `headless` | rmuc_2026 等 / true,false | rmuc_2026 / true | sim 场地与无 GUI |
+
+底层 `modes_launch.py`：
+
+| 参数 | 值 | 默认 | 说明 |
+|---|---|---|---|
+| `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / vision_standalone / disabled | disabled | 启动模式 |
 | `backend` | super_lio / small_point_lio | super_lio | hardware_smoke/replay 用的后端 |
 | `relocalization` | none / small_gicp / shinji / auto | none | 冷启动重定位选择 |
 | `prior_map` | 路径 | 空 | 重定位必需（PCD 文件或目录） |
-| `device_path` | /dev/pts/N | 空 | 仅 bench_loopback；无回退 |
+| `device_path` | /dev/pts/N | 空 | bench_loopback / vision_standalone；无回退 |
+| `vision_targets` | true/false | false | 定位模式可选；组合 target_adapter + autoaim_tracker |
+| `decision` | true/false | false | bench_loopback / hardware_smoke 可选；组合决策层 |
 | `use_sim_time` | true/false | false | 必须保持 false |
 
 ## 4. 一键验证（改了代码后跑这些）
@@ -123,7 +183,7 @@ python3 scripts/audit_plan_evidence.py
 python3 scripts/runtime_contract_validation.py
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
-# 六个运行时门禁（全过 = 可以提交）
+# 七个运行时门禁（全过 = 可以提交）
 python3 scripts/validate_runtime_contracts.py \
   navigation/hero2025_nav_bringup/config/contracts
 python3 scripts/smoke_super_lio_backend.py
@@ -132,10 +192,13 @@ python3 scripts/smoke_lio_selector.py
 python3 scripts/smoke_shinji.py
 python3 scripts/smoke_modes.py
 python3 scripts/smoke_relocalization.py
+python3 scripts/smoke_sentry_bringup.py
 ```
 
 ## 5. 停止与回退
 
-- 停一切：`ros2 launch hero2025_nav_bringup modes_launch.py`（默认 disabled）
+- 停一切：`ros2 launch hero2025_nav_bringup sentry_bringup.launch.py`
+  （顶层默认 = 零节点）或 `ros2 launch hero2025_nav_bringup modes_launch.py`
+  （底层默认 disabled）
 - 代码回退：见 `docs/deployment/rollback.md`（逆依赖序 revert；主仓库
   `d96408c` 为原始基线）。

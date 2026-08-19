@@ -5,6 +5,15 @@ from typing import Final
 
 
 @dataclass(frozen=True, slots=True)
+class TopLevelModeSpec:
+    composes: str
+    underlying_modes: tuple[str, ...]
+    required_owners: tuple[tuple[str, str], ...]
+    serial: tuple[str, str]
+    fail_closed: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ModeSpec:
     backend: str
     allowlist: tuple[str, ...]
@@ -357,5 +366,69 @@ MODE_SPECS: Final = {
             "any -> mcu",
         ),
         motion=("no_motion", "none"),
+    ),
+}
+
+# Task 9 unified top-level bringup (plan phase G1): sentry_bringup.launch.py
+# composes the six-mode contract surface into exactly three user-facing
+# modes. The top level owns NO graph nodes of its own — every node, serial
+# policy, and ownership invariant is delegated to the underlying
+# launch_modes.yaml contract entries referenced here.
+TOP_LEVEL_MODE_NAMES: Final = ("integrated", "vision_standalone", "sim")
+TOP_LEVEL_ENTRYPOINT: Final = "sentry_bringup.launch.py"
+TOP_LEVEL_DEFAULT_SELECTION: Final = {
+    "mode": "",
+    "launches_nodes": False,
+    "opens_serial": False,
+    "policy": "zero_node_safe_state",
+}
+TOP_LEVEL_MODE_SPECS: Final = {
+    "integrated": TopLevelModeSpec(
+        composes="modes_launch.py",
+        underlying_modes=("hardware_smoke", "bench_loopback"),
+        required_owners=(
+            ("mcu_writer", "hardware_bridge"),
+            ("chassis_command_publisher", "fake_vel_transform"),
+            ("referee_publisher", "hardware_bridge"),
+            ("carrot_pose_publisher", "hero_mpc_controller"),
+            ("rune_carrot_pose_publisher", "decision_node"),
+        ),
+        serial=("required", "pty_or_profile_device"),
+        fail_closed=(
+            ("no_device_path_profile_gate", "validated_profile_required_before_serial"),
+            ("device_path_selection", "bench_loopback_pty_semantics"),
+            ("default_motion", "zero"),
+        ),
+    ),
+    "vision_standalone": TopLevelModeSpec(
+        composes="modes_launch.py",
+        underlying_modes=("vision_standalone",),
+        required_owners=(
+            ("mcu_writer", "rm_serial_driver"),
+            ("chassis_command_publisher", "none"),
+            ("referee_publisher", "rm_serial_driver"),
+            ("carrot_pose_publisher", "none"),
+            ("rune_carrot_pose_publisher", "none"),
+        ),
+        serial=("required", "explicit_device"),
+        fail_closed=(
+            ("device_path_required", "explicit_no_fallback"),
+            ("bridge_serial", "forbidden"),
+        ),
+    ),
+    "sim": TopLevelModeSpec(
+        composes="sim_launch.py",
+        underlying_modes=(),
+        required_owners=(
+            ("mcu_writer", "none"),
+            ("chassis_command_publisher", "none"),
+            ("referee_publisher", "none"),
+            ("carrot_pose_publisher", "none"),
+            ("rune_carrot_pose_publisher", "none"),
+        ),
+        serial=("forbidden", "none"),
+        fail_closed=(
+            ("physical_serial", "forbidden"),
+        ),
     ),
 }

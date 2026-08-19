@@ -158,7 +158,7 @@ def bringup_launch_file(filename: str, installs: Sequence[Path] = ()) -> Path:
 
 
 def contracts_dir(installs: Sequence[Path] = ()) -> Path:
-    """Directory holding the localization/control/launch_modes contract YAML."""
+    """Directory holding the runtime contract YAML set (localization, control, referee, launch_modes, sentry_bringup)."""
     override = os.environ.get(ENV_CONTRACTS_DIR)
     if override:
         path = Path(override)
@@ -166,7 +166,8 @@ def contracts_dir(installs: Sequence[Path] = ()) -> Path:
             raise WorkspacePathError(
                 f"{ENV_CONTRACTS_DIR}={override}: contracts directory not "
                 f"found; set {ENV_CONTRACTS_DIR} to the directory holding "
-                f"localization.yaml, control.yaml, launch_modes.yaml"
+                "localization.yaml, control.yaml, launch_modes.yaml, "
+                "sentry_bringup.yaml"
             )
         return path
     return _first_existing(

@@ -103,7 +103,7 @@
   (validate_*_imports.py,钉死上游 commit)。
 - **MCU 协议验证**:golden frame + CRC-16 逐字节比对
   (validate_mcu_protocol.py,uv 脚本)。
-- **运行时冒烟门禁**:六个 smoke 脚本通过 ROS 2 CLI 探活
+- **运行时冒烟门禁**:七个 smoke 脚本通过 ROS 2 CLI 探活
   (`ros2 node/topic/service list` + QoS 校验)验证真实图与契约一致。
 - **回放验收**:`rosbag2_py`(mcap/sqlite3)离线分析录制包 +
   rclpy 反序列化,JSON 用 `python3 -m json.tool` 校验(无 jq)。
@@ -253,10 +253,13 @@ Nav2/MINCO/MPC → /control/nav_cmd_vel → fake_vel_transform
 
 ## 5. 启动方式
 
-所有启动命令见 **`STARTUP.md`**(环境准备、六种模式、参数速查、
-一键验证)。核心入口:
+所有启动命令见 **`STARTUP.md`**(环境准备、统一顶层启动、六模式矩阵、
+参数速查、一键验证)。核心入口:
 
 ```bash
+# 统一顶层（三档）：integrated | vision_standalone | sim；默认零节点安全态
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py mode:=integrated
+
 ros2 launch hero2025_nav_bringup modes_launch.py                # 安全默认(空)
 ros2 launch hero2025_nav_bringup modes_launch.py mode:=super_lio # 定位
 ros2 launch hero2025_nav_bringup modes_launch.py mode:=replay    # 合成回放
