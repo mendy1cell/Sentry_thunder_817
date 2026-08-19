@@ -1,6 +1,6 @@
 # Sentry27 bringup and bounded hardware smoke
 
-Status: **BLOCKED until the Task 3 hardware facts are collected on the
+Status: **BLOCKED until the seven hardware facts below are collected on the
 validated target robot.** This document is the complete procedure to execute
 the moment the profile validates; nothing here claims the smoke has run.
 
@@ -16,9 +16,18 @@ the moment the profile validates; nothing here claims the smoke has run.
 7. Validated `sentry27.yaml` with `configured: true` (currently
    `configured: false` by design until the items above exist).
 
+> **Fail-closed verification (task-10 baseline).** Each of the seven facts
+> was removed individually from a fully valid profile copy and the validator
+> (`scripts/validate_robot_profile.py`) failed every time naming exactly the
+> missing field; flipping `configured: true` alone with all facts still null
+> reproduces the full rejection list of the checked-in profile. Evidence:
+> `.omo/evidence/task-10-robot-package-integration.md` §3.
+
 ## Prerequisites (all fail-closed otherwise)
 
-- `scripts/robot_profile_validation.py` PASS on the production profile.
+- `python3 scripts/validate_robot_profile.py
+  navigation/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml` PASS
+  (exit 0) on the production profile.
 - `python3 scripts/runtime_contract_validation.py` exit 0.
 - `ros2 launch hero2025_nav_bringup modes_launch.py mode:=disabled` exits
   with no nodes.

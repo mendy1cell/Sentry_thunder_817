@@ -8,7 +8,8 @@
 ```bash
 source /opt/ros/jazzy/setup.bash
 
-# 一次性构建全部 37 个矩阵内包（依赖顺序自动解析）：
+# 一次性构建全部 38 个矩阵内包（41 包矩阵 = 38 required + 3 deferred，
+# 依赖顺序自动解析；task-10 干净重建实测 3 min 19 s，38 包全部成功）：
 # - vendored behaviortree_cpp 覆盖系统包，必须 --allow-overriding；
 # - hero_mpc_controller 依赖 acados（装在 /home/ben/acados，v0.5.4），
 #   默认路径指向不存在的 <root>/src/third_party/acados，必须用 -D 覆盖。
@@ -119,10 +120,17 @@ hardware_bridge → PTY（模拟 MCU 串口）`。启动即写看门狗零帧；
 ros2 launch hero2025_nav_bringup modes_launch.py mode:=hardware_smoke
 ```
 
-**⚠️ 当前 BLOCKED**：`sentry27.yaml` 仍是 `configured:false`，缺失
-firmware 版本、by-id 设备、data_bits、看门狗超时、时间同步、相机外参等
-实车事实。补齐并通过 `scripts/robot_profile_validation.py` 之前，本模式
-在开串口前拒绝启动。流程见 `docs/deployment/sentry27-bringup.md`。
+**⚠️ 当前 BLOCKED（硬件解锁边界）**：`sentry27.yaml` 仍是
+`configured:false`，七项实车事实全部缺位——① `firmware.version`；
+② `serial.stable_symlink`（`/dev/serial/by-id` 稳定设备）；③
+`serial.data_bits`；④ `chassis.watchdog_timeout`（实测看门狗超时）；
+⑤ `time_sync.method`/`status`；⑥ 相机序列号 + 动态云台外参；⑦ 因此
+`configured` 无法置 `true`。缺任何一项、或**只**把 `configured` 抄成
+`true`（事实仍为空），`python3 scripts/validate_robot_profile.py
+<profile>` 都会按缺失字段逐条点名并以 exit 1 拒绝（task-10 失败矩阵对
+七项逐一复验，证据 `.omo/evidence/task-10-robot-package-integration.md`）。
+补齐并通过 profile 验证之前，本模式在开串口前拒绝启动。有界实车冒烟
+流程（60 s 上限、物理 E-stop 先行）见 `docs/deployment/sentry27-bringup.md`。
 
 ### 2.5 冷启动重定位（任意位姿开机，三选一）
 
@@ -177,7 +185,24 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 
 ## 4. 一键验证（改了代码后跑这些）
 
+task-10 基线（`rm -rf build install log` 干净重建后，全部来自同一次真实
+运行；日志与逐条输出见 `.omo/evidence/task-10-robot-package-integration.md`）：
+
+| 门禁 | 命令 | 基线结果（exit / 计数） | 耗时 |
+|---|---|---|---|
+| 全量构建 | `colcon build --symlink-install --allow-overriding behaviortree_cpp --cmake-args -DACADOS_INSTALL_DIR=/home/ben/acados` | exit 0，38 包全部成功 | 3 min 19 s |
+| 包矩阵 | `python3 scripts/validate_package_matrix.py` | exit 0，41 包（38 required + 3 deferred） | 0.5 s |
+| 单元测试 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | exit 0，374 tests OK（skipped=2） | 109 s |
+| 证据审计 | `python3 scripts/audit_plan_evidence.py` | exit 0（外部退役工作树缺省时 SKIPPED，可用 `SENTRY_PLAN_SOURCE_ROOT` 覆盖） | <0.1 s |
+| 图契约 | `python3 scripts/runtime_contract_validation.py` | exit 0，PASS | 0.1 s |
+| Nav 契约 | `python3 scripts/validate_runtime_contracts.py navigation/hero2025_nav_bringup/config/contracts` | exit 0，PASS | 0.1 s |
+| 冒烟 ×7 | 七个 `smoke_*.py`（下同，按下方命令顺序） | 全部 exit 0 | 7 / 23 / 23 / 5 / 56 / 90 / 42 s |
+| 接口包测试 | `colcon test --packages-select <pkg>`（三个包**逐个串行**，防 PTY/域 0 串扰） | bridge 50 tests 0 fail；target_adapter 22 tests 0 fail；bt 0 gtest 失败（106 条为遗留 lint 债，见证据注记） | 5.9 / 5.3 / 3.6 s |
+
 ```bash
+# 冒烟前清理残留节点/守护（避免上一轮泄漏污染探活）：
+pkill -f fake_vel_transform_node; pkill -f ros2-daemon
+
 # 静态契约与证据完整性
 python3 scripts/audit_plan_evidence.py
 python3 scripts/runtime_contract_validation.py
@@ -193,6 +218,11 @@ python3 scripts/smoke_shinji.py
 python3 scripts/smoke_modes.py
 python3 scripts/smoke_relocalization.py
 python3 scripts/smoke_sentry_bringup.py
+
+# 接口包测试（必须逐包串行，防交叉串扰）
+colcon test --packages-select sentry_hardware_bridge
+colcon test --packages-select target_adapter
+colcon test --packages-select bt
 ```
 
 ## 5. 停止与回退

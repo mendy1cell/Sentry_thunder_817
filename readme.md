@@ -13,8 +13,8 @@
 
 ### 1.1 系统底座
 
-- **ROS 2 Jazzy**(Ubuntu 24.04),colcon 工作区,多包结构
-  (interfaces / perception / planning / decision / simulation)。
+- **ROS 2 Jazzy**(Ubuntu 24.04),colcon 工作区,多包结构(task 12 起按
+  域分目录:vision / navigation / decision / common)。
 - 自定义接口消息:`interfaces`(MincoTrajectory 多项式轨迹、
   NavOutput 导航输出、TrackerOutput 等)、`serial_interfaces`
   (Refree/Radar/Tojudge 等裁判系统消息)。
@@ -143,7 +143,8 @@
 ### 2.4 契约驱动的六模式系统 + fail-closed 全链路
 
 - `config/contracts/*.yaml` 数据化描述每个模式的节点允许集、话题所有权、
-  串口策略、运动策略;**五个运行时门禁**验证真实 ROS 图与契约一致。
+  串口策略、运动策略;**七个运行时冒烟门禁 + 契约校验器**验证真实 ROS 图
+  与契约一致。
 - 默认 `disabled` 模式零节点零动作——**安全是默认值,不是选项**。
 - **profile 门禁**:实车事实未填齐则 `hardware_smoke` 在开串口前拒绝。
 - **看门狗零帧**:启动先写精确零帧,故障后**永久停止、无重连**。
@@ -170,7 +171,7 @@
 - **PTY 台架**:真串口语义(帧字节、看门狗时序、独占锁)无需实车。
 - **合成地图/点云**:重定位节点图级验证。
 - **篡改/突变拒绝测试**:每个拒绝路径都有反向注入测试。
-- **五门禁 + 全量套件**:任何提交前一键复跑(STARTUP.md 第 4 节)。
+- **七冒烟 + 契约/矩阵门禁 + 全量套件**:任何提交前一键复跑(STARTUP.md 第 4 节)。
 
 ---
 
@@ -220,7 +221,7 @@ scripts/
 docs/
   hardware/                    协议字段映射、实车源码哈希清单
   deployment/                  启动流程、回退、冷启动操作
-package_matrix.yaml            40 包分类矩阵(37 required / 3 deferred)
+package_matrix.yaml            41 包分类矩阵(38 required / 3 deferred)
 ```
 
 （vision 各包此前位于 `rm_vision_ws/src/`、其余内容此前位于
@@ -270,9 +271,12 @@ ros2 launch hero2025_nav_bringup modes_launch.py mode:=replay    # 合成回放
 
 ## 6. 当前边界(诚实声明)
 
-- **⚠ 实车冒烟 BLOCKED**:缺固件版本、by-id 设备序列号、data_bits、
-  看门狗实测、时间同步状态、相机序列号+动态外参(完整清单见
-  `docs/deployment/sentry27-bringup.md`)。
+- **⚠ 实车冒烟 BLOCKED**:七项实车事实缺一不可——固件版本、by-id 设备
+  序列号、data_bits、看门狗实测、时间同步状态、相机序列号+动态外参、
+  以及由它们背书的 `configured:true`(完整清单见
+  `docs/deployment/sentry27-bringup.md`)。task-10 失败矩阵逐字段验证:
+  缺任何一项、或仅翻转 `configured`,profile 验证都按缺失字段逐条点名
+  拒绝(fail-closed)。
 - **重定位收敛质量未验证**:TEASER++/GICP 在场地的实际精度需现场
   先验地图与真扫描。
 - **历史遗留**:`lidar_merge`/`hero_lidar_scan` 为双雷达时代节点,
