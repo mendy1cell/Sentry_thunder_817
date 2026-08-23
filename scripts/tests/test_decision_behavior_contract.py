@@ -6,7 +6,7 @@ the plan's acceptance criteria:
 * F1 decision layer is composed behind an explicit ``decision:=true`` flag
   allowed only in the referee-data modes (bench_loopback, hardware_smoke);
   the default stays off so no mode grows decision nodes implicitly.
-* F2 ``/tovision`` (frozen ``serial_interfaces/msg/Tovision``, HANDOFF §6.4)
+* F2 ``/tovision`` (frozen ``serial_interfaces/msg/Tovision``, 原交接文档 §6.4(内容已并入,见 git 历史))
   is routed onto the bridge-owned 0xA3 surface ``/robot_control`` by a thin
   ``tovision_adapter``. The frozen ``mcu_protocol.yaml`` ``hero_mapping``
   marks every Tovision field ``unsupported_by_source_protocol`` with
