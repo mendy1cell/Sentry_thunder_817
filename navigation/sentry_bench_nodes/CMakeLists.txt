@@ -22,7 +22,11 @@ add_executable(bench_reference_source src/bench_reference_source.cpp)
 ament_target_dependencies(bench_reference_source rclcpp geometry_msgs nav_msgs)
 target_compile_options(bench_reference_source PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-install(TARGETS test_command_source replay_source bench_reference_source
+add_executable(nav_cmd_relay src/nav_cmd_relay.cpp)
+ament_target_dependencies(nav_cmd_relay rclcpp geometry_msgs)
+target_compile_options(nav_cmd_relay PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+install(TARGETS test_command_source replay_source bench_reference_source nav_cmd_relay
   RUNTIME DESTINATION lib/${PROJECT_NAME})
 
 ament_package()
