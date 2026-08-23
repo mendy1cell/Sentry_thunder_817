@@ -334,11 +334,13 @@ class DogMapNode : public rclcpp::Node {
                             higher_than_car_threshold);
         this->get_parameter("half_map_size", half_map_size);
        
-        cloud_in_ = std::make_shared<pcl::PointCloud<HEROPointXYZK>>();
-        const rclcpp::QoS qos(
-            rclcpp::QoS(1).best_effort().keep_last(1).durability_volatile());
-          const rclcpp::QoS qos_sub(
-            rclcpp::QoS(1).keep_last(1).durability_volatile());
+         cloud_in_ = std::make_shared<pcl::PointCloud<HEROPointXYZK>>();
+         const rclcpp::QoS qos(
+             rclcpp::QoS(1).best_effort().keep_last(1).durability_volatile());
+           // Sensor input publishers (super_lio cloud_world) are best_effort;
+           // a reliable subscription here silently drops every message.
+           const rclcpp::QoS qos_sub(
+             rclcpp::QoS(1).best_effort().keep_last(1).durability_volatile());
         occ_map_ = new OccMap(heighter_than_ground_threshold,
                               higher_than_car_threshold, half_map_size,
                               resolution_z, frame_save, map_yaml_path);
