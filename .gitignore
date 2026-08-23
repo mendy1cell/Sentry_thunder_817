@@ -18,12 +18,9 @@
 **/.cache/
 **/.vscode/
 
-# Agent work areas (keep verification evidence & plans tracked, like Sentry27's own .gitignore)
+# Agent work areas (session-local artifacts; not tracked)
 .omo/*
 **/.omo/*
-!**/.omo/evidence/
-!**/.omo/plans/
-!**/.omo/start-work/
 
 # Recorded data
 *.db3
