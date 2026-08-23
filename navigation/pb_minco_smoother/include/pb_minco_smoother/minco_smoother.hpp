@@ -384,6 +384,9 @@ class MincoSmoother : public nav2_core::Smoother {
      * 与 current_robot_pos_ (3D) 不同，这里只存储 x, y。
      */
     Eigen::Vector2d current_robot_pos_2d_{0.0, 0.0};
+    /// 当前机器人 2D 速度（世界坐标系，里程计 twist 旋转到位姿航向）
+    /// 热启动起始速度的真值来源；轨迹投影速度仅作位置/加速度连续性参考
+    Eigen::Vector2d current_robot_vel_2d_{0.0, 0.0};
     double robot_pos_timestamp_ = 0.0;  ///< 位置更新时间戳
     std::mutex robot_pos_2d_mutex_;     ///< 保护 2D 位置数据的互斥锁
 

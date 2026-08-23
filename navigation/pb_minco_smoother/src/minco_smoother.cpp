@@ -372,6 +372,23 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             }
         }
 
+        // 热起始速度以里程计实测值为准：投影速度是"假设机器人沿上一条
+        // 轨迹继续行驶"的假想值——目标完成后机器人已停稳，投影仍会
+        // 报出数 m/s 的速度，导致后续目标全部被判"物理不可行"拒绝
+        // （实车同样会触发）。位置/加速度连续性仍由投影提供。
+        {
+            std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
+            const double measured_speed = current_robot_vel_2d_.norm();
+            const double projected_speed = head_vel.norm();
+            if (std::abs(measured_speed - projected_speed) > 0.5) {
+                RCLCPP_INFO(
+                    logger_,
+                    "热起始速度采用实测 %.2f m/s（投影值 %.2f m/s 已失效）",
+                    measured_speed, projected_speed);
+            }
+            head_vel = current_robot_vel_2d_;
+        }
+
         // 如果没有有效投影，退化为使用路径第一个点和零速、零加速
         if (!use_projection) {
             const auto &start_pose = path.poses.front().pose.position;
@@ -1482,11 +1499,20 @@ void MincoSmoother::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg) {
         map_pose = odom_pose;
     }
 
-    // 更新 2D 位置缓存（供轨迹投影计算使用）
+    // 更新 2D 位置与速度缓存（供轨迹投影与热起始速度计算使用）。
+    // twist 位于机体系（child_frame_id），旋到世界系后缓存；
+    // 热启动的起始速度以这份实测值为准。
+    const double yaw = tf2::getYaw(map_pose.pose.orientation);
+    const Eigen::Vector2d vel_body(msg->twist.twist.linear.x,
+                                   msg->twist.twist.linear.y);
+    const Eigen::Vector2d vel_map =
+        Eigen::Rotation2Dd(yaw) * vel_body;
+
     {
         std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
         current_robot_pos_2d_.x() = map_pose.pose.position.x;
         current_robot_pos_2d_.y() = map_pose.pose.position.y;
+        current_robot_vel_2d_ = vel_map;
         robot_pos_timestamp_ = clock_->now().seconds();
     }
 }
