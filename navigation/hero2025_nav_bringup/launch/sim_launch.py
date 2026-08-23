@@ -3,16 +3,27 @@
 This is a standalone sim entry point, intentionally NOT part of the
 contract-driven `modes_launch.py` six-mode set (which stays hardware-only).
 It wires the ported `gz_livox_simulation` + `pb_rm_simulation` arena into the
-normalized HERO localization contract:
+normalized HERO localization contract.
 
-    gz sim (world)  --/livox/lidar/pointcloud, /livox/imu, /cmd_vel_chassis-->
-        |
-        +-- remap: backend lidar_topic := /livox/lidar/pointcloud
-        +-- remap: backend imu_topic    := /livox/imu
-        +-- static TF: base_link -> lidar_link / imu_link (aligned to
-            sentry27.urdf by the sim launch itself)
-        +-- test_command_source --/control/nav_cmd_vel remapped to
-            /cmd_vel_chassis--> gz HolonomicPoseSystem drives the chassis
+Two sim modes:
+
+  mode:=mapping (default)
+      gz sim + LIO backend with world_frame=map + test_command_source driving
+      a circular synthetic trajectory for map coverage. This is the prior-map
+      production mode (/localization/save_map).
+
+  mode:=navigation
+      gz sim + LIO backend with world_frame=odom + the full nav2 stack
+      (navigation_launch.py: planner/controller/smoother/bt_navigator +
+      dog_map costmap) + nav_cmd_relay forwarding velocity_smoother output
+      (/control/nav_cmd_vel) onto the gz chassis input (/cmd_vel_chassis).
+      Goals are sent from RViz (Nav2 Goal / Navigation 2 panel).
+      Optional relocalization against a prior map:
+          relocalization:=small_gicp prior_map:=/path/to/map.pcd
+      With relocalization:=none (default) an identity map->odom static
+      publisher closes the frame chain (map == odom origin == spawn pose).
+      test_command_source is NOT launched in navigation mode: nav2 owns the
+      chassis command stream.
 
 Sensor frames in the sim model (sentry_robot/model.sdf) are aligned to the
 real-car URDF, so the backend's source-proven extrinsic
@@ -20,8 +31,10 @@ lidar->imu = [-0.011, -0.02329, 0.04412] holds without any remapping.
 
 Run:
     ros2 launch hero2025_nav_bringup sim_launch.py
-    ros2 launch hero2025_nav_bringup sim_launch.py world:=rmuc_2026 headless:=true
-    ros2 launch hero2025_nav_bringup sim_launch.py backend:=small_point_lio
+    ros2 launch hero2025_nav_bringup sim_launch.py mode:=mapping world:=rmuc_2026 headless:=true
+    ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation
+    ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation \
+        relocalization:=small_gicp prior_map:=/path/to/map.pcd
 """
 
 import os
@@ -29,29 +42,79 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
+    AppendEnvironmentVariable,
     DeclareLaunchArgument,
     IncludeLaunchDescription,
     LogInfo,
+    OpaqueFunction,
+    TimerAction,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (
     EqualsSubstitution,
     LaunchConfiguration,
+    PathJoinSubstitution,
     PythonExpression,
 )
 from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
 
 ALLOWED_WORLDS = ('RMUC', 'rmuc_2024', 'rmuc_2025', 'RMUL', 'rmul_2024',
                   'rmul_2025', 'rmuc_2026')
+ALLOWED_SIM_MODES = ('mapping', 'navigation')
+ALLOWED_SIM_RELOCALIZATION = ('none', 'small_gicp')
+
+
+def validate_sim_args(context, *args, **kwargs):
+    mode = LaunchConfiguration('mode').perform(context)
+    if mode not in ALLOWED_SIM_MODES:
+        raise RuntimeError(
+            f"unsupported sim mode '{mode}': expected one of "
+            f"{', '.join(ALLOWED_SIM_MODES)}"
+        )
+    relocalization = LaunchConfiguration('relocalization').perform(context)
+    if relocalization not in ALLOWED_SIM_RELOCALIZATION:
+        raise RuntimeError(
+            f"unsupported sim relocalization '{relocalization}': expected one "
+            f"of {', '.join(ALLOWED_SIM_RELOCALIZATION)}"
+        )
+    prior_map = LaunchConfiguration('prior_map').perform(context)
+    if relocalization != 'none':
+        if mode != 'navigation':
+            raise RuntimeError(
+                "relocalization requires mode:=navigation: the mapping mode "
+                "is the prior-map producer and must not relocalize against "
+                "one"
+            )
+        if not prior_map:
+            raise RuntimeError(
+                "prior_map is required when relocalization != none: "
+                "pass prior_map:=/path/to/prior.pcd"
+            )
+    return []
 
 
 def generate_launch_description():
     bringup_pkg = get_package_share_directory('hero2025_nav_bringup')
+    mode = LaunchConfiguration('mode')
     world = LaunchConfiguration('world')
     backend = LaunchConfiguration('backend')
     headless = LaunchConfiguration('headless')
     use_sim_time = LaunchConfiguration('use_sim_time')
+    relocalization = LaunchConfiguration('relocalization')
+    prior_map = LaunchConfiguration('prior_map')
+
+    navigation_condition = PythonExpression(
+        ["'", mode, "' == 'navigation'"])
+    mapping_condition = PythonExpression(["'", mode, "' == 'mapping'"])
+
+    # Frame contract (mirrors modes_launch.py): mapping mode keeps the
+    # backend in world_frame=map (LIO owns map->base_link directly);
+    # navigation mode switches the backend to odom and hands map->odom to
+    # the relocalization node (small_gicp) or the identity publisher below.
+    world_frame_value = PythonExpression(
+        ["'map' if '", mode, "' == 'mapping' else 'odom'"])
 
     gz_sim_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -72,6 +135,14 @@ def generate_launch_description():
     # CustomMsg input path (SENTRY_LIVOX_DRIVER build, lidar_type=1), which
     # the gz plugin publishes natively on /livox/lidar with per-point
     # offset_time semantics. small_point_lio reads its yaml.
+    #
+    # The backend start is DELAYED (lio_start_delay, default 10 s): during
+    # cold start the gz GUI plus (navigation mode) the nav2 process storm
+    # starve the CPU and sim time jitters; a LIO KF initialized inside that
+    # window diverges irrecoverably (odom explodes to tens of km; the
+    # backend has no in-place reset). Delaying lets gz reach steady RTF
+    # first. test_command_source and small_gicp are delayed with it so the
+    # robot does not move untracked and relocalization has a cloud source.
     super_lio_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
@@ -86,11 +157,8 @@ def generate_launch_description():
             'imu_topic': '/livox/imu',
             'lidar_type': '1',
             'use_sim_time': use_sim_time,
-            'world_frame': 'map',
+            'world_frame': world_frame_value,
         }.items(),
-        condition=IfCondition(
-            EqualsSubstitution(backend, 'super_lio')
-        ),
     )
 
     small_point_lio_include = IncludeLaunchDescription(
@@ -104,26 +172,120 @@ def generate_launch_description():
         launch_arguments={
             'backend': 'enabled',
             'use_sim_time': use_sim_time,
-            'world_frame': 'map',
+            'world_frame': world_frame_value,
         }.items(),
+    )
+
+    lio_start_delay = 10.0
+
+    super_lio_timer = TimerAction(
+        period=lio_start_delay,
+        actions=[super_lio_include],
+        condition=IfCondition(
+            EqualsSubstitution(backend, 'super_lio')
+        ),
+    )
+
+    small_point_lio_timer = TimerAction(
+        period=lio_start_delay,
+        actions=[small_point_lio_include],
         condition=IfCondition(
             EqualsSubstitution(backend, 'small_point_lio')
         ),
     )
 
-    # Drive the sim chassis: test_command_source -> /cmd_vel_chassis (the gz
-    # HolonomicPoseSystem input), bypassing the hardware-only command chain.
-    # Circular motion keeps the robot inside the arena; a straight-line
-    # fixture would drive it out of the mesh and starve LIO of features.
-    test_command_source = Node(
+    # Mapping mode only: drive the sim chassis in a circle so the LIO map
+    # gets full arena coverage. In navigation mode nav2 owns the command
+    # stream and this fixture must not fight it for /cmd_vel_chassis.
+    # Delayed with the backend so the robot never moves before LIO tracks.
+    test_command_source = TimerAction(
+        period=lio_start_delay,
+        actions=[Node(
+            package='sentry_bench_nodes',
+            executable='test_command_source',
+            name='test_command_source',
+            parameters=[{'linear_x': 0.3, 'angular_z': 0.2}],
+            remappings=[('/control/nav_cmd_vel', '/cmd_vel_chassis')],
+        )],
+        condition=IfCondition(mapping_condition),
+    )
+
+    # ---- navigation mode composition --------------------------------
+    # Identity map->odom when no relocalization node owns it: closes the
+    # map -> odom -> base_link chain with map == odom origin == spawn pose.
+    map_odom_identity = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='map_odom_identity',
+        arguments=[
+            '--x', '0', '--y', '0', '--z', '0',
+            '--qx', '0', '--qy', '0', '--qz', '0', '--qw', '1',
+            '--frame-id', 'map', '--child-frame-id', 'odom'],
+        condition=IfCondition(
+            PythonExpression([
+                "'", mode, "' == 'navigation' and '", relocalization,
+                "' == 'none'",
+            ])
+        ),
+    )
+
+    small_gicp_reloc = TimerAction(
+        period=lio_start_delay + 5.0,
+        actions=[IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                PathJoinSubstitution([
+                    FindPackageShare('small_gicp_relocalization'),
+                    'launch',
+                    'hero_small_gicp.launch.py',
+                ])
+            ),
+            launch_arguments={'prior_pcd': prior_map,
+                              'use_sim_time': use_sim_time,
+                              'publish_status': 'false',
+                              'require_seed': 'false'}.items(),
+        )],
+        condition=IfCondition(
+            PythonExpression([
+                "'", mode, "' == 'navigation' and '", relocalization,
+                "' == 'small_gicp'",
+            ])
+        ),
+    )
+
+    # nav2 stack + dog_map costmap; velocity_smoother output lands on
+    # /control/nav_cmd_vel, relayed below onto the gz chassis input.
+    # Sim params variant drops the unported update_static_layer plugin.
+    # hero_mpc_controller dlopens acados' libhpipm/libacados at runtime.
+    navigation_include = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(bringup_pkg, 'launch', 'navigation_launch.py')
+        ),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'autostart': 'true',
+            'params_file': os.path.join(
+                bringup_pkg, 'config', 'nav2_params_sim.yaml'),
+        }.items(),
+        condition=IfCondition(navigation_condition),
+    )
+
+    acados_lib_env = AppendEnvironmentVariable(
+        'LD_LIBRARY_PATH', LaunchConfiguration('acados_lib_dir'),
+        condition=IfCondition(navigation_condition),
+    )
+
+    nav_cmd_relay = Node(
         package='sentry_bench_nodes',
-        executable='test_command_source',
-        name='test_command_source',
-        parameters=[{'linear_x': 0.3, 'angular_z': 0.2}],
-        remappings=[('/control/nav_cmd_vel', '/cmd_vel_chassis')],
+        executable='nav_cmd_relay',
+        name='nav_cmd_relay',
+        output='screen',
+        condition=IfCondition(navigation_condition),
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'mode', default_value='mapping',
+            description=' | '.join(ALLOWED_SIM_MODES)),
         DeclareLaunchArgument(
             'world', default_value='rmuc_2026',
             description=' | '.join(ALLOWED_WORLDS)),
@@ -136,17 +298,44 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'use_sim_time', default_value='true',
             description='gazebo sim clock is the only clock in sim mode'),
+        DeclareLaunchArgument(
+            'relocalization', default_value='none',
+            description=' | '.join(ALLOWED_SIM_RELOCALIZATION) +
+            ' (navigation mode only)'),
+        DeclareLaunchArgument(
+            'prior_map', default_value='',
+            description='prior PCD for small_gicp; required when '
+            'relocalization:=small_gicp'),
+        DeclareLaunchArgument(
+            'acados_lib_dir',
+            default_value=os.path.join(
+                os.environ.get('ACADOS_SOURCE_DIR', '/home/ben/acados'),
+                'lib'),
+            description='acados lib dir for hero_mpc_controller '
+            '(libhpipm/libacados), navigation mode only'),
+        OpaqueFunction(function=validate_sim_args),
         gz_sim_include,
-        super_lio_include,
-        small_point_lio_include,
+        super_lio_timer,
+        small_point_lio_timer,
         test_command_source,
+        map_odom_identity,
+        small_gicp_reloc,
+        acados_lib_env,
+        navigation_include,
+        nav_cmd_relay,
         LogInfo(
             msg='Sentry27 sim bringup: gz sim + backend + synthetic command '
                 'drive',
             condition=IfCondition(
                 PythonExpression([
-                    "'", backend, "' in ['super_lio', 'small_point_lio']"
+                    "'", mode, "' == 'mapping' and '", backend,
+                    "' in ['super_lio', 'small_point_lio']"
                 ])
             ),
+        ),
+        LogInfo(
+            msg='Sentry27 sim bringup: gz sim + backend + nav2 + dog_map; '
+                'send goals from RViz (Nav2 Goal)',
+            condition=IfCondition(navigation_condition),
         ),
     ])
