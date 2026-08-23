@@ -20,20 +20,30 @@ OccMap::OccMap(double heighter_than_ground_threshold,
       resolution_z(resolution_z),
       frame_save_(frame_save),
       pgm_yaml_path(pgm_yaml_path) {
-    YAML::Node config = YAML::LoadFile(pgm_yaml_path);
-    cloud_at_map_origin = yaml_get_value<std::vector<double>>(config, "origin");
-    resolution = yaml_get_value<double>(config, "resolution");
-
     std::string pgm_path;
-    int index = pgm_yaml_path.find_last_of("/");
-    pgm_path = pgm_yaml_path.substr(0, index + 1) +
-               yaml_get_value<std::string>(config, "image");
-    cv::Mat map_img = cv::imread(pgm_path, cv::IMREAD_UNCHANGED);
-    if (!map_img.empty()) {
+    // map_yaml_path is empty = live-occupancy-only mode (no PGM overlay);
+    // YAML::LoadFile("") would abort the node.
+    if (pgm_yaml_path.empty()) {
+      resolution = 0.05;
+      cloud_at_map_origin = {0.0, 0.0, 0.0};
+      std::cout << " -- [DOG_MAP] no static PGM overlay (map_yaml_path is "
+                   "empty); live occupancy only."
+                << std::endl;
+    } else {
+      YAML::Node config = YAML::LoadFile(pgm_yaml_path);
+      cloud_at_map_origin = yaml_get_value<std::vector<double>>(config, "origin");
+      resolution = yaml_get_value<double>(config, "resolution");
+
+      int index = pgm_yaml_path.find_last_of("/");
+      pgm_path = pgm_yaml_path.substr(0, index + 1) +
+                 yaml_get_value<std::string>(config, "image");
+      cv::Mat map_img = cv::imread(pgm_path, cv::IMREAD_UNCHANGED);
+      if (!map_img.empty()) {
         std::cout << " -- [DOG_MAP] Map loaded: size_x="
                   << map_img.cols * resolution
                   << ", size_y=" << map_img.rows * resolution << std::endl;
         InitMap(map_img);
+      }
     }
 /*************fix map init */
 #ifdef FIX_MAP
