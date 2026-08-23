@@ -65,14 +65,49 @@ ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
 
 ### 1.3 仿真（sim）
 
+命令式快速启动（每次启动前先 `./scripts/kill_sim.sh` 清残留）：
+
 ```bash
-ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
-  mode:=sim world:=rmuc_2026 headless:=true
-# 或 ./scripts/run_sim.sh
+# 建图模式（默认）：机器人自动绕圈跑图
+./scripts/kill_sim.sh
+ros2 launch hero2025_nav_bringup sim_launch.py
+
+# 导航模式：nav2 + dog_map 全栈（真实 MPC + MINCO），RViz 里 Nav2 Goal 点目标
+./scripts/kill_sim.sh
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation
+
+# RViz（另开终端，建图/导航都适用）
+ros2 launch hero2025_nav_bringup rviz_launch.py
+
+# 可选参数
+#   headless:=true              无 GUI 只跑 gz server
+#   world:=rmuc_2024            换场地（默认 rmuc_2026）
+#   backend:=small_point_lio    换 LIO 后端（默认 super_lio）
+#   relocalization:=small_gicp prior_map:=<PCD路径>
+#                               导航模式叠加 small_gicp 重定位，
+#                               仓库内置先验图 navigation/hero2025_nav_bringup/maps/RMUC.pcd
+```
+
+建图完成后保存先验 PCD：
+
+```bash
+ros2 service call /localization/save_map std_srvs/srv/Trigger {}
+# PCD 落在 navigation/super_lio/super_lio/map/
 ```
 
 零物理串口（传 `device_path` 即报错拒绝）。需要 Gazebo 资产
 （`gz_livox_simulation` + `pb_rm_simulation`）。
+
+**仿真注意事项**：
+
+- **每次启动前先清残留**：`./scripts/kill_sim.sh`。关 Gazebo 窗口 ≠
+  退出仿真（gz server + 全套节点还在后台），残留实例会让下一轮
+  “机器人乱飞 / 看不到车”。正确退出 = launch 终端 `Ctrl+C`。
+- **LIO 延迟 10 s 启动**：冷启动期 CPU/仿真时钟抖动窗口内初始化的
+  LIO 会不可逆发散（odom 爆表），`sim_launch.py` 已内置延迟，属
+  正常设计，不是卡死。
+- **发散识别**：日志出现 `Robot is out of bounds` 或 RViz 里机器人
+  瞬移到几百米外 = LIO 发散，重启（kill_sim.sh + 重 launch），别硬跑。
 
 ## 2. 六模式矩阵（modes_launch.py 底层）
 
@@ -169,6 +204,9 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | `relocalization` | none / small_gicp / shinji / auto | none | integrated 实车路径 |
 | `prior_map` | 路径 | 空 | 重定位必需 |
 | `world` / `headless` | rmuc_2026 等 / true,false | rmuc_2026 / true | sim 场地与无 GUI |
+
+`sim_launch.py` 的 `mode`（mapping/navigation）、`relocalization`、
+`prior_map`、`backend` 参数见 §1.3 的注释。
 
 底层 `modes_launch.py`：
 
