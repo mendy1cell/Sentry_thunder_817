@@ -9,6 +9,13 @@ from launch_ros.actions import LoadComposableNodes, Node
 from launch_ros.descriptions import ComposableNode, ParameterFile
 from nav2_common.launch import RewrittenYaml
 
+# The workspace carries its own BehaviorTree.CPP build (decision/BehaviorTree.CPP)
+# which shadows the system library via LD_LIBRARY_PATH; nav2's BT node plugins
+# are compiled against the system one and abort with SIGFPE inside
+# BehaviorTreeFactory::registerFromPlugin when mixed. bt_navigator must resolve
+# the system library first.
+ROS_DISTRO_LIB = f"/opt/ros/{os.environ.get('ROS_DISTRO', 'jazzy')}/lib"
+
 
 def generate_launch_description():
     # Get the launch directory
@@ -185,6 +192,9 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=["--ros-args", "--log-level", log_level],
+                additional_env={
+                    "LD_LIBRARY_PATH": ROS_DISTRO_LIB + ":" + os.environ.get("LD_LIBRARY_PATH", "")
+                },
                 # Inert cmd_vel remap removed: bt_navigator neither publishes nor
                 # subscribes cmd_vel directly; only velocity_smoother targets
                 # /control/nav_cmd_vel.
