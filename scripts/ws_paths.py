@@ -137,7 +137,7 @@ def _first_existing(
     )
 
 
-def bringup_launch_file(filename: str, installs: Sequence[Path] = ()) -> Path:
+def hero_launch_file(filename: str, installs: Sequence[Path] = ()) -> Path:
     """Path of a ``hero2025_nav_bringup`` launch file (see module docstring)."""
     override = os.environ.get(ENV_BRINGUP_LAUNCH_DIR)
     if override:

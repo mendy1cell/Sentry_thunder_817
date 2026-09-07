@@ -1,17 +1,22 @@
-"""Task 21 contract test: every missing HERO bringup launch include is recorded.
+"""Contract test: every launch include joined inside the bringup launch dir exists.
 
-``bringup_launch.py`` includes ``slam_launch.py`` and ``localization_launch.py``
-from the package launch directory, but neither file exists in this worktree.
-Until Task 16 replaces the localization chain, the absent files are a known
-defect that must stay explicitly recorded in
+Every ``*.py`` launch file under ``navigation/hero2025_nav_bringup/launch/`` is
+parsed with the stdlib ``ast`` module (no ROS, no launch execution). The scan
+discovers ``<name>_launch.py`` / ``<name>.launch.py`` literals used as
+arguments of ``os.path.join``-style ``.join(...)`` calls — the structural
+pattern a same-package include uses (``os.path.join(bringup_pkg, 'launch',
+'navigation_launch.py')``). Cross-package includes built with
+``PathJoinSubstitution([FindPackageShare(...), ...])`` are intentionally out of
+scope: their files live in other packages and are resolved by the launcher.
+
+Any discovered include whose file is absent from the launch directory is a
+dangling reference and must be recorded in
 ``navigation/hero2025_nav_bringup/config/known_launch_dependencies.json`` so a
 silently re-introduced dangling include cannot slip through, and so the record
-cannot go stale (claiming a missing file that now exists).
-
-The test parses ``bringup_launch.py`` with the stdlib ``ast`` module (no ROS,
-no launch execution), discovers referenced ``*.launch.py`` literals
-structurally from ``os.path.join(<launch_dir>, ...)`` calls, and requires the
-set of missing files to match the recorded known-missing set exactly.
+cannot go stale (claiming a missing file that now exists). The legacy
+top-level entry that owned the original known-missing set (slam/localization
+includes) was deleted in nav-stack-repair task 18; the record is now empty and
+must stay exactly equal to the discovered missing set.
 
 Standard-library only: no ROS, no colcon, no third-party imports.
 """
@@ -27,14 +32,9 @@ from typing import TypedDict
 from scripts.ws_paths import repo_root
 
 _REPO_ROOT = repo_root()
-_BRINGUP_LAUNCH = (
-    _REPO_ROOT
-    / "navigation"
-    / "hero2025_nav_bringup"
-    / "launch"
-    / "bringup_launch.py"
+_LAUNCH_DIR = (
+    _REPO_ROOT / "navigation" / "hero2025_nav_bringup" / "launch"
 )
-_LAUNCH_DIR = _BRINGUP_LAUNCH.parent
 _RECORD = (
     _REPO_ROOT
     / "navigation"
@@ -45,7 +45,6 @@ _RECORD = (
 
 _SCHEMA_VERSION = 1
 _EXPECTED_STATUS = "known_missing"
-_EXPECTED_OWNER = "Task 16"
 
 
 class _RecordEntry(TypedDict):
@@ -61,50 +60,56 @@ class _Record(TypedDict):
     known_missing: list[_RecordEntry]
 
 
-def _launch_dir_variable(tree: ast.AST) -> str | None:
-    """Name assigned ``os.path.join(<dir>, "launch")`` inside the module."""
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target, value = node.targets[0], node.value
-        if not isinstance(target, ast.Name) or not isinstance(value, ast.Call):
-            continue
-        func = value.func
-        if not isinstance(func, ast.Attribute) or func.attr != "join":
-            continue
-        if (
-            len(value.args) == 2
-            and isinstance(value.args[1], ast.Constant)
-            and value.args[1].value == "launch"
-        ):
-            return target.id
-    return None
+def _launch_sources() -> list[Path]:
+    """Every python launch file in the bringup launch directory."""
+    return sorted(path for path in _LAUNCH_DIR.glob("*.py") if path.is_file())
 
 
-def _referenced_launch_files(bringup_path: Path) -> set[str]:
-    """Basenames of ``*.launch.py`` literals joined onto the launch dir."""
-    tree = ast.parse(bringup_path.read_text(encoding="utf-8"), filename=str(bringup_path))
-    launch_dir_var = _launch_dir_variable(tree)
-    if launch_dir_var is None:
-        raise AssertionError(
-            f"{bringup_path.name} must assign a launch directory via "
-            "os.path.join(<dir>, 'launch')"
-        )
+def _is_same_package_join(node: ast.Call) -> bool:
+    """True when the join's base resolves inside the bringup package.
+
+    ``os.path.join(bringup_pkg, 'launch', '<file>')`` (plain variable base)
+    resolves inside the bringup package, so the file must exist in the local
+    launch directory. ``os.path.join(get_package_share_directory('<other>'),
+    'launch', '<file>')`` resolves inside ``<other>`` and is out of scope.
+    """
+    base = node.args[0] if node.args else None
+    if isinstance(base, ast.Name):
+        return True
+    if (
+        isinstance(base, ast.Call)
+        and isinstance(base.func, ast.Name)
+        and base.func.id == "get_package_share_directory"
+    ):
+        package = base.args[0] if base.args else None
+        if isinstance(package, ast.Constant) and isinstance(package.value, str):
+            return package.value == "hero2025_nav_bringup"
+        return True  # non-literal package: cannot tell, keep in scope
+    return False
+
+
+def _referenced_launch_files(source: Path) -> set[str]:
+    """Basenames of ``*launch.py`` literals inside ``.join(...)`` calls.
+
+    Restricted to ``ast.Attribute`` calls named ``join`` (the ``os.path.join``
+    shape) whose base resolves inside the bringup package.
+    ``PathJoinSubstitution([...])`` is an ``ast.Name`` call and is skipped:
+    those includes point at other packages.
+    """
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
     referenced: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
-        if node.func.attr != "join" or len(node.args) != 2:
+        if node.func.attr != "join" or not _is_same_package_join(node):
             continue
-        base, name = node.args
-        if (
-            isinstance(base, ast.Name)
-            and base.id == launch_dir_var
-            and isinstance(name, ast.Constant)
-            and isinstance(name.value, str)
-            and name.value.endswith("_launch.py")
-        ):
-            referenced.add(name.value)
+        for argument in node.args:
+            if (
+                isinstance(argument, ast.Constant)
+                and isinstance(argument.value, str)
+                and (argument.value.endswith("_launch.py") or argument.value.endswith(".launch.py"))
+            ):
+                referenced.add(argument.value)
     return referenced
 
 
@@ -124,27 +129,15 @@ def _expected_path(basename: str) -> str:
 
 
 class KnownLaunchDependenciesTests(unittest.TestCase):
-    """Every missing bringup launch include must be recorded for Task 16."""
+    """Every dangling bringup launch include must be recorded."""
 
-    def test_bringup_launch_parses_as_python_syntax(self) -> None:
-        # Given / When: the source parses under the stdlib ast module
+    def test_every_launch_source_parses_as_python_syntax(self) -> None:
+        # Given / When: each launch file parses under the stdlib ast module
         # Then: no SyntaxError; the structural discovery below is meaningful
-        _referenced_launch_files(_BRINGUP_LAUNCH)
-
-    def test_referenced_launch_files_are_actually_missing(self) -> None:
-        referenced = _referenced_launch_files(_BRINGUP_LAUNCH)
-        self.assertGreaterEqual(
-            len(referenced),
-            3,
-            "bringup must reference at least the slam, localization, and "
-            f"navigation launch files; discovered {sorted(referenced)}",
-        )
-        for basename in referenced:
-            if basename in ("slam_launch.py", "localization_launch.py"):
-                self.assertFalse(
-                    (_LAUNCH_DIR / basename).is_file(),
-                    f"{basename} is recorded as missing but the file exists",
-                )
+        sources = _launch_sources()
+        self.assertGreater(len(sources), 0, "launch directory unexpectedly empty")
+        for source in sources:
+            _referenced_launch_files(source)
 
     def test_record_json_is_well_formed(self) -> None:
         # Given: the record file exists and is valid JSON
@@ -152,19 +145,18 @@ class KnownLaunchDependenciesTests(unittest.TestCase):
         record = _load_record(_RECORD)
         self.assertEqual(record["schema_version"], _SCHEMA_VERSION)
 
-    def test_every_missing_include_is_recorded_with_owner(self) -> None:
+    def test_every_missing_include_is_recorded(self) -> None:
         # Given: the AST-discovered set of referenced launch files
-        referenced = _referenced_launch_files(_BRINGUP_LAUNCH)
-        missing = sorted(
-            basename
-            for basename in referenced
-            if not (_LAUNCH_DIR / basename).is_file()
-        )
+        missing: set[str] = set()
+        for source in _launch_sources():
+            for basename in _referenced_launch_files(source):
+                if not (_LAUNCH_DIR / basename).is_file():
+                    missing.add(basename)
         record = _load_record(_RECORD)
         recorded = {entry["path"] for entry in _record_entries(record)}
 
         # Then: each missing include has an exact-path record entry
-        for basename in missing:
+        for basename in sorted(missing):
             expected = _expected_path(basename)
             self.assertIn(
                 expected,
@@ -177,7 +169,6 @@ class KnownLaunchDependenciesTests(unittest.TestCase):
             self.assertEqual(len(entries), 1, f"duplicate record entries for {expected}")
             entry = entries[0]
             self.assertEqual(entry["status"], _EXPECTED_STATUS, expected)
-            self.assertEqual(entry["owner"], _EXPECTED_OWNER, expected)
             self.assertTrue(entry["rationale"].strip(), f"missing rationale for {expected}")
             self.assertTrue(
                 entry["removal_criterion"].strip(),
@@ -186,12 +177,11 @@ class KnownLaunchDependenciesTests(unittest.TestCase):
 
     def test_no_unrecorded_missing_include(self) -> None:
         # Given: missing files from AST discovery and the record
-        referenced = _referenced_launch_files(_BRINGUP_LAUNCH)
-        missing = sorted(
-            basename
-            for basename in referenced
-            if not (_LAUNCH_DIR / basename).is_file()
-        )
+        missing: set[str] = set()
+        for source in _launch_sources():
+            for basename in _referenced_launch_files(source):
+                if not (_LAUNCH_DIR / basename).is_file():
+                    missing.add(basename)
         record = _load_record(_RECORD)
         recorded = {entry["path"] for entry in _record_entries(record)}
         expected_missing = {_expected_path(basename) for basename in missing}
@@ -219,7 +209,9 @@ class KnownLaunchDependenciesTests(unittest.TestCase):
 
     def test_no_record_entry_for_unreferenced_file(self) -> None:
         # Given: the AST-discovered set of referenced launch files
-        referenced = _referenced_launch_files(_BRINGUP_LAUNCH)
+        referenced: set[str] = set()
+        for source in _launch_sources():
+            referenced |= _referenced_launch_files(source)
         record = _load_record(_RECORD)
         # Then: every recorded known_missing entry is actually referenced
         # (guards against a vacuous discovery silently passing)
@@ -230,8 +222,8 @@ class KnownLaunchDependenciesTests(unittest.TestCase):
             self.assertIn(
                 basename,
                 referenced,
-                f"record entry {entry['path']} is not referenced by "
-                f"{_BRINGUP_LAUNCH.name}",
+                f"record entry {entry['path']} is not referenced by any "
+                "launch file in the bringup launch directory",
             )
 
     def test_record_has_no_duplicate_entries(self) -> None:

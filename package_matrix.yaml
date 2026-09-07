@@ -384,7 +384,7 @@ packages:
     status: required
     owner: navigation-and-tf
     build_probe: {result: success, wall_time_seconds: 0.48}
-    notes: Map server referenced by hero2025_nav_bringup bringup_launch.py.
+    notes: Map server referenced by hero2025_nav_bringup navigation_launch.py.
 
   - name: fake_vel_transform
     source_path: navigation/fake_vel_transform

@@ -37,11 +37,11 @@ except ModuleNotFoundError:
         ["bash", "-c", "source /opt/ros/jazzy/setup.bash && exec python3 \"$0\" \"$@\"", *sys.argv],
     )
 
-from ws_paths import WorkspacePathError, bringup_launch_file, install_root
+from ws_paths import WorkspacePathError, hero_launch_file, install_root
 
 try:
     INSTALLS = [install_root("SENTRY_MATRIX_INSTALL")]
-    LAUNCH = str(bringup_launch_file("modes_launch.py", INSTALLS))
+    LAUNCH = str(hero_launch_file("modes_launch.py", INSTALLS))
     SOURCE = ["source", "/opt/ros/jazzy/setup.bash"]
     for install in INSTALLS:
         SOURCE += ["&&", "source", f"{install}/setup.bash"]

@@ -27,7 +27,7 @@ from scripts.ws_paths import (
     ENV_WS_INSTALL,
     ENV_WS_ROOT,
     WorkspacePathError,
-    bringup_launch_file,
+    hero_launch_file,
     contracts_dir,
     install_root,
     repo_root,
@@ -122,7 +122,7 @@ class InstallRootTests(unittest.TestCase):
 class BringupLaunchFileTests(unittest.TestCase):
     def test_prefers_source_tree_when_present(self) -> None:
         with mock.patch.dict(os.environ, scrubbed_environment(), clear=True):
-            resolved = bringup_launch_file("modes_launch.py")
+            resolved = hero_launch_file("modes_launch.py")
             self.assertEqual(
                 resolved,
                 DEFAULT_ROOT
@@ -140,7 +140,7 @@ class BringupLaunchFileTests(unittest.TestCase):
                 clear=True,
             ):
                 with self.assertRaises(WorkspacePathError) as raised:
-                    bringup_launch_file("modes_launch.py")
+                    hero_launch_file("modes_launch.py")
                 message = str(raised.exception)
                 self.assertIn(ENV_BRINGUP_LAUNCH_DIR, message)
                 self.assertIn(str(Path(empty_dir, "modes_launch.py")), message)
@@ -148,7 +148,7 @@ class BringupLaunchFileTests(unittest.TestCase):
     def test_not_found_lists_candidates_and_override(self) -> None:
         with mock.patch.dict(os.environ, scrubbed_environment(), clear=True):
             with self.assertRaises(WorkspacePathError) as raised:
-                bringup_launch_file("definitely_not_a_launch_file.py")
+                hero_launch_file("definitely_not_a_launch_file.py")
             message = str(raised.exception)
             self.assertIn(ENV_BRINGUP_LAUNCH_DIR, message)
             self.assertIn("hero2025_nav_bringup", message)
@@ -168,7 +168,7 @@ class BringupLaunchFileTests(unittest.TestCase):
             with mock.patch.dict(os.environ, scrubbed_environment(), clear=True):
                 with mock.patch("scripts.ws_paths.repo_root", return_value=Path(empty_root)):
                     self.assertEqual(
-                        bringup_launch_file("modes_launch.py", [Path(install)]), share
+                        hero_launch_file("modes_launch.py", [Path(install)]), share
                     )
 
 

@@ -106,29 +106,36 @@ def generate_launch_description():
         "log_level", default_value="info", description="log level"
     )
 
-    start_terrain_analysis_cmd = Node(
-        package="terrain_analysis",
-        executable="terrainAnalysis",
-        name="terrain_analysis",
-        output="screen",
-        respawn=use_respawn,
-        respawn_delay=2.0,
-        arguments=["--ros-args", "--log-level", log_level],
-        parameters=[configured_params],
+    declare_world_cmd = DeclareLaunchArgument(
+        "world",
+        default_value="",
+        description="Sim world name. Non-empty selects the per-world prior-map "
+                    "lookup (sim); empty uses the fixed RMUC prior (real car).",
     )
 
-    start_terrain_analysis_ext_cmd = Node(
-        package="terrain_analysis_ext",
-        executable="terrainAnalysisExt",
-        name="terrain_analysis_ext",
-        output="screen",
-        respawn=use_respawn,
-        respawn_delay=2.0,
-        arguments=["--ros-args", "--log-level", log_level],
-        parameters=[configured_params],
+    declare_map_yaml_path_cmd = DeclareLaunchArgument(
+        "map_yaml_path",
+        default_value=rmuc_map_path,
+        description="Prior-map yaml for dog_map (real-car default: "
+                    "maps/RMUC.yaml).",
     )
-    
-    dog_map_node=Node(
+
+    declare_use_map_server_cmd = DeclareLaunchArgument(
+        "use_map_server",
+        default_value="false",
+        description="Launch the nav2 map_server node (real-car prior map). "
+                    "Must stay false in sim: the sim params variant carries "
+                    "an empty map_server.yaml_filename that would make an "
+                    "unconditional map_server fail to configure.",
+    )
+
+    resolved_map_yaml_path = PythonExpression([
+        "'", rmuc_map_path, "' if '", world,
+        "'.lower().startswith('rmuc') else ('' if '", world,
+        "'.lower().startswith('rmul') else '", map_yaml_path, "')",
+    ])
+
+    dog_map_node = Node(
         package="dog_map",
         executable="dog_map_node",
         name="dog_map_node",
@@ -323,11 +330,13 @@ def generate_launch_description():
     ld.add_action(declare_container_name_cmd)
     ld.add_action(declare_use_respawn_cmd)
     ld.add_action(declare_log_level_cmd)
+    ld.add_action(declare_world_cmd)
+    ld.add_action(declare_map_yaml_path_cmd)
+    ld.add_action(declare_use_map_server_cmd)
     ld.add_action(dog_map_node)
     # Add the actions to launch all of the navigation nodes
-    # ld.add_action(start_terrain_analysis_cmd)
-    # ld.add_action(start_terrain_analysis_ext_cmd)
     ld.add_action(load_nodes)
     ld.add_action(load_composable_nodes)
+    ld.add_action(load_map_server_composable)
 
     return ld

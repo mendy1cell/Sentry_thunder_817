@@ -18,12 +18,12 @@ import subprocess
 import sys
 import time
 
-from ws_paths import WorkspacePathError, bringup_launch_file, install_root
+from ws_paths import WorkspacePathError, hero_launch_file, install_root
 
 try:
     SUPER_INSTALL = install_root("SENTRY_SUPER_LIO_INSTALL")
     SPL_INSTALL = install_root("SENTRY_SMALL_POINT_LIO_INSTALL")
-    LAUNCH = str(bringup_launch_file(
+    LAUNCH = str(hero_launch_file(
         "lio_bringup.launch.py", [SUPER_INSTALL, SPL_INSTALL]))
     SOURCE = [
         "source", "/opt/ros/jazzy/setup.bash", "&&",

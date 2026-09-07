@@ -24,12 +24,12 @@ import sys
 import tempfile
 import time
 
-from ws_paths import WorkspacePathError, bringup_launch_file, install_root
+from ws_paths import WorkspacePathError, hero_launch_file, install_root
 
 
 def _resolve_paths() -> tuple[str, list[str]]:
     installs = [install_root("SENTRY_MATRIX_INSTALL")]
-    launch = str(bringup_launch_file("modes_launch.py", installs))
+    launch = str(hero_launch_file("modes_launch.py", installs))
     source = ["source", "/opt/ros/jazzy/setup.bash"]
     for install in installs:
         source += ["&&", "source", f"{install}/setup.bash"]
