@@ -104,7 +104,7 @@ install(FILES minco_smoother_plugin.xml
 
 # 测试
 if(BUILD_TESTING)
-  # 本包含上游移植的 gcopter/lbfgs 头文件（ZJU-FAST-Lab 风格 + 自带 MIT
+  # 本包含上游移植的 gcopter 头文件（ZJU-FAST-Lab 风格 + 自带 MIT
   # 版权头）与仓库既有 4 空格代码风格，default ROS 风格 linter（uncrustify/
   # cpplint/copyright）在这些文件上从未通过且无法在不改写上游代码的前提
   # 下通过——沿用 pb_nav2_plugins 的 AMENT_LINT_AUTO_EXCLUDE 先例排除，
