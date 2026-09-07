@@ -168,6 +168,12 @@ void MincoSmoother::loadParameters() {
         node, plugin_name_ + ".projection_search_resolution",
         rclcpp::ParameterValue(0.02));
 
+    // 轨迹有效期（热启动投影的使用窗口，smooth() 中实际使用；此前从未
+    // 声明，yaml 配置会被静默吞掉——nav-stack-repair Todo 10 补齐）
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".trajectory_validity_duration",
+        rclcpp::ParameterValue(2.0));
+
     // 两阶段优化参数
     declare_parameter_if_not_declared(node,
                                       plugin_name_ + ".stage1_weight_smooth",
@@ -235,6 +241,10 @@ void MincoSmoother::loadParameters() {
                         params_.trajectory_continuity_threshold);
     node->get_parameter(plugin_name_ + ".projection_search_resolution",
                         params_.projection_search_resolution);
+
+    // 读取轨迹有效期参数
+    node->get_parameter(plugin_name_ + ".trajectory_validity_duration",
+                        params_.trajectory_validity_duration);
 
     // 读取两阶段优化参数
     node->get_parameter(plugin_name_ + ".stage1_weight_smooth",
@@ -318,11 +328,31 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
                            const rclcpp::Duration &max_time) {
     steady_clock::time_point start_time = steady_clock::now();
 
+    // ====================================================================
+    // smooth() 分路径返回策略（nav-stack-repair Todo 10，Metis C4）：
+    //   [弃权 → return true + 原路径不动] 输入本身无平滑价值的良性场景
+    //     （<2 poses / 重采样后路点不足 min_waypoints）。nav2 语义下这是
+    //     合法的"平滑器弃权"。若误返回 false，BT 中 SmoothPath 位于
+    //     RecoveryNode + ClearEntireCostmap 之下（见
+    //     navigate_to_pose_w_replanning_and_recovery.xml），会把良性场景
+    //     推入 ClearEntireCostmap + NavigateRecovery 的恢复风暴循环。
+    //   [真实失败 → return false] 求解/处理环节的实质性失败
+    //     （processPath 失败 / stage1 优化失败 / stage2 优化失败 /
+    //     超时 / 异常）。此时不发布轨迹、不缓存轨迹、不改写 path，让 BT
+    //     走恢复分支重新规划。MPC 侧已有兜底：hero_mpc_controller 的
+    //     computeVelocityCommands 在轨迹年龄超时后输出零速度，机器人
+    //     减速停止，不会沿陈旧轨迹继续冲行。
+    // ====================================================================
+
     // 检查路径有效性
-    if (path.poses.size() < 2) {
+    // [弃权] 少于 2 个 pose 无法构成哪怕一段轨迹——输入不可平滑的良性
+    // 场景，返回 true 并保持原路径不动。
+    if (!isPathSmoothable(path, 2)) {
         RCLCPP_WARN(logger_,
-                    "Path too short for smoothing, need at least 2 poses");
-        return true;  // 路径太短，直接返回
+                    "Path too short for smoothing (%zu poses, need >= 2): "
+                    "smoother abstains and keeps the original path",
+                    path.poses.size());
+        return true;
     }
 
     RCLCPP_DEBUG(logger_, "Smoothing path with %zu poses", path.poses.size());
@@ -404,8 +434,14 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         PathProcessingResult processed = processPath(path, head_vel, head_pos);
 
         if (!processed.success) {
-            RCLCPP_WARN(logger_, "路径预处理失败，返回原始路径");
-            return true;
+            // [真实失败] 梯形速度规划/时间重采样失败意味着无法为该路径
+            // 生成任何时间参数化——不是弃权场景。返回 false 让 BT 走恢复
+            // 分支重新规划。MPC 侧兜底：轨迹年龄超时后零输出（见函数头
+            // 注释），不会跟踪陈旧轨迹。
+            RCLCPP_WARN(logger_,
+                        "Path preprocessing (trapezoidal velocity + time "
+                        "resampling) failed: reporting failure to nav2");
+            return false;
         }
 
         Eigen::Matrix2Xd waypoints = processed.waypoints;
@@ -413,8 +449,13 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         int numWaypoints = waypoints.cols();
 
         if (numWaypoints < params_.min_waypoints) {
-            RCLCPP_DEBUG(logger_, "路点数不足 (%d < %d)，返回原始路径",
-                         numWaypoints, params_.min_waypoints);
+            // [弃权] 重采样后路点不足 min_waypoints：路径太短，没有平滑
+            // 价值。返回 true + 原路径不动，避免良性场景触发 BT 恢复风暴
+            // （依据见函数头注释）。
+            RCLCPP_WARN(logger_,
+                        "Too few waypoints after resampling (%d < %d): "
+                        "smoother abstains and keeps the original path",
+                        numWaypoints, params_.min_waypoints);
             return true;
         }
 
@@ -511,26 +552,32 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
                 stage1_optimizer_->optimize(innerPoints, initialTimes);
 
             if (!stage1_success) {
+                // [真实失败] MincoOptimizer::optimize 仅在 L-BFGS 真实失败
+                // （NaN 代价/梯度、非法参数、线搜索塌缩等，见其返回码
+                // 分类注释）时返回 false——迭代/线搜索预算耗尽不算失败。
+                // stage1 是 stage2 的初值来源：初值可疑时继续 stage2 只会
+                // 把病态解发布出去。与 stage2 失败同样返回 false，保持
+                // 两条优化路径的调用方检查逻辑一致。
                 RCLCPP_WARN(logger_,
-                            "Stage 1 optimization failed, using initial "
-                            "points for stage 2");
-            } else {
-                // 使用第一阶段的优化结果作为第二阶段的初值
-                innerPoints = stage1_optimizer_->getOptimizedPoints();
-                initialTimes = stage1_optimizer_->getOptimizedTimes();
+                            "Stage 1 (shape) optimization failed: reporting "
+                            "failure to nav2");
+                return false;
+            }
 
-                // RCLCPP_INFO(logger_,
-                //             "Stage 1 (Shape) 完成: pieces=%d, total_T=%.2f
-                //             s", pieceNum, initialTimes.sum());
+            // 使用第一阶段的优化结果作为第二阶段的初值
+            innerPoints = stage1_optimizer_->getOptimizedPoints();
+            initialTimes = stage1_optimizer_->getOptimizedTimes();
 
-                // 发布第一阶段轨迹可视化
-                if (params_.publish_trajectory && stage1_trajectory_pub_) {
-                    Trajectory<5, 2> stage1Traj;
-                    stage1_optimizer_->getTrajectory(stage1Traj);
-                    auto stage1_path =
-                        trajectoryToPath(stage1Traj, path.header);
-                    stage1_trajectory_pub_->publish(stage1_path);
-                }
+            // RCLCPP_INFO(logger_,
+            //             "Stage 1 (Shape) 完成: pieces=%d, total_T=%.2f
+            //             s", pieceNum, initialTimes.sum());
+
+            // 发布第一阶段轨迹可视化
+            if (params_.publish_trajectory && stage1_trajectory_pub_) {
+                Trajectory<5, 2> stage1Traj;
+                stage1_optimizer_->getTrajectory(stage1Traj);
+                auto stage1_path = trajectoryToPath(stage1Traj, path.header);
+                stage1_trajectory_pub_->publish(stage1_path);
             }
         }
 
@@ -573,10 +620,15 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             bool success = optimizer_->optimize(innerPoints, initialTimes);
 
             if (!success) {
+                // [真实失败] 最终阶段优化失败（L-BFGS 真实失败，语义同
+                // stage1 注释）：不发布轨迹、不缓存轨迹、不改写 path，
+                // 返回 false 让 BT 进入恢复分支重新规划。MPC 侧兜底：
+                // hero_mpc_controller 轨迹年龄超时后输出零速度，机器人
+                // 减速停止而非沿陈旧轨迹冲行（依据见函数头注释）。
                 RCLCPP_WARN(logger_,
-                            "Stage 2 optimization failed, returning "
-                            "original path");
-                return true;
+                            "Stage 2 (feasibility) optimization failed: "
+                            "reporting failure to nav2");
+                return false;
             }
         }
 
@@ -917,6 +969,8 @@ MincoSmoother::dynamicParametersCallback(
             params_.max_iterations = param.as_int();
         } else if (name == plugin_name_ + ".output_dt") {
             params_.output_dt = param.as_double();
+        } else if (name == plugin_name_ + ".trajectory_validity_duration") {
+            params_.trajectory_validity_duration = param.as_double();
         } else if (name == plugin_name_ + ".mean_time_lower_bound") {
             params_.mean_time_lower_bound = param.as_double();
         } else if (name == plugin_name_ + ".mean_time_upper_bound") {

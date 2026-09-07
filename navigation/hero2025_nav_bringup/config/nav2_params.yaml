@@ -265,6 +265,8 @@ smoother_server:
       resample_time_resolution: 0.65  # 重采样时间分辨率 (s)
       rotation_penalty_weight: 0.1    # 旋转惩罚权重
       dense_sample_resolution: 0.1    # 密集采样分辨率 (m)
+      # ========== 热启动参数 ==========
+      trajectory_validity_duration: 2.0  # 轨迹有效期 (s)，超时后弃用热启动投影
 
 behavior_server:
   ros__parameters:

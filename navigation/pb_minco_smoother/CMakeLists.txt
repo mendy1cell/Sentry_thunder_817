@@ -104,8 +104,43 @@ install(FILES minco_smoother_plugin.xml
 
 # 测试
 if(BUILD_TESTING)
+  # 本包含上游移植的 gcopter/lbfgs 头文件（ZJU-FAST-Lab 风格 + 自带 MIT
+  # 版权头）与仓库既有 4 空格代码风格，default ROS 风格 linter（uncrustify/
+  # cpplint/copyright）在这些文件上从未通过且无法在不改写上游代码的前提
+  # 下通过——沿用 pb_nav2_plugins 的 AMENT_LINT_AUTO_EXCLUDE 先例排除，
+  # 让 gtest 成为该包的有效质量门禁。
   find_package(ament_lint_auto REQUIRED)
+  list(APPEND AMENT_LINT_AUTO_EXCLUDE
+    ament_cmake_uncrustify
+    ament_cmake_flake8
+    ament_cmake_cpplint
+    ament_cmake_copyright
+  )
   ament_lint_auto_find_test_dependencies()
+
+  # isPathSmoothable 纯函数单测（nav-stack-repair Todo 10）
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_is_path_smoothable test/test_is_path_smoothable.cpp)
+  target_include_directories(test_is_path_smoothable PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    ${EIGEN3_INCLUDE_DIRS})
+  ament_target_dependencies(test_is_path_smoothable
+    rclcpp
+    rclcpp_lifecycle
+    nav2_core
+    nav2_costmap_2d
+    nav2_util
+    nav_msgs
+    geometry_msgs
+    std_msgs
+    sensor_msgs
+    tf2
+    tf2_ros
+    tf2_geometry_msgs
+    pluginlib
+    pb_nav2_plugins
+    interfaces
+  )
 endif()
 
 # 导出

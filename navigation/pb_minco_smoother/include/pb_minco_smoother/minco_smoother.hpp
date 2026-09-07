@@ -20,6 +20,7 @@
 
 #include <tf2_ros/buffer.h>
 
+#include <algorithm>
 #include <Eigen/Core>
 #include <memory>
 #include <nav2_core/smoother.hpp>
@@ -164,7 +165,7 @@ class MincoSmoother : public nav2_core::Smoother {
     void deactivate() override;
 
     /**
-     * @brief 平滑路径
+     * @brief 平滑路径（分路径返回策略，见 smooth() 内注释）
      *
      * @param path 输入/输出路径
      * @param max_time 最大允许时间
@@ -172,6 +173,23 @@ class MincoSmoother : public nav2_core::Smoother {
      */
     bool smooth(nav_msgs::msg::Path &path,
                 const rclcpp::Duration &max_time) override;
+
+    /**
+     * @brief 判断路径是否具备被平滑的基本条件（纯函数，无副作用）
+     *
+     * 判 false：空路径 / 单 pose / pose 数不足 min_waypoints。
+     * 构成一段轨迹至少需要 2 个 pose，因此 min_waypoints 按
+     * max(min_waypoints, 2) 参与判定，防止退化参数放宽下限。
+     *
+     * @param path 待检查路径
+     * @param min_waypoints 最少路点数要求
+     * @return true 表示路径可进入平滑流程
+     */
+    static bool isPathSmoothable(const nav_msgs::msg::Path &path,
+                                 int min_waypoints) {
+        return static_cast<int>(path.poses.size()) >=
+               std::max(min_waypoints, 2);
+    }
 
    protected:
     /**

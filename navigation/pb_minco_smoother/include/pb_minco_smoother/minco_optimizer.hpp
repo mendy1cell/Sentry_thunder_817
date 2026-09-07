@@ -240,11 +240,25 @@ class MincoOptimizer {
             lbfgs::lbfgsOptimize(x, finalCost, &MincoOptimizer::costFunction,
                                  nullptr, nullptr, this, params);
 
-        // 检查结果
-        if (ret < 0 && ret != lbfgs::LBFGSERR_MAXIMUMITERATION) {
-            std::cerr << "L-BFGS optimization failed: "
-                      << lbfgs::lbfgsStrerror(ret) << std::endl;
-            // return false;
+        // 检查结果：诚实失败传播（nav-stack-repair Todo 10）。
+        // 返回码语义（见 pb_minco_smoother/lbfgs.hpp）分三类：
+        //   1) ret >= 0（LBFGS_CONVERGENCE / LBFGS_STOP / LBFGS_CANCELED）
+        //      → 正常结束，成功；
+        //   2) 预算耗尽类：LBFGSERR_MAXIMUMITERATION（迭代上限，x 为当前
+        //      最优迭代点）、LBFGSERR_MAXIMUMLINESEARCH（线搜索次数上限，
+        //      主循环在 ls<0 时已回退 x=xp，x 为最后一个被接受的可行点）
+        //      → 解仍可用，按"尽力解"接受，不算失败；
+        //   3) 其余 ret < 0（INVALID_FUNCVAL=NaN/Inf 代价、
+        //      INCREASEGRADIENT=NaN/Inf 梯度、MINIMUMSTEP/WIDTHTOOSMALL=
+        //      线搜索塌缩、INVALID_*=参数非法等）→ 真实失败，必须返回
+        //      false；否则调用方（MincoSmoother::smooth 的 stage1/stage2）
+        //      会把病态 x 当优化结果发布出去。
+        if (ret < 0 && ret != lbfgs::LBFGSERR_MAXIMUMITERATION &&
+            ret != lbfgs::LBFGSERR_MAXIMUMLINESEARCH) {
+            std::cerr << "[MincoOptimizer::optimize] L-BFGS failed (ret=" << ret
+                      << "): " << lbfgs::lbfgsStrerror(ret)
+                      << " - rejecting solution" << std::endl;
+            return false;
         }
 
         // 提取最优解
