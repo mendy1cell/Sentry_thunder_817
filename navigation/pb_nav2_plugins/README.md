@@ -16,18 +16,18 @@
 
 #### 2.1.1 BackUpFreeSpace
 
-`BackUpFreeSpace` 插件是一个用于在机器人的导航过程中执行后退行为的插件，主要功能：
+`BackUpFreeSpace` 插件是一个用于在机器人的导航过程中脱离狭窄空间的插件，主要功能：
 
-1. **动态调整半径**：通过调整搜索的半径范围，机器人在限定的范围内找到足够的自由空间后退。
-2. **退回到自由空间**：机器人根据当前的代价图，找出最接近的自由空间并退回到该位置。
+1. **构建局部 ESDF**：通过 GetCostmap 服务获取代价图，并在其上构建局部 ESDF。
+2. **沿梯度逃离**：计算机器人当前位置的 ESDF 梯度作为逃离方向（指向最近自由空间），以平滑爬升的速度沿该方向运动；当 ESDF 距离达到安全阈值、行驶完目标请求的最大距离或超出时间限额时停止。
 
 **Parameters:**
 
-- `robot_radius`: 机器人半径，用于确定搜索自由空间时的范围（default：0.1 m）。
-- `max_radius`: 搜索自由空间时的最大半径范围（default：1.0 m）。
-- `service_name`: 获取代价图的服务名称（default："local_costmap/get_costmap"）。
-- `free_threshold`: 定义自由空间的阈值，即自由空间中足够数量的点才能视为有效（default：5）。
-- `visualize`: 是否启用可视化功能。启用后会在 RViz 中显示自由空间和目标位置（default：false）。
+- `global_frame`: 查询机器人位姿时的参考坐标系（default："map"）。
+- `service_name`: 获取代价图的 GetCostmap 服务名称（default："local_costmap/get_costmap"）。
+- `max_speed`: 逃离运动的最大线速度，单位 m/s（default：1.0）。
+- `safe_distance_threshold`: 认为机器人已处于自由空间的 ESDF 距离阈值，单位 m（default：0.1）。
+- `ramp_duration`: 速度从起始值线性爬升到 `max_speed` 的时长，单位 s（default：1.0）。
 
 **Example:**
 
@@ -60,11 +60,11 @@ ros__parameters:
    min_rotational_vel: 0.4
    rotational_acc_lim: 3.2
    # params for pb_nav2_behaviors/BackUpFreeSpace
-   robot_radius: 0.2
-   max_radius: 3.5
+   global_frame: map
    service_name: "global_costmap/get_costmap"
-   free_threshold: 5
-   visualize: True
+   max_speed: 1.0
+   safe_distance_threshold: 0.1
+   ramp_duration: 1.0
 ```
 
 ### 2.2 Layers
@@ -105,7 +105,6 @@ local_costmap:
         combination_method: 1
         mark_threshold: 0
         origin_z: 0.0
-        unknown_threshold: 5
         z_resolution: 0.05
         z_voxels: 16
         min_obstacle_height: 0.0

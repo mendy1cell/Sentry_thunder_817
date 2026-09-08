@@ -18,8 +18,6 @@
 
 #include "sensor_msgs/point_cloud2_iterator.hpp"
 
-#define VOXEL_BITS 16
-
 using nav2_costmap_2d::FREE_SPACE;
 using nav2_costmap_2d::LETHAL_OBSTACLE;
 using nav2_costmap_2d::NO_INFORMATION;
@@ -47,8 +45,6 @@ void IntensityVoxelLayer::onInitialize()
   min_obstacle_intensity_ = node->declare_parameter(name_ + ".min_obstacle_intensity", 0.1);
   max_obstacle_intensity_ = node->declare_parameter(name_ + ".max_obstacle_intensity", 2.0);
   z_resolution_ = node->declare_parameter(name_ + ".z_resolution", 0.05);
-  unknown_threshold_ =
-    node->declare_parameter(name_ + ".unknown_threshold", 15) + (VOXEL_BITS - size_z_);
   mark_threshold_ = node->declare_parameter(name_ + ".mark_threshold", 0);
   publish_voxel_ = node->declare_parameter(name_ + ".publish_voxel_map", false);
 

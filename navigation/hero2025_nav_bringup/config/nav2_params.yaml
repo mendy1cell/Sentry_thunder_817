@@ -297,8 +297,6 @@ behavior_server:
     rotational_acc_lim: 3.2
     # params for pb_nav2_behaviors/BackUpFreeSpace
     service_name: "global_costmap/get_costmap"
-    max_radius: 2.0
-    visualize: false
 
 waypoint_follower:
   ros__parameters:

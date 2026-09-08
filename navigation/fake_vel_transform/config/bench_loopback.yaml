@@ -2,6 +2,7 @@ fake_vel_transform:
   ros__parameters:
     map_frame: "map"
     base_frame: "base_link"
+    odometry_frame: "odom"
     max_linear: 1.0
     max_angular: 2.0
     command_timeout: 0.1

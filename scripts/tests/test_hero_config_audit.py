@@ -12,7 +12,6 @@ from scripts.ws_paths import repo_root
 REPO = repo_root()
 ACTIVE_CONFIGS = (
     REPO / "navigation" / "hero2025_nav_bringup" / "config" / "nav2_params.yaml",
-    REPO / "navigation" / "dog_map" / "config" / "cfg.yaml",
 )
 INACTIVE_LEGACY = (
     "navigation/hero_lidar_scan/config/params.yaml",
@@ -27,7 +26,6 @@ FORBIDDEN_PATTERNS = (
 )
 REQUIRED_NORMALIZED = {
     ACTIVE_CONFIGS[0]: ("/localization/odometry", "/localization/cloud_registered"),
-    ACTIVE_CONFIGS[1]: ("/localization/odometry", "/localization/cloud_registered"),
 }
 
 

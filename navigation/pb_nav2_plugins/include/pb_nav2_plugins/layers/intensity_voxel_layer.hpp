@@ -66,20 +66,8 @@ private:
   nav2_voxel_grid::VoxelGrid voxel_grid_;
   double z_resolution_, origin_z_;
   double min_obstacle_intensity_, max_obstacle_intensity_;
-  unsigned int unknown_threshold_, mark_threshold_, size_z_;
+  unsigned int mark_threshold_, size_z_;
   rclcpp::Clock::SharedPtr clock_;
-
-  inline bool worldToMap3DFloat(
-    double wx, double wy, double wz, double & mx, double & my, double & mz)
-  {
-    if (wx < origin_x_ || wy < origin_y_ || wz < origin_z_) {
-      return false;
-    }
-    mx = ((wx - origin_x_) / resolution_);
-    my = ((wy - origin_y_) / resolution_);
-    mz = ((wz - origin_z_) / z_resolution_);
-    return mx < size_x_ && my < size_y_ && mz < size_z_;
-  }
 
   inline bool worldToMap3D(
     double wx, double wy, double wz, unsigned int & mx, unsigned int & my, unsigned int & mz)
@@ -93,20 +81,6 @@ private:
     mz = static_cast<int>((wz - origin_z_) / z_resolution_);
 
     return mx < size_x_ && my < size_y_ && mz < size_z_;
-  }
-
-  inline void mapToWorld3D(
-    unsigned int mx, unsigned int my, unsigned int mz, double & wx, double & wy, double & wz)
-  {
-    // returns the center point of the cell
-    wx = origin_x_ + (mx + 0.5) * resolution_;
-    wy = origin_y_ + (my + 0.5) * resolution_;
-    wz = origin_z_ + (mz + 0.5) * z_resolution_;
-  }
-
-  inline double dist(double x0, double y0, double z0, double x1, double y1, double z1)
-  {
-    return sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0));
   }
 };
 
