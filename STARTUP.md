@@ -13,6 +13,9 @@ source /opt/ros/jazzy/setup.bash
 # - vendored behaviortree_cpp 覆盖系统包，必须 --allow-overriding；
 # - hero_mpc_controller 依赖 acados（装在 /home/ben/acados，v0.5.4），
 #   默认路径指向不存在的 <root>/src/third_party/acados，必须用 -D 覆盖。
+# - super_lio / small_point_lio 的 SENTRY_LIVOX_DRIVER 默认 ON（面向 MID360
+#   实车）；如需显式排除 livox 输入路径用 -DSENTRY_LIVOX_DRIVER=OFF，
+#   此时 LIVOX 类型 fail-closed 拒绝启动（ROSWrapper.cpp:332-337）。
 colcon build --symlink-install \
   --allow-overriding behaviortree_cpp \
   --cmake-args -DACADOS_INSTALL_DIR=/home/ben/acados
@@ -45,7 +48,18 @@ ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
 
 # 实车：需要完整通过验证的 profile（当前 BLOCKED，见 §2.4）
 ros2 launch hero2025_nav_bringup sentry_bringup.launch.py mode:=integrated
+
+# 实车全导航（整机 + nav2 导航栈 + 雷达驱动）：
+# nav2:=true 组装完整 nav2（navigation_launch + map_server + dog_map），
+# lidar_driver:=true 启动 livox 雷达驱动并 remap /sensors/*；
+# 两个开关默认都是 false（fail-closed，按需打开）。
+ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
+  mode:=integrated nav2:=true lidar_driver:=true
 ```
+
+> 该命令只代表"组装具备"(dry-run + 契约验证),**未实车验证**;首次
+> 上车的手动核验清单(点云时间字段 D1、/sensors remap、录包、lifecycle
+> 逐节点确认)见 `docs/deployment/nav_field_test_guide.md`。
 
 `integrated` 不带 `device_path` 时等价 `hardware_smoke` + `vision_targets:=true`
 + `decision:=true`：目标适配与决策层一并组成，且**必须先有通过验证的
@@ -203,6 +217,8 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | `device_path` | /dev/pts/N 或 /dev/ttyUSB0 | 空 | integrated→台架环回；vision_standalone 必需；sim 禁止 |
 | `relocalization` | none / small_gicp / shinji / auto | none | integrated 实车路径 |
 | `prior_map` | 路径 | 空 | 重定位必需 |
+| `nav2` | true / false | false | integrated 实车全导航（nav2 栈 + map_server + dog_map）；默认关保 fail-closed |
+| `lidar_driver` | true / false | false | integrated 实车雷达驱动（livox + /sensors remap）；默认关保 fail-closed |
 | `world` / `headless` | rmuc_2026 等 / true,false | rmuc_2026 / true | sim 场地与无 GUI |
 
 `sim_launch.py` 的 `mode`（mapping/navigation）、`relocalization`、
@@ -219,6 +235,8 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | `device_path` | /dev/pts/N | 空 | bench_loopback / vision_standalone；无回退 |
 | `vision_targets` | true/false | false | 定位模式可选；组合 target_adapter + autoaim_tracker |
 | `decision` | true/false | false | bench_loopback / hardware_smoke 可选；组合决策层 |
+| `nav2` | true/false | false | bench_loopback / hardware_smoke 可选；组合完整 nav2 栈（navigation_launch + map_server + dog_map），默认关保 fail-closed |
+| `lidar_driver` | true/false | false | hardware_smoke 可选；启动 livox 雷达驱动并 remap /sensors/lidar、/sensors/imu；默认关保 fail-closed |
 | `use_sim_time` | true/false | false | 必须保持 false |
 
 ## 4. 一键验证（改了代码后跑这些）

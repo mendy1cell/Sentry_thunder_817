@@ -279,6 +279,13 @@ packages:
       directory; delete the marker to re-include.
     owner: navigation-and-tf
     build_probe: {result: success, wall_time_seconds: 0.3}
+    notes: >-
+      Upstream dual-lidar CustomMsg utility (subscribes /livox/lidar1 +
+      /livox/lidar2, fused output onto /livox/cloud_scans). Deferral made
+      permanent by wiring, not just by policy: dog_map was rewired to the
+      single Mid-360 LIO output (cloud_topic now /localization/cloud_registered,
+      nav-stack-repair task 1), so nothing consumes /livox/cloud_scans on this
+      robot anymore.
 
   - name: lidar_merge
     source_path: navigation/lidar_merge
@@ -293,6 +300,13 @@ packages:
       re-inclusion is cheap if ever needed.
     owner: navigation-and-tf
     build_probe: {result: success, wall_time_seconds: 0.27}
+    notes: >-
+      Upstream dual-lidar merge node (fuses two livox CustomMsg streams into
+      /livox/fused_cloud, feeding the /livox/cloud_scans scan chain). Same
+      wiring fact as hero_lidar_scan: dog_map now subscribes
+      /localization/cloud_registered (nav-stack-repair task 1 single-input
+      rewire), so the merged dual-lidar cloud has no consumer and this stays
+      deferred.
 
   - name: nav_cv_bridge
     source_path: navigation/nav_cv_bridge
@@ -384,7 +398,14 @@ packages:
     status: required
     owner: navigation-and-tf
     build_probe: {result: success, wall_time_seconds: 0.48}
-    notes: Map server referenced by hero2025_nav_bringup navigation_launch.py.
+    notes: >-
+      Log-odds occupancy grid node publishing /rog_map/*; composed by
+      hero2025_nav_bringup navigation_launch.py in both sim navigation mode
+      and the opt-in real-car nav2:=true stack. Rewired in nav-stack-repair:
+      single point-cloud input cloud_topic /localization/cloud_registered
+      (dual-lidar sync path removed, task 1) and a mandatory prior map via
+      the map_yaml_path launch argument (real car maps/RMUC.yaml; sim picks
+      maps/<world>.yaml and fail-fast errors on worlds without a prior).
 
   - name: fake_vel_transform
     source_path: navigation/fake_vel_transform
@@ -429,9 +450,12 @@ packages:
       wall_time_seconds: 1.64
     notes: >-
       nav2 controller plugin (hero_mpc_controller::HeroMpcController) loaded by
-      the integrated navigation config, so it stays required. Fails on this
-      machine: acados C library headers missing (acados_c/*.h) — third-party
-      system dependency not installed. Provisioning/fix is a later task.
+      the integrated navigation config, so it stays required. The probe-era
+      failure (acados_c/*.h headers missing) is resolved: acados v0.5.4 is
+      installed at /home/ben/acados and the build passes with
+      -DACADOS_INSTALL_DIR (STARTUP.md §0). nav-stack-repair hardening:
+      lookahead stage parameterized, setSpeedLimit implemented with clamping,
+      empty/invalid MincoTrajectory messages rejected.
 
   - name: pb_minco_smoother
     source_path: navigation/pb_minco_smoother
@@ -445,9 +469,11 @@ packages:
       wall_time_seconds: 2.23
     notes: >-
       nav2 smoother plugin (pb_minco/MincoSmoother) in the integrated nav
-      config. CMake failure is downstream, not intrinsic: find_package(
-      pb_nav2_plugins) cannot resolve because pb_nav2_plugins itself failed to
-      build. Re-probe after pb_nav2_plugins is fixed.
+      config. The probe-era CMake failure was downstream of pb_nav2_plugins
+      and is resolved (both build in the unified 38-package baseline).
+      nav-stack-repair hardening: honest L-BFGS failure propagation with a
+      per-path return policy (degenerate paths abstain, real optimizer
+      failures fail), trajectory_validity_duration declared.
 
   - name: pb_nav2_plugins
     source_path: navigation/pb_nav2_plugins
@@ -460,11 +486,14 @@ packages:
       error_ref: /tmp/opencode/task1-logs/s27-colcon-logs/build_2026-08-18_11-17-41/pb_nav2_plugins/stdout_stderr.log
       wall_time_seconds: 5.01
     notes: >-
-      nav2 behavior/costmap plugins (BackUpFreeSpace, tracker_layer,
-      update_static_layer) referenced by the integrated nav config. Fails
-      against Jazzy nav2 API: onRun/onCycleUpdate override signature conflict
-      and Twist vs TwistStamped action-goal conversion (written for an older
-      nav2). Source fix is a later task.
+      nav2 behavior/costmap plugins (BackUpFreeSpace behavior,
+      IntensityVoxelLayer costmap layer, pb_is_stuck_condition BT node) used
+      by the integrated nav config. The probe-era Jazzy API conflicts
+      (onRun/onCycleUpdate signatures, Twist vs TwistStamped) are resolved —
+      the package builds and carries gtest coverage; BackUpFreeSpace now
+      rotates the ESDF escape direction map->body before publishing (frame
+      bug fixed in nav-stack-repair). The old update_static_layer plugin was
+      removed from the config in favor of nav2_costmap_2d::StaticLayer.
 
   - name: sentry_bench_nodes
     source_path: navigation/sentry_bench_nodes

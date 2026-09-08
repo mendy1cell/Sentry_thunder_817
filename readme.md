@@ -164,6 +164,11 @@
   `pb_rm_simulation`(RMUC2024/2026、RMUL2024 场地)。
 - 场地 mesh 降面优化(**36 万 → 1.5 万面**),**RTF 达到 1.0 实时**;
   仿真传感器帧与实车 URDF 对齐,后端 extrinsic 直接复用。
+- 导航模式下 **RMUC 先验图参与 dog_map**:启动时按 `world` 参数查表加载
+  `maps/<world>.yaml` 先验栅格(rmuc* → RMUC.yaml;RMUL 无先验图则
+  fail-fast 并提示先用建图模式产图)。live 链已修复:dog_map 单输入
+  订阅 `/localization/cloud_registered`(LIO 配准点云),发布
+  `/rog_map/*` 供 fast_layer 消费,与实车 `nav2:=true` 组装共用同一条链。
 - `sim_launch.py` 是独立入口,不触碰六模式契约;`run_sim.sh` 一键启动。
 
 ### 2.7 无硬件可验证性
@@ -279,8 +284,30 @@ ros2 launch hero2025_nav_bringup modes_launch.py mode:=replay    # 合成回放
   拒绝(fail-closed)。
 - **重定位收敛质量未验证**:TEASER++/GICP 在场地的实际精度需现场
   先验地图与真扫描。
+- **实车 nav2 组装具备、默认关闭**:`nav2:=false` 为默认(fail-closed
+  哲学,与串口/profile 门禁一致)。`nav2:=true` 时组装完整 nav2
+  (navigation_launch + 条件 map_server + dog_map),已通过 dry-run
+  展开与契约测试验证,**未实车验证**;手动核验清单见
+  `docs/deployment/nav_field_test_guide.md`。
+- **雷达驱动默认关闭**:`lidar_driver:=false` 为默认。`lidar_driver:=true`
+  仅在 hardware_smoke 模式启动 livox_ros_driver2 并 remap
+  `/livox/lidar/pointcloud→/sensors/lidar`、`/livox/imu→/sensors/imu`;
+  同样只完成组装与 remap 验证,**未接真雷达验证**。
+- **shinji centered 粗对齐数学疑点(latent)**:coarse_align 的 centered
+  分支疑点未修复;hero 配置 `centered:false` 未激活该路径,导入纪律下
+  保持原样,激活前需数学审计。
+- **`/tracker/target` 在 integrated 模式无生产者**(已知开放项):
+  target_adapter 的上游视觉目标话题在 integrated 组装里没有生产者,
+  归属 vision bringup 任务,**不在导航修复计划范围内**(未实现、只登记)。
+- **super_lio PointCloud2 路径逐点时间字段风险**:实车契约路径
+  `/sensors/lidar`(PointCloud2)由 VELO16 解析分支(lidar_type=3)读取
+  velodyne `time` 字段,而 livox PointCloud2 原生提供的是 `timestamp`
+  (double)——`end_time==start_time` 守卫可能吞掉逐点去畸变。已知风险
+  记录在 `super_lio/config/hero_normalized.yaml` D1 注释,无法无硬件
+  验证,**实车手动核验清单**在 `docs/deployment/nav_field_test_guide.md`。
 - **历史遗留**:`lidar_merge`/`hero_lidar_scan` 为双雷达时代节点,
-  已记录为 inactive,激活前需重新审计。
+  已记录为 inactive(dog_map 已改订阅 `/localization/cloud_registered`,
+  `/livox/cloud_scans` 链无消费者),激活前需重新审计。
 
 ---
 
