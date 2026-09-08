@@ -28,15 +28,10 @@ find_package(pluginlib REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(OpenCV REQUIRED)
 
-# 依赖包（IntensityVoxelLayer 所在的包）
-find_package(pb_nav2_plugins REQUIRED)
-
 # interfaces 依赖（用于 MINCO 轨迹消息）
 find_package(interfaces REQUIRED)
 
-find_package(pcl_conversions REQUIRED)
 find_package(sensor_msgs REQUIRED)
-find_package(PCL REQUIRED)
 
 # 设置库名称
 set(library_name ${PROJECT_NAME}_core)
@@ -53,7 +48,6 @@ target_include_directories(${library_name}
     "$<INSTALL_INTERFACE:include/${PROJECT_NAME}>"
     ${EIGEN3_INCLUDE_DIRS}
     ${OpenCV_INCLUDE_DIRS}
-    ${PCL_INCLUDE_DIRS}
 )
 
 # 链接依赖
@@ -71,14 +65,11 @@ ament_target_dependencies(${library_name}
   tf2_ros
   tf2_geometry_msgs
   pluginlib
-  pb_nav2_plugins
   interfaces
-  pcl_conversions
 )
 
 target_link_libraries(${library_name}
   ${OpenCV_LIBS}
-  ${PCL_LIBRARIES}
 )
 
 # 导出插件描述文件
@@ -123,7 +114,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_is_path_smoothable test/test_is_path_smoothable.cpp)
   target_include_directories(test_is_path_smoothable PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    ${EIGEN3_INCLUDE_DIRS})
+    ${EIGEN3_INCLUDE_DIRS}
+    ${OpenCV_INCLUDE_DIRS})
   ament_target_dependencies(test_is_path_smoothable
     rclcpp
     rclcpp_lifecycle
@@ -138,7 +130,6 @@ if(BUILD_TESTING)
     tf2_ros
     tf2_geometry_msgs
     pluginlib
-    pb_nav2_plugins
     interfaces
   )
 endif()
@@ -163,8 +154,6 @@ ament_export_dependencies(
   pluginlib
   Eigen3
   OpenCV
-  pb_nav2_plugins
-  pcl_conversions
 )
 
 ament_package()

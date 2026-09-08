@@ -55,10 +55,7 @@ smoother_server:
       
       # 最少路点数 - 少于此数不进行平滑
       min_waypoints: 3
-      
-      # 初始每米时间估计 (s/m) - 用于时间分配初始化
-      initial_time_per_meter: 0.5
-      
+
       # ========== 输出参数 ==========
       # 输出轨迹采样间隔 (s)
       output_dt: 0.1

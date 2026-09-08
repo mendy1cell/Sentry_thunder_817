@@ -8,7 +8,6 @@
 
 #include "pb_minco_smoother/minco_smoother.hpp"
 
-#include <pcl_conversions/pcl_conversions.h>
 #include <tf2/utils.h>
 
 #include <algorithm>
@@ -41,7 +40,8 @@ void MincoSmoother::configure(
     clock_ = node->get_clock();
     tf_ = tf;
     costmap_sub_ = costmap_sub;
-    footprint_sub_ = footprint_sub;
+    // footprint_sub 属于 nav2_core::Smoother 接口签名，本插件不消费
+    (void)footprint_sub;
 
     // 加载参数
     loadParameters();
@@ -137,9 +137,6 @@ void MincoSmoother::loadParameters() {
                                       rclcpp::ParameterValue(3));
     declare_parameter_if_not_declared(node, plugin_name_ + ".max_waypoints",
                                       rclcpp::ParameterValue(50));
-    declare_parameter_if_not_declared(node,
-                                      plugin_name_ + ".initial_time_per_meter",
-                                      rclcpp::ParameterValue(0.5));
 
     // 梯形速度规划与均匀时间重采样参数
     declare_parameter_if_not_declared(
@@ -221,8 +218,6 @@ void MincoSmoother::loadParameters() {
                         params_.integral_resolution);
     node->get_parameter(plugin_name_ + ".min_waypoints", params_.min_waypoints);
     node->get_parameter(plugin_name_ + ".max_waypoints", params_.max_waypoints);
-    node->get_parameter(plugin_name_ + ".initial_time_per_meter",
-                        params_.initial_time_per_meter);
 
     // 读取梯形速度规划与均匀时间重采样参数
     node->get_parameter(plugin_name_ + ".resample_time_resolution",
@@ -567,10 +562,6 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             // 使用第一阶段的优化结果作为第二阶段的初值
             innerPoints = stage1_optimizer_->getOptimizedPoints();
             initialTimes = stage1_optimizer_->getOptimizedTimes();
-
-            // RCLCPP_INFO(logger_,
-            //             "Stage 1 (Shape) 完成: pieces=%d, total_T=%.2f
-            //             s", pieceNum, initialTimes.sum());
 
             // 发布第一阶段轨迹可视化
             if (params_.publish_trajectory && stage1_trajectory_pub_) {
@@ -1135,94 +1126,6 @@ MincoSmoother::findProjectionOnTrajectory(const Trajectory<5, 2> &traj,
     return result;
 }
 
-// 梯形速度规划辅助函数
-double MincoSmoother::evaluateDuration(const double &length,
-                                       const double &startV, const double &endV,
-                                       const double &maxV, const double &maxA) {
-    // 计算梯形速度规划的总时间
-    // 考虑两种情况：
-    // 1. 能够加速到最大速度再减速
-    // 2. 只能加速到某个中间速度再减速（三角形速度剖面）
-
-    double startv2 = startV * startV;
-    double endv2 = endV * endV;
-    double maxv2 = maxV * maxV;
-
-    // 临界距离：从 startV 加速到 maxV 所需距离 + 从 maxV 减速到 endV
-    // 所需距离
-    double critical_len =
-        (maxv2 - startv2) / (2.0 * maxA) + (maxv2 - endv2) / (2.0 * maxA);
-
-    if (length >= critical_len) {
-        // 能够达到最大速度：梯形速度剖面
-        // 时间 = 加速时间 + 匀速时间 + 减速时间
-        double t_acc = (maxV - startV) / maxA;
-        double t_dec = (maxV - endV) / maxA;
-        double t_const = (length - critical_len) / maxV;
-        return t_acc + t_const + t_dec;
-    } else {
-        // 无法达到最大速度：三角形速度剖面
-        // 计算能达到的峰值速度
-        double peak_v =
-            std::sqrt(0.5 * (startv2 + endv2 + 2.0 * maxA * length));
-        double t_acc = (peak_v - startV) / maxA;
-        double t_dec = (peak_v - endV) / maxA;
-        return t_acc + t_dec;
-    }
-}
-
-double MincoSmoother::evaluateLength(const double &curt,
-                                     const double &locallength,
-                                     const double &localtime,
-                                     const double &startV, const double &endV,
-                                     const double &maxV, const double &maxA) {
-    // 给定时间 curt，返回在该时刻走过的距离
-    // 用于均匀时间重采样
-
-    double startv2 = startV * startV;
-    double endv2 = endV * endV;
-    double maxv2 = maxV * maxV;
-
-    double critical_len =
-        (maxv2 - startv2) / (2.0 * maxA) + (maxv2 - endv2) / (2.0 * maxA);
-
-    if (locallength >= critical_len) {
-        // 梯形速度剖面
-        double t1 = (maxV - startV) / maxA;  // 加速结束时刻
-        double t2 = t1 + (locallength - critical_len) / maxV;  // 匀速结束时刻
-
-        if (curt <= t1) {
-            // 加速阶段: s = v0*t + 0.5*a*t^2
-            return startV * curt + 0.5 * maxA * curt * curt;
-        } else if (curt <= t2) {
-            // 匀速阶段: s = s1 + maxV * (t - t1)
-            double s1 = startV * t1 + 0.5 * maxA * t1 * t1;
-            return s1 + maxV * (curt - t1);
-        } else {
-            // 减速阶段: s = s2 + maxV*(t-t2) - 0.5*a*(t-t2)^2
-            double s1 = startV * t1 + 0.5 * maxA * t1 * t1;
-            double s2 = s1 + maxV * (t2 - t1);
-            double dt = curt - t2;
-            return s2 + maxV * dt - 0.5 * maxA * dt * dt;
-        }
-    } else {
-        // 三角形速度剖面
-        double peak_v =
-            std::sqrt(0.5 * (startv2 + endv2 + 2.0 * maxA * locallength));
-        double t_peak = (peak_v - startV) / maxA;  // 峰值时刻
-
-        if (curt <= t_peak) {
-            // 加速阶段
-            return startV * curt + 0.5 * maxA * curt * curt;
-        } else {
-            // 减速阶段
-            double s_peak = startV * t_peak + 0.5 * maxA * t_peak * t_peak;
-            double dt = curt - t_peak;
-            return s_peak + peak_v * dt - 0.5 * maxA * dt * dt;
-        }
-    }
-}
-
 // 路径预处理函数（梯形速度规划 + 均匀时间重采样）
 MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     const nav_msgs::msg::Path &path, const Eigen::Vector2d &start_vel,
@@ -1246,9 +1149,6 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     std::vector<DenseSample> dense_samples;
 
     // 提取第一个点
-    // const auto &first_pose = start_pose;
-    // Eigen::Vector2d first_pos(first_pose.position.x,
-    // first_pose.position.y);
     double first_yaw = std::atan2(start_vel.y(), start_vel.x());
 
     DenseSample first_sample;
@@ -1425,21 +1325,17 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
         double safe_total_time = min_physical_time * 1.5;
 
         // 拉伸时间：这等价于告诉后续步骤“慢慢刹，别急”
+        // arrival_times 在 Step 4 的二分查找中用作 时间->位置 插值表，
+        // 此处同步拉伸以保持插值表与 total_time 一致
         double ratio = safe_total_time / total_time;
-        for (auto &t : arrival_times) {  // 虽然 arrival_times
-                                         // 后面没用了，但逻辑上保持一致
+        for (auto &t : arrival_times) {
             t *= ratio;
         }
         total_time = safe_total_time;
     }
 
-    // 兜底：防止时间极小
+    // 兜底：防止时间极小（取 max 后 total_time 必 >= 0.1，无需再判过小）
     total_time = std::max(total_time, 0.1);
-
-    if (total_time < 1e-6) {
-        RCLCPP_WARN(logger_, "processPath: 总时间过小，路径无效");
-        return result;
-    }
 
     // Step 4: 均匀时间重采样
     double time_resolution = params_.resample_time_resolution;
@@ -1515,12 +1411,6 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
 
     result.total_time = total_time;
     result.success = true;
-
-    // RCLCPP_INFO(logger_,
-    //             "processPath: 路径预处理完成 - %ld 个路点, 总时间 %.2f s, "
-    //             "段时间 %.3f s",
-    //             result.waypoints.cols(), result.total_time,
-    //             actual_time_interval);
 
     return result;
 }

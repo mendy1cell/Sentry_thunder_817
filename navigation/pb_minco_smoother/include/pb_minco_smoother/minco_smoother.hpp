@@ -69,7 +69,6 @@ struct MincoSmootherParams {
     // ========== 路径处理参数 ==========
     int min_waypoints = 3;  ///< 最少路点数
     int max_waypoints = 50;  ///< 最多路点数，防止 MINCO 优化段数过多
-    double initial_time_per_meter = 0.5;  ///< 初始每米时间估计 (s/m) [已废弃]
 
     // ========== 梯形速度规划与均匀时间重采样参数 ==========
     double resample_time_resolution =
@@ -80,9 +79,6 @@ struct MincoSmootherParams {
         0.10;  ///< 高密度采样分辨率 (m)，用于梯形规划积分
 
     // ========== 滚动规划参数 ==========
-    double local_planning_horizon =
-        6.0;  ///< 局部规划距离 (m)，只优化前方这段路径
-    double replan_prediction_time = 0.05;  ///< 重规划预测时间 (s)，补偿规划耗时
     double trajectory_validity_duration =
         2.0;  ///< 轨迹有效期 (s)，超时则视为无效
 
@@ -228,41 +224,6 @@ class MincoSmoother : public nav2_core::Smoother {
                                      const Eigen::Vector2d &start_pose);
 
     /**
-     * @brief 使用梯形速度规划计算走完指定距离所需的时间
-     *
-     * 基于 jps_planner.cpp 中的 evaluateDuration 实现
-     *
-     * @param length 路径长度
-     * @param startV 起始速度
-     * @param endV 终止速度
-     * @param maxV 最大速度
-     * @param maxA 最大加速度
-     * @return 所需时间
-     */
-    double evaluateDuration(const double &length, const double &startV,
-                            const double &endV, const double &maxV,
-                            const double &maxA);
-
-    /**
-     * @brief 使用梯形速度规划计算给定时间点对应的路程
-     *
-     * 基于 jps_planner.cpp 中的 evaluateLength 实现
-     *
-     * @param curt 当前时间
-     * @param locallength 总路径长度
-     * @param localtime 总时间
-     * @param startV 起始速度
-     * @param endV 终止速度
-     * @param maxV 最大速度
-     * @param maxA 最大加速度
-     * @return 对应的路程
-     */
-    double evaluateLength(const double &curt, const double &locallength,
-                          const double &localtime, const double &startV,
-                          const double &endV, const double &maxV,
-                          const double &maxA);
-
-    /**
      * @brief 从 MINCO 轨迹生成 Nav2 路径
      *
      * @param traj MINCO 轨迹 (S=3, 5次多项式, 2D)
@@ -271,11 +232,6 @@ class MincoSmoother : public nav2_core::Smoother {
      */
     nav_msgs::msg::Path trajectoryToPath(const Trajectory<5, 2> &traj,
                                          const std_msgs::msg::Header &header);
-
-    /**
-     * @brief 计算路径上两点之间的欧几里得距离
-     */
-    double computePathLength(const Eigen::Matrix2Xd &points);
 
     /**
      * @brief 发布轨迹可视化
@@ -369,30 +325,12 @@ class MincoSmoother : public nav2_core::Smoother {
     // TF 和 Costmap
     std::shared_ptr<tf2_ros::Buffer> tf_;
     std::shared_ptr<nav2_costmap_2d::CostmapSubscriber> costmap_sub_;
-    std::shared_ptr<nav2_costmap_2d::FootprintSubscriber> footprint_sub_;
 
     // ESDF 适配器（用于连接 costmap 层的 ESDF）
     std::shared_ptr<CostmapESDFAdapter> esdf_adapter_;
 
     // 更新订阅器
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
-
-    /// 当前机器人位姿（用于 ESDF 查询高度）
-    std::mutex robot_state_mutex_;
-
-    // ========== 速度缓存（用于重规划的边界条件） ==========
-    /**
-     * @brief 当前机器人速度（2D，在世界坐标系下）
-     *
-     * 用于在重规划时设置轨迹的初始速度边界条件，
-     * 避免生成"从静止开始"的轨迹导致的抖动。
-     */
-    Eigen::Vector2d current_velocity_{0.0, 0.0};
-    double velocity_timestamp_ = 0.0;  ///< 速度更新时间戳
-    std::mutex velocity_mutex_;        ///< 保护速度数据的互斥锁
-
-    /// 速度有效性超时时间（秒），超过此时间认为速度无效，使用零速度
-    static constexpr double kVelocityTimeout = 0.5;
 
     // ========== 2D 位置缓存（用于轨迹投影计算） ==========
     /**
@@ -447,9 +385,6 @@ class MincoSmoother : public nav2_core::Smoother {
 
     // 轨迹 ID 计数器（用于生成唯一标识）
     uint32_t trajectory_id_counter_ = 0;
-
-    double dyn_obs_timestamp_ = 0.0;  ///< 最近一次更新时间戳（秒）
-    std::mutex dyn_obs_cache_mutex_;  ///< 保护缓存的互斥锁
 
     // ========== 滚动规划：轨迹缓存 ==========
     Trajectory<5, 2> last_trajectory_;  ///< 上一条优化后的轨迹 (S=3, Quintic)

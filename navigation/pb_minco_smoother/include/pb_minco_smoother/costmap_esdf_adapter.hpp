@@ -329,11 +329,6 @@ class CostmapESDFAdapter : public ESDFInterface {
      */
     double getResolution() const { return resolution_; }
 
-    /**
-     * @brief 设置 ROI 外扩距离
-     */
-    void setRoiMargin(double margin) { roi_margin_ = margin; }
-
    private:
     /**
      * @brief 二次插值核心算法
@@ -475,7 +470,6 @@ class CostmapESDFAdapter : public ESDFInterface {
 
     // ========== OpenCV 图像缓存（复用以避免频繁分配） ==========
     cv::Mat obstacle_img_;  ///< 二值障碍物图像
-    cv::Mat distance_img_;  ///< 距离变换结果
 };
 
 }  // namespace pb_minco
