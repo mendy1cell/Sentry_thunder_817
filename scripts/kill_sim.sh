@@ -86,10 +86,19 @@ signal_matching KILL "python3 scripts/smoke_sim_navigation.py"
 
 sleep 1
 
-LEFT=$(pgrep -af "[g]z sim|[s]uper_lio_node|[d]og_map_node|nav2_[cpbswl]" 2>/dev/null | wc -l)
-if [ "$LEFT" -eq 0 ]; then
+# Same backends as PATTERNS: a surviving small_point_lio or small_gicp node
+# must not be reported as "clean".
+# Protected ancestors (the caller's shell) are skipped here too, exactly as
+# in signal_matching, so they are never reported as survivors.
+LEFTOVER_PATTERN="[g]z sim|[s]uper_lio_node|[s]mall_point_lio|[s]mall_gicp_reloc|[d]og_map_node|nav2_[cpbswl]"
+LEFTOVERS=""
+while read -r pid line; do
+  [ -z "$pid" ] && continue
+  is_protected_pid "$pid" || LEFTOVERS+="$pid $line"$'\n'
+done < <(pgrep -af "$LEFTOVER_PATTERN" 2>/dev/null || true)
+if [ -z "$LEFTOVERS" ]; then
   echo "[kill_sim] clean - no sim processes remain."
 else
-  echo "[kill_sim] WARNING: $LEFT processes still alive:"
-  pgrep -af "[g]z sim|[s]uper_lio_node|[d]og_map_node|nav2_[cpbswl]" 2>/dev/null
+  echo "[kill_sim] WARNING: $(printf '%s' "$LEFTOVERS" | grep -c .) processes still alive:"
+  printf '%s' "$LEFTOVERS"
 fi
