@@ -251,8 +251,8 @@
     }
   ],
   "adaptation": {
-    "super_lio/CMakeLists.txt": "d07526a0c991eb5e243b2561922ea034464473b5745ddde3db246f63fa86b9bd",
-    "super_lio/config/hero_normalized.yaml": "ff76b9c2482e715138b85f9112ec8fda8ba4be0d2d6c5c123f902dfa5e0e0938",
+    "super_lio/CMakeLists.txt": "0d7e5533351f1eb347c0547b7664d5ea5cd210c805b9359c4525210e1f984d79",
+    "super_lio/config/hero_normalized.yaml": "86e3c0c8fb3ff7f1cd1ebce68a2b824942db1180ca9b5780a6bd421288d260e7",
     "super_lio/include/ros/ROSWrapper.h": "0a111db77f1a93a14661955bb3aaacead911ce06f415bee1ad62c1027790250b",
     "super_lio/launch/hero_super_lio.launch.py": "8f65076e8967fc66399fc21fc948c941ffb86c8a8ceb9fc318e6a5ecf6f83e7c",
     "super_lio/package.xml": "d1aa17b64d064f8a0b9e83d0c9495b44848f076aacd0cbc684fc99b2fe0d343a",

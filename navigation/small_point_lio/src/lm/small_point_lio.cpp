@@ -4,6 +4,7 @@
 #include "lidar_adapter/custom_mid360_driver.h"
 #include "lidar_adapter/livox_custom_msg.h"
 #include "lidar_adapter/livox_pointcloud2.h"
+#include "lidar_adapter/pointcloud2_xyz.h"
 #include "lidar_adapter/unitree_lidar.h"
 #include "lidar_adapter/velodyne_pointcloud2.h"
 #include "lm/common.hpp"
@@ -19,6 +20,8 @@
 #include <Eigen/src/Geometry/Transform.h>
 #include <chrono>
 #include <cstddef>
+#include <cmath>
+#include <filesystem>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -134,6 +137,8 @@ struct SmallPointLIO::Impl {
 #endif
         } else if (lidar_type == "livox_pointcloud2") {
             lidar_adapter_ = std::make_unique<LivoxPointCloud2Adapter>();
+        } else if (lidar_type == "pointcloud2_xyz") {
+            lidar_adapter_ = std::make_unique<PointCloud2XyzAdapter>();
         } else if (lidar_type == "custom_mid360_driver") {
             lidar_adapter_ = std::make_unique<CustomMid360DriverAdapter>();
         } else if (lidar_type == "unilidar") {
@@ -178,15 +183,37 @@ struct SmallPointLIO::Impl {
                     response->message = "pcd save is disabled";
                     return;
                 }
+                if (points.empty()) {
+                    response->success = false;
+                    response->message = "pcd map is empty";
+                    RCLCPP_ERROR(rclcpp::get_logger("rose_nav::lm"), "pcd save requested with empty map");
+                    return;
+                }
                 RCLCPP_INFO(rclcpp::get_logger("rose_nav::lm"), "waiting for pcd saving ...");
                 auto pointcloud_to_save = std::make_shared<std::vector<Eigen::Vector3f>>();
                 *pointcloud_to_save = std::move(points);
-                std::thread([pointcloud_to_save]() {
-                    io::pcd::write_pcd(ROOT_DIR + "/pcd/scan.pcd", *pointcloud_to_save);
-                    RCLCPP_INFO(rclcpp::get_logger("rose_nav::lm"), "save pcd success");
-                }).detach();
-                response->success = true;
-                response->message = "pcd save started";
+                const auto pcd_dir = std::filesystem::path(ROOT_DIR) / "pcd";
+                std::error_code mkdir_error;
+                std::filesystem::create_directories(pcd_dir, mkdir_error);
+                if (mkdir_error) {
+                    response->success = false;
+                    response->message = "cannot create pcd directory: " + mkdir_error.message();
+                    RCLCPP_ERROR(
+                        rclcpp::get_logger("rose_nav::lm"),
+                        "failed to create pcd directory: %s",
+                        mkdir_error.message().c_str()
+                    );
+                    return;
+                }
+                const auto pcd_path = (pcd_dir / "scan.pcd").string();
+                const bool saved = io::pcd::write_pcd(pcd_path, *pointcloud_to_save);
+                response->success = saved;
+                response->message = saved ? "pcd saved: " + pcd_path : "pcd save failed: " + pcd_path;
+                if (saved) {
+                    RCLCPP_INFO(rclcpp::get_logger("rose_nav::lm"), "save pcd success: %s", pcd_path.c_str());
+                } else {
+                    RCLCPP_ERROR(rclcpp::get_logger("rose_nav::lm"), "save pcd failed: %s", pcd_path.c_str());
+                }
             }
         );
         reset_trigger_ = node_->create_service<std_srvs::srv::Trigger>(
@@ -441,19 +468,12 @@ struct SmallPointLIO::Impl {
             return;
         }
 
-        bool is_publish_odometry = false;
-        if (params_.batch_update) {
-            is_publish_odometry = !preprocess_.imu_deque.empty()
-                && !preprocess_.point_batch_deque.empty()
-                && preprocess_.point_batch_deque.front().timestamp
-                    < preprocess_.imu_deque.back().timestamp
-                && preprocess_.point_batch_deque.back().timestamp
-                    > preprocess_.imu_deque.front().timestamp;
-        } else {
-            is_publish_odometry = !preprocess_.imu_deque.empty() && !preprocess_.point_deque.empty()
-                && preprocess_.imu_deque.front().timestamp
-                    < preprocess_.point_deque.back().timestamp;
-        }
+        // Decide whether to publish from work actually completed below.  A
+        // look-ahead check against the current queue interval can become false
+        // after a valid batch is processed (especially for scan-level XYZ
+        // timestamps), which used to starve odometry and TF while processing
+        // continued in the background.
+        bool lidar_processed = false;
         // 主处理循环按时间戳在 IMU、稀疏特征点和可选稠密点之间归并。
         // 这种事件驱动式推进比固定帧率处理更适合非重复扫描雷达，可最大化利用点级时间信息。
         while (has_lidar() && !preprocess_.imu_deque.empty() && has_dense()) {
@@ -507,6 +527,7 @@ struct SmallPointLIO::Impl {
 
                     log_ctx_.processed_points += estimator_->points_odom_frame.size();
                     preprocess_.point_batch_deque.pop_front();
+                    lidar_processed = true;
                 } else {
                     const common::Point& point_lidar_frame = preprocess_.point_deque.front();
 
@@ -525,6 +546,7 @@ struct SmallPointLIO::Impl {
 
                     log_ctx_.processed_points++;
                     preprocess_.point_deque.pop_front();
+                    lidar_processed = true;
                 }
                 continue;
             } else {
@@ -550,7 +572,7 @@ struct SmallPointLIO::Impl {
             }
         }
 
-        if (is_publish_odometry) {
+        if (lidar_processed && std::isfinite(time_current_)) {
             common::Odometry odometry;
             odometry.timestamp = time_current_;
             odometry.position = estimator_->kf.x.position.cast<double>();

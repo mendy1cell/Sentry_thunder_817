@@ -23,6 +23,7 @@ SOURCE_COMMIT: Final = "8195e77b4e192bc67c1e8c8404ef82c7d8861a39"
 SOURCE_TREE: Final = Path("/home/ben/VSG/参考/Global Localization")
 MANAGED_FILES: Final = ("import_manifest.json", "SOURCE.md", "README.md")
 EXCLUDED_PREFIX: Final = "thirdparty/teaserpp/build/"
+EXCLUDED_PART: Final = "__pycache__"  # bytecode artifacts (regenerated on import)
 
 
 class ImportErrorReport(Exception):
@@ -55,7 +56,11 @@ def errors(manifest: dict, root: Path = IMPORT_ROOT) -> list[str]:
         if not path.is_file():
             continue
         relative = path.relative_to(root).as_posix()
-        if relative in MANAGED_FILES or relative.startswith(EXCLUDED_PREFIX):
+        if (
+            relative in MANAGED_FILES
+            or relative.startswith(EXCLUDED_PREFIX)
+            or EXCLUDED_PART in path.parts
+        ):
             continue
         actual[relative] = sha256(path)
     for name, digest in sorted(expected.items()):

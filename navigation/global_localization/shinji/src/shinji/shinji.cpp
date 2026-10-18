@@ -240,33 +240,6 @@ ResultT<AlignResult> Shinji::query_locked() {
   return ResultT<AlignResult>::success(std::move(cache_result));
 }
 
-ResultT<AlignResult> Shinji::guess_verify(const pcl::PointCloud<PointT>::ConstPtr& cloud) {
-  if (!cloud || cloud->empty()) {
-    return ResultT<AlignResult>::failure(ErrorCode::INVALID_POINTCLOUD, "empty cloud4guess_verify");
-  }
-
-  pcl::PointCloud<PointT>::Ptr filtered = voxelgrid_sampling(cloud, config->initial_guess.voxel_resolution);
-
-  const auto& r = config->initial_guess.rotation;
-  const auto& t = config->initial_guess.translation;
-  auto initial_guess = Eigen::Isometry3d::Identity();
-  initial_guess.linear() = Eigen::Quaterniond(r.w(), r.x(), r.y(), r.z()).toRotationMatrix();
-  initial_guess.translation() = Eigen::Vector3d(t.x(), t.y(), t.z());
-
-  Eigen::Matrix4f transformation = initial_guess.matrix().cast<float>();
-
-  double error{};
-  double inlier_fraction{};
-  evaluater->estimate_matching_cost(filtered, transformation, error, inlier_fraction);
-
-  if (inlier_fraction > config->initial_guess.inlier_fraction_threshold) {
-    auto verify_result = AlignResult(error, inlier_fraction, initial_guess);
-    return ResultT<AlignResult>::success(std::move(verify_result));
-  } else {
-    return ResultT<AlignResult>::failure(ErrorCode::INVALID_INLIER_FRACTION, "inliers->" + std::to_string(inlier_fraction));
-  }
-}
-
 ResultT<AlignResult> Shinji::coarse_align(const pcl::PointCloud<PointT>::ConstPtr& cloud) {
   if (!cloud || cloud->empty()) {
     return ResultT<AlignResult>::failure(ErrorCode::INVALID_POINTCLOUD, "empty cloud4coarse_align");

@@ -98,6 +98,7 @@ def validate_sim_args(context, *args, **kwargs):
 def generate_launch_description():
     bringup_pkg = get_package_share_directory('hero2025_nav_bringup')
     mode = LaunchConfiguration('mode')
+    namespace = LaunchConfiguration('namespace')
     world = LaunchConfiguration('world')
     backend = LaunchConfiguration('backend')
     headless = LaunchConfiguration('headless')
@@ -158,6 +159,8 @@ def generate_launch_description():
             'lidar_type': '1',
             'use_sim_time': use_sim_time,
             'world_frame': world_frame_value,
+            'extra_params_file': os.path.join(
+                bringup_pkg, 'config', 'super_lio_sim.yaml'),
         }.items(),
     )
 
@@ -171,6 +174,13 @@ def generate_launch_description():
         ),
         launch_arguments={
             'backend': 'enabled',
+            'lidar_topic': '/livox/lidar/pointcloud',
+            'imu_topic': '/livox/imu',
+            'lidar_type': 'pointcloud2_xyz',
+            # Gazebo bridge publishes acceleration in m/s^2. Keep the
+            # real-robot g defaults in hero_normalized.yaml unchanged.
+            'imu_acc_norm': '9.81',
+            'imu_satu_acc': '29.43',
             'use_sim_time': use_sim_time,
             'world_frame': world_frame_value,
         }.items(),
@@ -261,8 +271,10 @@ def generate_launch_description():
             os.path.join(bringup_pkg, 'launch', 'navigation_launch.py')
         ),
         launch_arguments={
+            'namespace': namespace,
             'use_sim_time': use_sim_time,
             'autostart': 'true',
+            'world': world,
             'params_file': os.path.join(
                 bringup_pkg, 'config', 'nav2_params_sim.yaml'),
         }.items(),
@@ -283,6 +295,9 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'namespace', default_value='',
+            description='Top-level namespace for the Nav2 stack'),
         DeclareLaunchArgument(
             'mode', default_value='mapping',
             description=' | '.join(ALLOWED_SIM_MODES)),

@@ -1,9 +1,14 @@
 #include "dog_map/occ_map.hpp"
 
+#include <rclcpp/rclcpp.hpp>
+
 #include <oneapi/tbb/parallel_for.h>
 #include <pcl/filters/voxel_grid.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <opencv2/opencv.hpp>
 #include <string>
 #include <unordered_map>
@@ -19,18 +24,36 @@ OccMap::OccMap(double heighter_than_ground_threshold,
       half_map_size_(half_map_size),
       resolution_z(resolution_z),
       frame_save_(frame_save),
-      pgm_yaml_path(pgm_yaml_path) {
+      pgm_yaml_path(pgm_yaml_path),
+      pub_map_ptr_(nullptr) {
     std::string pgm_path;
-    // map_yaml_path is empty = live-occupancy-only mode (no PGM overlay);
-    // YAML::LoadFile("") would abort the node.
+    // map_yaml_path is empty = live-occupancy-only mode (no PGM overlay).
+    // Use a finite local grid so simulation worlds can use their PCD geometry
+    // without requiring a second YAML/PGM map artifact.
     if (pgm_yaml_path.empty()) {
       resolution = 0.05;
-      cloud_at_map_origin = {0.0, 0.0, 0.0};
-      std::cout << " -- [DOG_MAP] no static PGM overlay (map_yaml_path is "
-                   "empty); live occupancy only."
-                << std::endl;
+      cloud_at_map_origin = {-half_map_size_, -half_map_size_, 0.0};
+      const int cells = std::max(
+          1, static_cast<int>(std::ceil(2.0 * half_map_size_ / resolution)));
+      cv::Mat live_map(cells, cells, CV_8UC1, cv::Scalar(0));
+      InitMap(live_map);
+      RCLCPP_INFO(
+          rclcpp::get_logger("dog_map"),
+          "dog_map: no static map; using live occupancy grid %dx%d at "
+          "resolution %.3f m with origin (%.2f, %.2f)",
+          cells, cells, resolution, cloud_at_map_origin[0],
+          cloud_at_map_origin[1]);
     } else {
-      YAML::Node config = YAML::LoadFile(pgm_yaml_path);
+      YAML::Node config;
+      try {
+        config = YAML::LoadFile(pgm_yaml_path);
+      } catch (const YAML::Exception& e) {
+        RCLCPP_ERROR(rclcpp::get_logger("dog_map"),
+                     "dog_map: failed to load map yaml '%s': %s",
+                     pgm_yaml_path.c_str(), e.what());
+        throw std::runtime_error("dog_map: failed to load map yaml '" +
+                                 pgm_yaml_path + "': " + e.what());
+      }
       cloud_at_map_origin = yaml_get_value<std::vector<double>>(config, "origin");
       resolution = yaml_get_value<double>(config, "resolution");
 
@@ -38,12 +61,17 @@ OccMap::OccMap(double heighter_than_ground_threshold,
       pgm_path = pgm_yaml_path.substr(0, index + 1) +
                  yaml_get_value<std::string>(config, "image");
       cv::Mat map_img = cv::imread(pgm_path, cv::IMREAD_UNCHANGED);
-      if (!map_img.empty()) {
-        std::cout << " -- [DOG_MAP] Map loaded: size_x="
-                  << map_img.cols * resolution
-                  << ", size_y=" << map_img.rows * resolution << std::endl;
-        InitMap(map_img);
+      if (map_img.empty()) {
+        RCLCPP_ERROR(rclcpp::get_logger("dog_map"),
+                     "dog_map: failed to read map image '%s'",
+                     pgm_path.c_str());
+        throw std::runtime_error("dog_map: failed to read map image '" +
+                                 pgm_path + "'");
       }
+      std::cout << " -- [DOG_MAP] Map loaded: size_x="
+                << map_img.cols * resolution
+                << ", size_y=" << map_img.rows * resolution << std::endl;
+      InitMap(map_img);
     }
 /*************fix map init */
 #ifdef FIX_MAP
@@ -195,7 +223,13 @@ void OccMap::PubRes(pcl::PointCloud<pcl::PointXYZI>& pub_pc) {
     }
     
 }
-OccMap::~OccMap() { delete[] occ_map; }
+OccMap::~OccMap() {
+    delete[] occ_map;
+    if (pub_map_ptr_ != nullptr) {
+        delete[] pub_map_ptr_;
+        pub_map_ptr_ = nullptr;
+    }
+}
 //俯瞰地图是否占据,任一高度层占据即为占据
 bool OccMap::IsOccupied(const Vec2i& idx) {
     for (int zi = 0; zi < layer_z; zi++) {

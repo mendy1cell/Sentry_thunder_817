@@ -7,12 +7,7 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 #include <pcl/impl/point_types.hpp>
-#ifdef ODIN_WIDTH_LIDAR
-#include <message_filters/subscriber.h>
-#include <message_filters/sync_policies/approximate_time.h>
-#include <message_filters/time_synchronizer.h>
 #include <pcl/filters/statistical_outlier_removal.h>
-#endif
 #include <iostream>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -28,15 +23,8 @@ class DogMapNode : public rclcpp::Node {
     struct ROSCallback {
         rclcpp::CallbackGroup::SharedPtr  cloud_me_cbk_group,
             update_cbk_group;
-#ifndef ODIN_WIDTH_LIDAR 
         rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr
             cloud_sub;
-#else 
-        std::shared_ptr<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>> cloud_sub_sync;
-        std::shared_ptr<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>> odin_sub_sync;
-        typedef message_filters::sync_policies::ApproximateTime<sensor_msgs::msg::PointCloud2, sensor_msgs::msg::PointCloud2> SyncPolicy;
-        std::shared_ptr<message_filters::Synchronizer<SyncPolicy>> sync;
-#endif
         int unfinished_frame_cnt{0};
         Pose pc_pose;
         pcl::PointCloud<HEROPointXYZK> pc;
@@ -60,17 +48,28 @@ class DogMapNode : public rclcpp::Node {
     } robot_state_;
 
   
-#ifndef ODIN_WIDTH_LIDAR    
     void cloudCallback(
         const sensor_msgs::msg::PointCloud2::SharedPtr cloud_msg) {
 
         pcl::PointCloud<pcl::PointXYZ> temp_cloud_in;
         pcl::fromROSMsg(*cloud_msg, temp_cloud_in);
-        cloud_in_->clear();
-        cloud_in_->points.reserve(temp_cloud_in.points.size());
-         for (auto& pt : temp_cloud_in.points) {
-            cloud_in_->points.emplace_back(pt.x, pt.y, pt.z);
+
+        pcl::PointCloud<HEROPointXYZK>::Ptr out(
+            new pcl::PointCloud<HEROPointXYZK>());
+        out->reserve(temp_cloud_in.points.size());
+        for (const auto& pt : temp_cloud_in.points) {
+            out->emplace_back(pt.x, pt.y, pt.z, 0);
         }
+
+        sor_->setInputCloud(out);
+        sor_->setMeanK(50);
+        sor_->setStddevMulThresh(1.0);
+
+        pcl::PointCloud<HEROPointXYZK> filtered_out;
+        sor_->filter(filtered_out);
+
+        *cloud_in_ = filtered_out;
+
         Eigen::Matrix4f tf_mat = Eigen::Matrix4f::Identity();
         try {
             tf_stamped = this->tf_buffer_->lookupTransform(
@@ -100,96 +99,6 @@ class DogMapNode : public rclcpp::Node {
         }
         // tf
 
-        // pcl::PointCloud<pcl::PointXYZ> temp_pc;
-        pcl::transformPointCloud(*cloud_in_, *cloud_in_, tf_mat);
-         if (!cloud_in_->empty()) {
-            auto msg = sensor_msgs::msg::PointCloud2();
-            pcl::toROSMsg(*cloud_in_, msg);
-
-            msg.header.frame_id = "map";
-            msg.header.stamp = this->get_clock()->now();
-            cost_pub_.ground_pc_pub->publish(std::move(msg));
-        }
-        rc_.update_lock.lock();
-        rc_.pc = *cloud_in_;
-        {
-             rc_.pc_pose.first[0] = tf_stamped.transform.translation.x;
-            rc_.pc_pose.first[1] = tf_stamped.transform.translation.y;
-            rc_.pc_pose.first[2] = tf_stamped.transform.translation.z;
-           
-        }
-        
-        rc_.unfinished_frame_cnt++;
-        map_empty_ = false;
-        rc_.update_lock.unlock();
-//    std::cout<<"cloud finish .."<<std::endl;
-    }
-#else 
-    void cloudCallback(
-        const sensor_msgs::msg::PointCloud2::ConstSharedPtr& cloud_msg,
-        const sensor_msgs::msg::PointCloud2::ConstSharedPtr& odin_msg) {
-         pcl::PointCloud<pcl::PointXYZ> temp_cloud_in_360;
-        pcl::PointCloud<pcl::PointXYZ>::Ptr temp_cloud_in_odin=std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-        pcl::fromROSMsg(*cloud_msg, temp_cloud_in_360);
-        pcl::fromROSMsg(*odin_msg, *temp_cloud_in_odin);
-        pcl::PassThrough<pcl::PointXYZ> ps;
-        ps.setFilterFieldName("z");
-        ps.setInputCloud(temp_cloud_in_odin);
-        ps.setFilterLimits(0.06, 1.0);
-        ps.filter(*temp_cloud_in_odin);
-        
-        //  清理 cloud_in_ 并准确预计算最终容量（360完整点数 + odin全点数预测）
-        cloud_in_->clear();
-        cloud_in_->reserve(temp_cloud_in_360.points.size() + temp_cloud_in_odin->points.size());
-
-        //  填充 360 雷达点云 
-        for (const auto& pt : temp_cloud_in_360.points) {
-            cloud_in_->emplace_back(pt.x, pt.y, pt.z, 0);
-        }
-
-        pcl::PointCloud<HEROPointXYZK>::Ptr out(new pcl::PointCloud<HEROPointXYZK>());
-        out->reserve(temp_cloud_in_odin->points.size());
-        for (const auto& pt : temp_cloud_in_odin->points) {
-            out->emplace_back(pt.x, pt.y, pt.z, 1);
-        }
-
-        sor_->setInputCloud(out);
-        sor_->setMeanK(50);
-        sor_->setStddevMulThresh(1.0);
-        
-        pcl::PointCloud<HEROPointXYZK> filtered_out;
-        sor_->filter(filtered_out);
-
-        // cloud_in_->insert(cloud_in_->end(), filtered_out.begin(), filtered_out.end());
-        *cloud_in_=*out+*cloud_in_;
-        Eigen::Matrix4f tf_mat = Eigen::Matrix4f::Identity();
-        try {
-            tf_stamped = this->tf_buffer_->lookupTransform(
-                "map", cloud_msg->header.frame_id, tf2::TimePointZero);
-            tf_stamped.transform.translation.z += 0.26;  //添加平移,防止越界
-            const auto& tr = tf_stamped.transform.translation;
-            const auto& rr = tf_stamped.transform.rotation;
-
-            Eigen::Quaternionf q(
-                static_cast<float>(rr.w), static_cast<float>(rr.x),
-                static_cast<float>(rr.y), static_cast<float>(rr.z));
-            q.normalize();
-
-            tf_mat.setIdentity();
-            tf_mat.block<3, 3>(0, 0) = q.toRotationMatrix();
-            tf_mat(0, 3) = static_cast<float>(tr.x);
-            tf_mat(1, 3) = static_cast<float>(tr.y);
-            tf_mat(2, 3) = static_cast<float>(tr.z);
-            tf_stamped = this->tf_buffer_->lookupTransform(
-                "map", "base_link", tf2::TimePointZero);
-
-        } catch (...) {
-            std::cout << " -- [DOG] Cloud callback pcl::fromROSMsg error, "
-                         "skip this frame."
-                      << std::endl;
-            return;
-        }
-
         pcl::transformPointCloud(*cloud_in_, *cloud_in_, tf_mat);
         if (!cloud_in_->empty()) {
             auto msg = sensor_msgs::msg::PointCloud2();
@@ -206,11 +115,11 @@ class DogMapNode : public rclcpp::Node {
             rc_.pc_pose.first[1] = tf_stamped.transform.translation.y;
             rc_.pc_pose.first[2] = tf_stamped.transform.translation.z;
         }
+
         rc_.unfinished_frame_cnt++;
         map_empty_ = false;
         rc_.update_lock.unlock();
     }
-#endif
     void updateCallback() {
         auto start_time = std::chrono::steady_clock::now();
         if (map_empty_) {
@@ -310,6 +219,7 @@ class DogMapNode : public rclcpp::Node {
         uint8_t MIN_LOG = 5;
         this->declare_parameter<double>("half_map_size", 10.0);
         this->declare_parameter<double>("resolution_z", 0.03);
+        this->declare_parameter<int>("frame_save", 3);
         this->get_parameter("LOG_OCC_HIT_mid360", LOG_OCC_HIT_MID360);
         this->get_parameter("LOG_OCC_HIT_odin1", LOG_OCC_HIT_ODIN1);
         this->get_parameter("LOG_OCC_FREE", LOG_OCC_FREE);
@@ -367,27 +277,17 @@ class DogMapNode : public rclcpp::Node {
             
            
             so.callback_group = rc_.cloud_me_cbk_group;
-            #ifndef ODIN_WIDTH_LIDAR 
             rc_.cloud_sub =
                 this->create_subscription<sensor_msgs::msg::PointCloud2>(
                     cloud_topic, qos_sub,
                     std::bind(&DogMapNode::cloudCallback, this,
                               std::placeholders::_1),
                     so);
-            #else
-            rc_.cloud_sub_sync = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>>(
-                this, cloud_topic, qos_sub.get_rmw_qos_profile());
-            rc_.odin_sub_sync = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>>(
-                this, odin_topic, qos_sub.get_rmw_qos_profile());
-            rc_.sync = std::make_shared<message_filters::Synchronizer<ROSCallback::SyncPolicy>>(
-                ROSCallback::SyncPolicy(10), *rc_.cloud_sub_sync, *rc_.odin_sub_sync);
-            rc_.sync->registerCallback(std::bind(&DogMapNode::cloudCallback, this, std::placeholders::_1, std::placeholders::_2));
             sor_ = std::make_shared<pcl::StatisticalOutlierRemoval<HEROPointXYZK>>();
-            #endif
             rc_.update_cbk_group = this->create_callback_group(
                 rclcpp::CallbackGroupType::MutuallyExclusive);
             rc_.update_timer = this->create_wall_timer(
-                std::chrono::milliseconds(1),  // 0.001秒，即1毫秒
+                std::chrono::milliseconds(50),  // 0.05秒，即50毫秒
                 std::bind(&DogMapNode::updateCallback, this),
                 rc_.update_cbk_group);
         }
@@ -409,9 +309,7 @@ class DogMapNode : public rclcpp::Node {
     pcl::PointCloud<HEROPointXYZK>::Ptr cloud_in_;
 
    private:
-#ifdef ODIN_WIDTH_LIDAR
     std::shared_ptr<pcl::StatisticalOutlierRemoval<HEROPointXYZK>> sor_;
-#endif
     double half_map_size{10.0};
     double heighter_than_ground_threshold{0.05};
     double higher_than_car_threshold{0.5};

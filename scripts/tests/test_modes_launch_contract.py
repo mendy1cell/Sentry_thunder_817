@@ -281,6 +281,28 @@ class ModesLaunchContractTests(unittest.TestCase):
             smoke["publishers"]["permitted"],
         )
 
+    def test_hardware_smoke_allowlists_nav2_nodes(self) -> None:
+        contract = yaml.safe_load(CONTRACT_YAML.read_text(encoding="utf-8"))
+        smoke = contract["modes"]["hardware_smoke"]
+        allowlist = smoke["nodes"]["allowlist"]
+        for node in (
+            "controller_server", "smoother_server", "planner_server",
+            "behavior_server", "bt_navigator", "waypoint_follower",
+            "velocity_smoother", "lifecycle_manager_navigation",
+            "map_server", "dog_map_node",
+        ):
+            self.assertIn(node, allowlist, f"hardware_smoke allowlist missing {node}")
+        permitted = smoke["publishers"]["permitted"]
+        for entry in (
+            "dog_map_node -> /rog_map/inf_occ",
+            "map_server -> /map",
+            "velocity_smoother -> /control/nav_cmd_vel",
+            "controller_server -> /cmd_vel_controller",
+            "planner_server -> /plan",
+            "smoother_server -> /smoother_server/minco_polynomial_trajectory",
+        ):
+            self.assertIn(entry, permitted, f"hardware_smoke permitted missing {entry}")
+
 
 if __name__ == "__main__":
     unittest.main()

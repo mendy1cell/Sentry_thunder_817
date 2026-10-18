@@ -16,8 +16,7 @@ endif()
 ament_auto_package(
   INSTALL_TO_SHARE
   launch
-  # map
-  # pcd
+  maps
   config
   behavior_trees
   rviz

@@ -8,29 +8,83 @@
 
 echo "[kill_sim] stopping sim-related processes..."
 
-pkill -9 -f "[g]z sim"              2>/dev/null   # gz server + gui + launcher
-pkill -9 -f "[g]z::"                2>/dev/null
-pkill -9 -f "[s]uper_lio_node"      2>/dev/null
-pkill -9 -f "[s]mall_point_lio"     2>/dev/null
-pkill -9 -f "[s]mall_gicp_reloc"    2>/dev/null
-pkill -9 -f "[d]og_map_node"        2>/dev/null
-pkill -9 -f "[n]av_cmd_relay"       2>/dev/null
-pkill -9 -f "[t]est_command_source" 2>/dev/null
-pkill -9 -f "[p]arameter_bridge"    2>/dev/null
-pkill -9 -f "[s]tatic_transform_publisher" 2>/dev/null
-pkill -9 -f "[r]os_gz_sim"          2>/dev/null
-# nav2 servers (only those bound to this workspace's launch sessions)
-pkill -9 -f "nav2_[c]ontroller"     2>/dev/null
-pkill -9 -f "nav2_[p]lanner"        2>/dev/null
-pkill -9 -f "nav2_[b]t_navigator"   2>/dev/null
-pkill -9 -f "nav2_[s]moother"       2>/dev/null
-pkill -9 -f "nav2_[b]ehavior"       2>/dev/null
-pkill -9 -f "nav2_[w]aypoint"       2>/dev/null
-pkill -9 -f "nav2_[v]elocity"       2>/dev/null
-pkill -9 -f "nav2_[l]ifecycle"      2>/dev/null
-pkill -9 -f "[r]eplay_source"       2>/dev/null
+PATTERNS=(
+  "[g]z sim"                    # gz server + gui + launcher
+  "[g]z::"
+  "[s]uper_lio_node"
+  "[s]mall_point_lio"
+  "[s]mall_gicp_reloc"
+  "[d]og_map_node"
+  "[n]av_cmd_relay"
+  "[t]est_command_source"
+  "[p]arameter_bridge"
+  "[s]tatic_transform_publisher"
+  "[r]os_gz_sim"
+  "nav2_[c]ontroller"
+  "nav2_[p]lanner"
+  "nav2_[b]t_navigator"
+  "nav2_[s]moother"
+  "nav2_[b]ehavior"
+  "nav2_[w]aypoint"
+  "nav2_[v]elocity"
+  "nav2_[l]ifecycle"
+  "[r]eplay_source"
+)
 
-sleep 2
+# pgrep -f also sees the shell that invoked this script when the caller put a
+# launch command in the same `bash -c` string.  Never signal this script or any
+# of its ancestors; only descendants/independent simulator processes are
+# eligible for cleanup.
+is_protected_pid() {
+  local candidate="$1"
+  local current="$$"
+  while [ -n "$current" ] && [ "$current" -gt 1 ] 2>/dev/null; do
+    if [ "$candidate" = "$current" ]; then
+      return 0
+    fi
+    current=$(ps -o ppid= -p "$current" 2>/dev/null | tr -d ' ')
+  done
+  return 1
+}
+
+signal_matching() {
+  local signal_name="$1"
+  local pattern="$2"
+  local pid
+  while read -r pid; do
+    [ -z "$pid" ] && continue
+    if ! is_protected_pid "$pid"; then
+      kill -"$signal_name" "$pid" 2>/dev/null || true
+    fi
+  done < <(pgrep -f "$pattern" 2>/dev/null || true)
+}
+
+# ros2 launch handles SIGINT as its normal shutdown path and returns cleanly;
+# use it for the launch supervisor before stopping its child processes.
+signal_matching INT "ros2 launch hero2025_nav_bringup sim_launch.py"
+signal_matching INT "python3 scripts/smoke_sim_navigation.py"
+sleep 3
+
+# Stop launch parents and children cooperatively first.  The old script used
+# SIGKILL immediately and left launch supervisors alive; they could respawn a
+# half-stopped stack while the next run was starting, which looked like a
+# Gazebo crash and also left stale velocity publishers behind.
+for pattern in "${PATTERNS[@]}"; do
+  signal_matching TERM "$pattern"
+done
+
+sleep 3
+
+# A crashed or unresponsive simulator must still be cleaned up.  This second
+# pass is deliberately after the grace period so normal shutdown flushes logs
+# and sends the final zero command first.
+for pattern in "${PATTERNS[@]}"; do
+  signal_matching KILL "$pattern"
+done
+signal_matching KILL "ros2 launch hero2025_nav_bringup sim_launch.py"
+signal_matching KILL "python3 scripts/smoke_sim_navigation.py"
+
+sleep 1
 
 LEFT=$(pgrep -af "[g]z sim|[s]uper_lio_node|[d]og_map_node|nav2_[cpbswl]" 2>/dev/null | wc -l)
 if [ "$LEFT" -eq 0 ]; then

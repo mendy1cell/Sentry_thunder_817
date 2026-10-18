@@ -163,7 +163,41 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   set(ament_cmake_copyright_FOUND TRUE)
   set(ament_cmake_cpplint_FOUND TRUE)
+  # 风格类 linter 对上游遗留代码与 acados 生成代码（model/c_generated_code、
+  # model/*.py）存在大量历史违例，与仓库其他包一致地排除（见 pb_nav2_plugins）
+  list(APPEND AMENT_LINT_AUTO_EXCLUDE
+    ament_cmake_uncrustify
+    ament_cmake_flake8
+    ament_cmake_pep257
+  )
   ament_lint_auto_find_test_dependencies()
+
+  # =============================================================================
+  # gtest: 速度限制钳制纯函数单元测试（clampTwistBySpeedLimit）
+  # 函数为 header-only inline，无需链接本包库（也就不引入 acados 运行时依赖）
+  # =============================================================================
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_mpc_clamp test/test_mpc_clamp.cpp)
+  target_include_directories(test_mpc_clamp PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    ${ACADOS_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIRS}
+  )
+  ament_target_dependencies(test_mpc_clamp
+    rclcpp
+    rclcpp_lifecycle
+    nav2_core
+    nav2_costmap_2d
+    nav2_util
+    pluginlib
+    tf2
+    tf2_ros
+    tf2_geometry_msgs
+    geometry_msgs
+    nav_msgs
+    visualization_msgs
+    interfaces
+  )
 endif()
 
 ament_package()

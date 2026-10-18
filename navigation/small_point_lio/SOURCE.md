@@ -52,3 +52,7 @@ Deliberately excluded (and rejected by the import validator):
 MIT (upstream `LICENSE.txt`, Copyright (c) 2026 hyheiyue). Individual files
 preserve their own headers, including the Open3D-derived MIT implementation
 in `src/utils/io/pcd_io.h`.
+
+## Local deviations
+
+- 2026-09-07: flipped SENTRY_LIVOX_DRIVER default from OFF to ON (this workspace targets MID360 sentry hardware).

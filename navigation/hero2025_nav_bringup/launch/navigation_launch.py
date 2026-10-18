@@ -1,12 +1,18 @@
 import os
+from typing import List
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, SetEnvironmentVariable
-from launch.conditions import IfCondition
+from launch.actions import (
+    DeclareLaunchArgument,
+    GroupAction,
+    SetEnvironmentVariable,
+)
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import LoadComposableNodes, Node
 from launch_ros.descriptions import ComposableNode, ParameterFile
+from launch_ros.parameter_descriptions import ParameterValue
 from nav2_common.launch import RewrittenYaml
 
 # The workspace carries its own BehaviorTree.CPP build (decision/BehaviorTree.CPP)
@@ -25,6 +31,12 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration("use_sim_time")
     autostart = LaunchConfiguration("autostart")
     params_file = LaunchConfiguration("params_file")
+    world = LaunchConfiguration("world")
+    map_yaml_path = LaunchConfiguration("map_yaml_path")
+    # Real-car prior map, installed under share/.../maps (CMakeLists
+    # INSTALL_TO_SHARE). Sim worlds override this via the world lookup below.
+    rmuc_map_path = os.path.join(bringup_dir, "maps", "RMUC.yaml")
+    use_map_server = LaunchConfiguration("use_map_server")
     use_composition = LaunchConfiguration("use_composition")
     container_name = LaunchConfiguration("container_name")
     container_name_full = (namespace, "/", container_name)
@@ -40,6 +52,21 @@ def generate_launch_description():
         "waypoint_follower",
         "velocity_smoother",
     ]
+
+    # map_server is a lifecycle node that only exists on the real-car nav2
+    # path (use_map_server:=true). The sim path keeps it out of the lifecycle
+    # manager's node_names too: nav2_params_sim.yaml has no usable map_server
+    # block and an unconditional map_server would fail configure on an empty
+    # yaml_filename. Built as a PythonExpression coerced to List[str] by
+    # ParameterValue (yaml.safe_load), since launch has no conditional-list
+    # primitive.
+    lifecycle_node_names = ParameterValue(
+        PythonExpression([
+            repr(lifecycle_nodes),
+            " + (['map_server'] if '", use_map_server, "' == 'true' else [])",
+        ]),
+        value_type=List[str],
+    )
 
     # Create our own temporary YAML files that include substitutions
     param_substitutions = {"use_sim_time": use_sim_time, "autostart": autostart}
@@ -136,6 +163,7 @@ def generate_launch_description():
     ])
 
     dog_map_node = Node(
+        namespace=namespace,
         package="dog_map",
         executable="dog_map_node",
         name="dog_map_node",
@@ -143,12 +171,16 @@ def generate_launch_description():
         respawn=use_respawn,
         respawn_delay=2.0,
         arguments=["--ros-args", "--log-level", log_level],
-        parameters=[configured_params],
+        parameters=[
+            configured_params,
+            {"map_yaml_path": resolved_map_yaml_path},
+        ],
     )
     load_nodes = GroupAction(
-        condition=IfCondition(PythonExpression(["not ", use_composition])),
+        condition=UnlessCondition(use_composition),
         actions=[
             Node(
+                namespace=namespace,
                 package="nav2_controller",
                 executable="controller_server",
                 name="controller_server",
@@ -160,6 +192,7 @@ def generate_launch_description():
                 remappings=[("cmd_vel", "cmd_vel_controller")],
             ),
             Node(
+                namespace=namespace,
                 package="nav2_smoother",
                 executable="smoother_server",
                 name="smoother_server",
@@ -170,6 +203,7 @@ def generate_launch_description():
                 arguments=["--ros-args", "--log-level", log_level],
             ),
             Node(
+                namespace=namespace,
                 package="nav2_planner",
                 executable="planner_server",
                 name="planner_server",
@@ -180,6 +214,7 @@ def generate_launch_description():
                 arguments=["--ros-args", "--log-level", log_level],
             ),
             Node(
+                namespace=namespace,
                 package="nav2_behaviors",
                 executable="behavior_server",
                 name="behavior_server",
@@ -188,9 +223,10 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=["--ros-args", "--log-level", log_level],
-                remappings=[('/cmd_vel', '/cmd_vel_controller')]
+                remappings=[("cmd_vel", "cmd_vel_controller")]
             ),
             Node(
+                namespace=namespace,
                 package="nav2_bt_navigator",
                 executable="bt_navigator",
                 name="bt_navigator",
@@ -207,6 +243,7 @@ def generate_launch_description():
                 # /control/nav_cmd_vel.
             ),
             Node(
+                namespace=namespace,
                 package="nav2_waypoint_follower",
                 executable="waypoint_follower",
                 name="waypoint_follower",
@@ -217,6 +254,7 @@ def generate_launch_description():
                 arguments=["--ros-args", "--log-level", log_level],
             ),
             Node(
+                namespace=namespace,
                 package="nav2_velocity_smoother",
                 executable="velocity_smoother",
                 name="velocity_smoother",
@@ -231,6 +269,22 @@ def generate_launch_description():
                 ],
             ),
             Node(
+                namespace=namespace,
+                package="nav2_map_server",
+                executable="map_server",
+                name="map_server",
+                output="screen",
+                respawn=use_respawn,
+                respawn_delay=2.0,
+                parameters=[
+                    configured_params,
+                    {"yaml_filename": rmuc_map_path},
+                ],
+                arguments=["--ros-args", "--log-level", log_level],
+                condition=IfCondition(use_map_server),
+            ),
+            Node(
+                namespace=namespace,
                 package="nav2_lifecycle_manager",
                 executable="lifecycle_manager",
                 name="lifecycle_manager_navigation",
@@ -239,7 +293,7 @@ def generate_launch_description():
                 parameters=[
                     {"use_sim_time": use_sim_time},
                     {"autostart": autostart},
-                    {"node_names": lifecycle_nodes},
+                    {"node_names": lifecycle_node_names},
                 ],
             ),
         ],
@@ -250,6 +304,7 @@ def generate_launch_description():
         target_container=container_name_full,
         composable_node_descriptions=[
             ComposableNode(
+                namespace=namespace,
                 package="nav2_controller",
                 plugin="nav2_controller::ControllerServer",
                 name="controller_server",
@@ -257,18 +312,21 @@ def generate_launch_description():
                 remappings=[("cmd_vel", "cmd_vel_controller")],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_smoother",
                 plugin="nav2_smoother::SmootherServer",
                 name="smoother_server",
                 parameters=[configured_params],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_planner",
                 plugin="nav2_planner::PlannerServer",
                 name="planner_server",
                 parameters=[configured_params],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_behaviors",
                 plugin="behavior_server::BehaviorServer",
                 name="behavior_server",
@@ -278,18 +336,21 @@ def generate_launch_description():
                 ],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_bt_navigator",
                 plugin="nav2_bt_navigator::BtNavigator",
                 name="bt_navigator",
                 parameters=[configured_params],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_waypoint_follower",
                 plugin="nav2_waypoint_follower::WaypointFollower",
                 name="waypoint_follower",
                 parameters=[configured_params],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_velocity_smoother",
                 plugin="nav2_velocity_smoother::VelocitySmoother",
                 name="velocity_smoother",
@@ -300,6 +361,7 @@ def generate_launch_description():
                 ],
             ),
             ComposableNode(
+                namespace=namespace,
                 package="nav2_lifecycle_manager",
                 plugin="nav2_lifecycle_manager::LifecycleManager",
                 name="lifecycle_manager_navigation",
@@ -307,8 +369,33 @@ def generate_launch_description():
                     {
                         "use_sim_time": use_sim_time,
                         "autostart": autostart,
-                        "node_names": lifecycle_nodes,
+                        "node_names": lifecycle_node_names,
                     }
+                ],
+            ),
+        ],
+    )
+
+    # map_server is composable too, but conditions only attach to a whole
+    # LoadComposableNodes action (not to a single ComposableNode), so it is
+    # loaded separately and only when both switches are on.
+    load_map_server_composable = LoadComposableNodes(
+        condition=IfCondition(
+            PythonExpression([
+                "'", use_composition, "'.lower() == 'true' and '",
+                use_map_server, "'.lower() == 'true'",
+            ])
+        ),
+        target_container=container_name_full,
+        composable_node_descriptions=[
+            ComposableNode(
+                namespace=namespace,
+                package="nav2_map_server",
+                plugin="nav2_map_server::MapServer",
+                name="map_server",
+                parameters=[
+                    configured_params,
+                    {"yaml_filename": rmuc_map_path},
                 ],
             ),
         ],

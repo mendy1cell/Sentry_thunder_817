@@ -156,8 +156,7 @@ using CostWeightMatrix = Eigen::Matrix<double, kRefSize, kRefSize>;
  *   }
  *   int status = mpc.solve();
  *   if (status == 0) {
- *       auto u = mpc.get_optimal_control();
- *       auto x_next = mpc.get_optimal_state(1);
+ *       auto x_next = mpc.get_next_state(3);
  *   }
  * @endcode
  */
@@ -197,14 +196,6 @@ class MpcWrapper {
      */
     bool init();
 
-    /**
-     * @brief 检查求解器是否已初始化
-     *
-     * @return true 已初始化
-     * @return false 未初始化
-     */
-    bool is_initialized() const { return is_initialized_; }
-
     // =========================================================================
     // 参数设置接口
     // =========================================================================
@@ -221,15 +212,6 @@ class MpcWrapper {
      * @return false 设置失败
      */
     bool set_weights(const StateWeightMatrix &Q, const InputWeightMatrix &R);
-
-    /**
-     * @brief 设置终端代价权重矩阵
-     *
-     * @param Q_e 终端状态权重矩阵 (6x6)
-     * @return true 设置成功
-     * @return false 设置失败
-     */
-    bool set_terminal_weights(const StateWeightMatrix &Q_e);
 
     /**
      * @brief 设置控制量约束（加速度限制）
@@ -336,40 +318,22 @@ class MpcWrapper {
      */
     int solve();
 
-    /**
-     * @brief 获取求解时间
-     *
-     * @return double 上一次 solve() 的耗时 [s]
-     */
-    double get_solve_time() const { return solve_time_; }
-
     // =========================================================================
     // 结果获取接口
     // =========================================================================
 
     /**
-     * @brief 获取最优控制量 u_0
+     * @brief 获取指定级数的预测状态（速度指令提取源）
      *
-     * @return InputVector 最优控制量 [a_x, a_y, α]^T
-     */
-    InputVector get_optimal_control() const;
-
-    /**
-     * @brief 获取预测时域内某一步的控制量
+     * 真实语义：取第 stage 级预测状态 x_stage 的速度分量
+     * [v_x, v_y, ω] 直接作为速度指令，即 ≈ 0.05*(stage-1) s 前瞻
+     * （MPC 步长 dt = Tf/N = 2.0/40 = 0.05 s）。
+     * stage 默认 3，与历史硬编码第 3 级的行为一致。
      *
-     * @param stage 预测步索引 k ∈ [0, N-1]
-     * @return InputVector 控制量 [a_x, a_y, α]^T
-     */
-    InputVector get_control(int stage) const;
-
-    /**
-     * @brief 获取预测的下一个状态 x_1
-     *
-     * 用于提取速度指令：x_1 中的 [v_x, v_y, ω] 可直接作为速度指令。
-     *
+     * @param stage 预测步索引 k ∈ [0, N]，默认 3
      * @return StateVector 预测状态 [p_x, p_y, ψ, v_x, v_y, ω]^T
      */
-    StateVector get_next_state() const;
+    StateVector get_next_state(int stage = 3) const;
 
     /**
      * @brief 获取预测时域内某一步的状态
@@ -386,13 +350,6 @@ class MpcWrapper {
      */
     std::vector<StateVector> get_predicted_states() const;
 
-    /**
-     * @brief 获取所有预测控制（用于可视化）
-     *
-     * @return std::vector<InputVector> 预测控制序列 [u_0, u_1, ..., u_{N-1}]
-     */
-    std::vector<InputVector> get_predicted_controls() const;
-
     // =========================================================================
     // 工具函数
     // =========================================================================
@@ -406,13 +363,6 @@ class MpcWrapper {
      * @brief 获取 MPC 采样时间 dt
      */
     static constexpr double get_timestep() { return kMpcTimestep; }
-
-    /**
-     * @brief 获取预测时域总时间 Tf
-     */
-    static constexpr double get_prediction_horizon() {
-        return kPredictionHorizon;
-    }
 
    private:
     /// acados OCP 求解器句柄
@@ -435,9 +385,6 @@ class MpcWrapper {
 
     /// 是否已初始化
     bool is_initialized_{false};
-
-    /// 上一次求解耗时 [s]
-    double solve_time_{0.0};
 
     /// 当前状态缓存
     StateVector current_state_;

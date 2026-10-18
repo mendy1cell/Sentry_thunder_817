@@ -74,6 +74,7 @@ def validate_selection(context, *args, **kwargs):
 def generate_launch_description():
     bringup_pkg = get_package_share_directory('hero2025_nav_bringup')
     mode = LaunchConfiguration('mode')
+    namespace = LaunchConfiguration('namespace')
     backend = LaunchConfiguration('backend')
     device_path = LaunchConfiguration('device_path')
     profile_path = LaunchConfiguration('profile_path')
@@ -104,6 +105,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'mode': integrated_mode_value,
+            'namespace': namespace,
             'vision_targets': integrated_vision_targets,
             'decision': 'true',
             'backend': backend,
@@ -115,6 +117,8 @@ def generate_launch_description():
             'mask_id_enabled': LaunchConfiguration('mask_id_enabled'),
             'color_map_file': LaunchConfiguration('color_map_file'),
             'yaml_file': LaunchConfiguration('yaml_file'),
+            'nav2': LaunchConfiguration('nav2'),
+            'lidar_driver': LaunchConfiguration('lidar_driver'),
             'use_sim_time': use_sim_time,
         }.items(),
         condition=IfCondition(
@@ -128,6 +132,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'mode': 'vision_standalone',
+            'namespace': namespace,
             'device_path': device_path,
             'use_sim_time': use_sim_time,
         }.items(),
@@ -144,6 +149,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'world': LaunchConfiguration('world'),
+            'namespace': namespace,
             'backend': backend,
             'headless': LaunchConfiguration('headless'),
         }.items(),
@@ -157,6 +163,9 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'namespace', default_value='',
+            description='Top-level namespace for navigation nodes'),
         DeclareLaunchArgument(
             'mode', default_value='',
             description='integrated | vision_standalone | sim; empty default '
@@ -202,6 +211,15 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'use_sim_time', default_value='false',
             description='must stay false outside sim'),
+        DeclareLaunchArgument(
+            'nav2', default_value='false',
+            description='integrated only: compose the full nav2 stack '
+                        '(navigation_launch.py + map_server + dog_map) on the '
+                        'command chain; default false keeps it fail-closed'),
+        DeclareLaunchArgument(
+            'lidar_driver', default_value='false',
+            description='integrated only: launch the livox lidar driver with '
+                        '/sensors remaps; default false keeps it fail-closed'),
         DeclareLaunchArgument(
             'world', default_value='rmuc_2026',
             description='sim arena world'),

@@ -14,6 +14,12 @@
     # The real-car MID360 path is LIVOX (lidar_type 1) and requires a build
     # with SENTRY_LIVOX_DRIVER=ON plus livox_ros_driver2; it fails closed on
     # builds without that input path.
+    # KNOWN RISK (D1, 2026-09-07): The VELO16 (lidar_type=3) PointCloud2
+    # parser reads the velodyne field `time` (float), but livox PointCloud2
+    # provides `timestamp` (double). The end_time==start_time guard in
+    # ROSWrapper.cpp:570-595 may swallow per-point de-distortion. Real-car
+    # manual verification required (see STARTUP.md). Do NOT change lidar_type
+    # without validating the time field.
     lio.sensor.lidar_type: 3
     lio.sensor.imu_type: 1
     lio.sensor.blind: 2.0

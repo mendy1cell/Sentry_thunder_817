@@ -25,6 +25,9 @@ modes:
     # device_path given -> bench_loopback (PTY bench semantics);
     # absent -> hardware_smoke (validated robot profile required, refuses
     # before any serial open while configured:false).
+    # nav2:=true additionally composes the full nav2 stack (navigation_launch
+    # + map_server + dog_map) on the command chain; nav2 defaults false, so
+    # the nav2 node set in launch_modes.yaml hardware_smoke is opt-in only.
     underlying_modes: [hardware_smoke, bench_loopback]
     required_owners:
       mcu_writer: hardware_bridge

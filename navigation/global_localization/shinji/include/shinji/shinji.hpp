@@ -35,7 +35,6 @@ public:
 
 private:
   void setup_globalmap();
-  ResultT<AlignResult> guess_verify(const pcl::PointCloud<PointT>::ConstPtr& cloud);
   ResultT<AlignResult> coarse_align(const pcl::PointCloud<PointT>::ConstPtr& cloud);
   ResultT<AlignResult> fine_align(const pcl::PointCloud<PointT>::ConstPtr& cloud, const Eigen::Isometry3d& initial_guess);
   // Caller must hold query_mutex (single-lock contract: exactly one layer,

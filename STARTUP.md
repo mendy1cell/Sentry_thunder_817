@@ -117,6 +117,11 @@ ros2 service call /localization/save_map std_srvs/srv/Trigger {}
 - **每次启动前先清残留**：`./scripts/kill_sim.sh`。关 Gazebo 窗口 ≠
   退出仿真（gz server + 全套节点还在后台），残留实例会让下一轮
   “机器人乱飞 / 看不到车”。正确退出 = launch 终端 `Ctrl+C`。
+- `kill_sim.sh` 会先给 launch、Gazebo、LIO 和 Nav2 发送 SIGTERM，等待日志
+  刷新后才清理无响应进程。不要在仿真运行期间反复执行它；需要重启时先
+  `Ctrl+C` 退出当前 launch，再运行脚本。
+- 建议把仿真 launch 保持在前台终端，不要用 `nohup ... &`。这样 Ctrl+C 能沿
+  launch 进程树发送正常退出信号，避免 IDE 终端关闭造成“闪退”或残留节点。
 - **LIO 延迟 10 s 启动**：冷启动期 CPU/仿真时钟抖动窗口内初始化的
   LIO 会不可逆发散（odom 爆表），`sim_launch.py` 已内置延迟，属
   正常设计，不是卡死。

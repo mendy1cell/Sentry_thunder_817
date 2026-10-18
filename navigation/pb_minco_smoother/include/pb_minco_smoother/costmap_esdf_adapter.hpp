@@ -181,10 +181,15 @@ class CostmapESDFAdapter : public ESDFInterface {
                 unsigned int global_idx = (my_min + y) * stride + (mx_min + x);
                 unsigned char cost = char_map[global_idx];
 
-                // 将内切圆范围内的代价都视为硬障碍 (>= 253)
+                // 将内切圆范围内的代价都视为硬障碍 (253/254)
                 // 253 (INSCRIBED_INFLATED_OBSTACLE): 机器人中心碰到此处 =
-                // 边缘撞墙 254 (LETHAL_OBSTACLE): 障碍物本身 255
-                if (cost >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
+                // 边缘撞墙 254 (LETHAL_OBSTACLE): 障碍物本身
+                // 255 (NO_INFORMATION) 视为自由：规划器 allow_unknown=true
+                // 会穿过未知区，若这里当成障碍，机器人"深陷障碍内部"，
+                // 避障代价随轨迹缩短而下降，优化器会把时间压到极短，
+                // 参考速度达 10+ m/s，每次重规划轨迹剧烈跳变。
+                if (cost == nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE ||
+                    cost == nav2_costmap_2d::LETHAL_OBSTACLE) {
                     obstacle_img_.at<uchar>(y, x) = 0;  // 障碍物（前景）
                 } else {
                     obstacle_img_.at<uchar>(y, x) = 255;  // 自由空间（背景）

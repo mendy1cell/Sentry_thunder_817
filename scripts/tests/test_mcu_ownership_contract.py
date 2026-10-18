@@ -85,6 +85,11 @@ class McuOwnershipContractTests(unittest.TestCase):
                 for entry in forbidden:
                     self.assertIn(entry, listed)
 
+    def test_nav2_velocity_publisher_forbidden_from_chassis_and_mcu(self) -> None:
+        forbidden = set(self.contract["modes"]["hardware_smoke"]["publishers"]["forbidden"])
+        self.assertIn("velocity_smoother -> /control/chassis_cmd_vel", forbidden)
+        self.assertIn("velocity_smoother -> mcu", forbidden)
+
     def test_standalone_mode_launches_only_the_driver(self) -> None:
         standalone = self.contract["modes"]["vision_standalone"]
         self.assertEqual(

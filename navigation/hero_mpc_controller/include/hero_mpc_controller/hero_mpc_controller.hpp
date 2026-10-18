@@ -67,9 +67,12 @@
 #ifndef HERO_MPC_CONTROLLER__HERO_MPC_CONTROLLER_HPP_
 #define HERO_MPC_CONTROLLER__HERO_MPC_CONTROLLER_HPP_
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // ROS 2 核心
@@ -135,6 +138,45 @@ struct TrajectoryState {
     double ax;  ///< 加速度 X [m/s²]
     double ay;  ///< 加速度 Y [m/s²]
 };
+
+/**
+ * @brief 按 nav2 速度限制语义对速度指令限幅（纯函数，供 gtest 覆盖）
+ *
+ * 语义对齐 nav2 SpeedLimit 约定（参照 nav2_velocity_smoother 的同名回调），
+ * limit 已由 setSpeedLimit() 统一转换为绝对线速度上限（m/s）：
+ * - limit <= 0 ：不限制，原样返回（基础 max 限幅由调用方负责）
+ * - limit > 0  ：限制线速度合成，角速度仍用基础 max_angular
+ *
+ * @param vx            输出线速度 x（机器人系）[m/s]
+ * @param vy            输出线速度 y（机器人系）[m/s]
+ * @param w             输出角速度 [rad/s]
+ * @param max_linear_xy 基础最大线速度合成 [m/s]
+ * @param max_angular   基础最大角速度 [rad/s]
+ * @param limit         绝对线速度限制（m/s；<=0 表示不限）
+ * @return (vx, vy, w) 限幅后的三元组
+ */
+inline std::tuple<double, double, double> clampTwistBySpeedLimit(
+    double vx, double vy, double w, double max_linear_xy, double max_angular,
+    double limit) {
+    (void)max_linear_xy;  // base linear cap is applied by the caller first
+    if (limit <= 0.0) {
+        // 无限制（含非法负值按不限处理）：原样返回
+        return {vx, vy, w};
+    }
+
+    // 线速度按合成模长限幅（保持方向）
+    const double norm = std::hypot(vx, vy);
+    if (norm > limit && norm > 0.0) {
+        const double scale = limit / norm;
+        vx *= scale;
+        vy *= scale;
+    }
+
+    // 动态线速度限制不改变角速度上限
+    w = std::clamp(w, -max_angular, max_angular);
+
+    return {vx, vy, w};
+}
 
 /**
  * @class HeroMpcController
@@ -308,22 +350,6 @@ class HeroMpcController : public nav2_core::Controller {
     // =========================================================================
 
     /**
-     * @brief 将机器人坐标系速度转换为世界坐标系速度
-     *
-     * 旋转公式:
-     *   v_world_x = v_body_x * cos(yaw) - v_body_y * sin(yaw)
-     *   v_world_y = v_body_x * sin(yaw) + v_body_y * cos(yaw)
-     *
-     * @param vx_body 机器人坐标系 X 速度
-     * @param vy_body 机器人坐标系 Y 速度
-     * @param yaw 机器人航向角
-     * @param vx_world [out] 世界坐标系 X 速度
-     * @param vy_world [out] 世界坐标系 Y 速度
-     */
-    static void bodyToWorld(double vx_body, double vy_body, double yaw,
-                            double& vx_world, double& vy_world);
-
-    /**
      * @brief 将世界坐标系速度转换为机器人坐标系速度
      *
      * 逆旋转公式:
@@ -338,14 +364,6 @@ class HeroMpcController : public nav2_core::Controller {
      */
     static void worldToBody(double vx_world, double vy_world, double yaw,
                             double& vx_body, double& vy_body);
-
-    /**
-     * @brief 角度归一化到 [-π, π]
-     *
-     * @param angle 输入角度 [rad]
-     * @return 归一化后的角度 [rad]
-     */
-    static double normalizeAngle(double angle);
 
     // =========================================================================
     // 可视化函数
@@ -434,9 +452,6 @@ class HeroMpcController : public nav2_core::Controller {
     /// 轨迹是否有效
     bool traj_valid_{false};
 
-    /// 轨迹 ID（用于检测更新）
-    uint32_t traj_id_{0};
-
     // =========================================================================
     // 参数
     // =========================================================================
@@ -456,8 +471,12 @@ class HeroMpcController : public nav2_core::Controller {
     /// 最大角加速度 [rad/s²]
     double max_alpha_{1.0};
 
-    /// 控制器频率 [Hz]
-    double control_frequency_{100.0};
+    /// MPC 前瞻级数：取第 N 级预测状态的速度作为指令 ≈ 0.05*(N-1)s 前瞻
+    /// （MPC 步长 dt = 0.05 s；默认 3 与历史硬编码行为一致）
+    int lookahead_stage_{3};
+
+    /// nav2 绝对线速度限制（m/s；0 = 不限）
+    double speed_limit_{0.0};
 
     /// TF 转换容差
     tf2::Duration transform_tolerance_;
@@ -476,13 +495,6 @@ class HeroMpcController : public nav2_core::Controller {
 
     /// Carrot 预测点索引（用于发布 carrot_pose）
     int carrot_point_index_{5};
-
-    // =========================================================================
-    // 全局路径缓存（兼容 Nav2 接口）
-    // =========================================================================
-
-    /// 全局路径
-    nav_msgs::msg::Path global_plan_;
 };
 
 }  // namespace hero_mpc_controller

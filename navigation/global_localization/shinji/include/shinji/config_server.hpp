@@ -58,7 +58,6 @@ struct GicpConfig {
   double inlier_fraction_threshold{0.8};
   int num_threads{12};
   int num_neighbors{15};
-  double variance{0.25};
 };
 
 struct TeaserConfig {
@@ -85,14 +84,6 @@ struct CropboxConfig {
   Eigen::Vector4f max{Eigen::Vector4f::Zero()};
 };
 
-struct InitialGuessConfig {
-  bool enable{true};
-  double voxel_resolution{0.8};
-  double inlier_fraction_threshold{0.8};
-  Eigen::Vector4f translation{Eigen::Vector4f::Zero()};
-  Eigen::Vector4f rotation{Eigen::Vector4f::Zero()};
-};
-
 class ConfigServer {
 public:
   ConfigServer() = default;
@@ -107,7 +98,6 @@ public:
   GicpConfig gicp;
   TeaserConfig teaser;
   CropboxConfig cropbox;
-  InitialGuessConfig initial_guess;
   StaticExtractorConfig static_extractor;
 
 private:

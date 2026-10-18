@@ -3,7 +3,12 @@
   <BehaviorTree ID="MainTree">
     <RecoveryNode name="NavigateRecovery" number_of_retries="150">
       <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="15.0">
+        <!-- MINCO is an expensive time-parameterized optimizer. Replanning at
+             15 Hz made each new trajectory replace the previous one before
+             the controller could track it, producing visible local-path
+             oscillation. Five Hz keeps obstacle response while preserving
+             trajectory continuity. -->
+        <RateController hz="5.0">
           <RecoveryNode name="ComputePathToPose" number_of_retries="1">
             <Sequence>
               <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>

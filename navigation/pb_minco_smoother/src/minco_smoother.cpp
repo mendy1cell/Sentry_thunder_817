@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <limits>
 #include <nav2_util/geometry_utils.hpp>
 #include <pluginlib/class_list_macros.hpp>
 #include <rclcpp/logging.hpp>
@@ -23,6 +24,25 @@ namespace pb_minco {
 
 using nav2_util::declare_parameter_if_not_declared;
 using std::chrono::steady_clock;
+
+namespace {
+
+// A malformed optimizer result must never become an unbounded ROS Path.  In
+// particular, converting NaN/overflow to int before vector::reserve can turn
+// one bad solve into a length_error and a recovery storm.
+constexpr double kMaxTrajectoryDurationSeconds = 120.0;
+constexpr int kMaxOutputSamples = 2000;
+constexpr std::size_t kMaxDenseSamples = 20000U;
+constexpr double kProjectionPastWindowSeconds = 0.25;
+constexpr double kProjectionFutureWindowSeconds = 0.50;
+// 投影速度与里程计实测速度之差超过该值即认为投影已失效 (m/s)。
+constexpr double kProjectionVelocityMismatch = 0.3;
+
+bool finiteVector2(const Eigen::Vector2d &value) {
+    return value.array().isFinite().all();
+}
+
+}  // namespace
 
 void MincoSmoother::configure(
     const nav2_util::LifecycleNode::WeakPtr &parent, std::string name,
@@ -397,21 +417,31 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             }
         }
 
-        // 热起始速度以里程计实测值为准：投影速度是"假设机器人沿上一条
-        // 轨迹继续行驶"的假想值——目标完成后机器人已停稳，投影仍会
-        // 报出数 m/s 的速度，导致后续目标全部被判"物理不可行"拒绝
-        // （实车同样会触发）。位置/加速度连续性仍由投影提供。
-        {
+        // 热起始速度/加速度：投影与实测一致时沿用投影的完整 PVA，保证
+        // 重规划前后轨迹连续。若每次都改用实测速度并把加速度清零，起步
+        // 阶段每条新轨迹都从静止重新爬坡，高频重规划下 MPC 只能看到
+        // 爬坡最前面的一小段，参考速度始终接近零，机器人原地停滞。
+        // 投影与实测相差过大（例如目标完成后已停稳、或被外力阻挡）时
+        // 投影已失效，改用实测速度并从零加速度起步，避免后续目标被判
+        // "物理不可行"。
+        if (use_projection) {
             std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
-            const double measured_speed = current_robot_vel_2d_.norm();
-            const double projected_speed = head_vel.norm();
-            if (std::abs(measured_speed - projected_speed) > 0.5) {
+            const Eigen::Vector2d measured_vel = current_robot_vel_2d_;
+            if (!finiteVector2(measured_vel) || !finiteVector2(head_vel) ||
+                !finiteVector2(head_acc) ||
+                (measured_vel - head_vel).norm() >
+                    kProjectionVelocityMismatch) {
                 RCLCPP_INFO(
                     logger_,
                     "热起始速度采用实测 %.2f m/s（投影值 %.2f m/s 已失效）",
-                    measured_speed, projected_speed);
+                    measured_vel.norm(), head_vel.norm());
+                head_vel = finiteVector2(measured_vel)
+                               ? measured_vel
+                               : Eigen::Vector2d::Zero();
+                head_acc.setZero();
+            } else if (head_acc.norm() > params_.max_acc) {
+                head_acc *= params_.max_acc / head_acc.norm();
             }
-            head_vel = current_robot_vel_2d_;
         }
 
         // 如果没有有效投影，退化为使用路径第一个点和零速、零加速
@@ -627,6 +657,19 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         Trajectory<5, 2> optimizedTraj;
         optimizer_->getTrajectory(optimizedTraj);
 
+        const double optimized_duration = optimizedTraj.getTotalDuration();
+        if (optimizedTraj.getPieceNum() <= 0 ||
+            !std::isfinite(optimized_duration) || optimized_duration <= 0.0 ||
+            optimized_duration > kMaxTrajectoryDurationSeconds) {
+            RCLCPP_WARN(
+                logger_,
+                "MINCO returned an invalid trajectory (pieces=%d, duration=%.3f); "
+                "discarding it and requesting a fresh Nav2 path",
+                optimizedTraj.getPieceNum(), optimized_duration);
+            has_valid_trajectory_ = false;
+            return false;
+        }
+
         // 11. 缓存优化后的轨迹（供下次重规划时查找投影点）
         last_trajectory_ = optimizedTraj;
         last_trajectory_time_ = clock_->now();
@@ -639,6 +682,12 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         // 12. 将轨迹转换为 Nav2 路径
         nav_msgs::msg::Path smoothedPath =
             trajectoryToPath(optimizedTraj, path.header);
+        if (smoothedPath.poses.size() < 2U) {
+            RCLCPP_WARN(logger_,
+                        "MINCO trajectory could not be sampled into a valid path");
+            has_valid_trajectory_ = false;
+            return false;
+        }
 
         // 13. 更新输出路径（保留给 Nav2 框架）
         path = smoothedPath;
@@ -684,7 +733,24 @@ nav_msgs::msg::Path MincoSmoother::trajectoryToPath(
     path.header = header;
 
     double totalDuration = traj.getTotalDuration();
-    int numSamples = static_cast<int>(totalDuration / params_.output_dt) + 1;
+    if (!std::isfinite(totalDuration) || totalDuration <= 0.0 ||
+        !std::isfinite(params_.output_dt) || params_.output_dt <= 0.0 ||
+        totalDuration > kMaxTrajectoryDurationSeconds) {
+        RCLCPP_WARN(logger_,
+                    "Refusing to sample invalid MINCO trajectory duration %.3f",
+                    totalDuration);
+        return path;
+    }
+
+    const double sample_count = std::ceil(totalDuration / params_.output_dt) + 1.0;
+    if (!std::isfinite(sample_count) || sample_count < 2.0 ||
+        sample_count > static_cast<double>(kMaxOutputSamples)) {
+        RCLCPP_WARN(logger_,
+                    "Refusing to sample MINCO trajectory with %.0f points",
+                    sample_count);
+        return path;
+    }
+    const int numSamples = static_cast<int>(sample_count);
 
     path.poses.reserve(numSamples);
 
@@ -1050,11 +1116,13 @@ MincoSmoother::findProjectionOnTrajectory(const Trajectory<5, 2> &traj,
     }
 
     // 2. 确定搜索范围
-    //    - 起始时间: max(0, elapsed_time) - 已经经过的部分没有参考意义
-    //    - 结束时间: total_duration
-    //    - 考虑到重规划预测时间，稍微向前看一点
-    double search_start = 0.0;
-    double search_end = total_duration;
+    //    只在当前轨迹时间附近投影。此前从 t=0 搜到整条轨迹，重规划
+    //    时很容易选中未来段的近似点，把几米/秒的未来速度和加速度带入
+    //    下一条轨迹，表现为局部路径和速度指令突然抖动。
+    const double search_start = std::max(
+        0.0, elapsed_time - kProjectionPastWindowSeconds);
+    const double search_end = std::min(
+        total_duration, elapsed_time + kProjectionFutureWindowSeconds);
 
     // 如果可搜索范围太小，返回无效
     if (search_end - search_start < params_.projection_search_resolution) {
@@ -1133,9 +1201,21 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     PathProcessingResult result;
     result.success = false;
 
-    if (path.poses.size() < 2) {
-        RCLCPP_WARN(logger_, "processPath: 路径点数太少 (%zu < 2)",
-                    path.poses.size());
+    if (!finiteVector2(start_vel) || !finiteVector2(start_pose) ||
+        !std::isfinite(params_.max_vel) || params_.max_vel <= 0.0 ||
+        !std::isfinite(params_.max_acc) || params_.max_acc <= 0.0 ||
+        !std::isfinite(params_.dense_sample_resolution) ||
+        params_.dense_sample_resolution <= 0.0 ||
+        !std::isfinite(params_.resample_time_resolution) ||
+        params_.resample_time_resolution <= 0.0 || params_.min_waypoints < 2 ||
+        params_.max_waypoints < params_.min_waypoints) {
+        RCLCPP_WARN(logger_, "processPath: invalid finite/path planning parameters");
+        return result;
+    }
+
+    if (path.poses.size() < 2 || path.poses.size() > kMaxDenseSamples) {
+        RCLCPP_WARN(logger_, "processPath: invalid path size (%zu, expected 2..%zu)",
+                    path.poses.size(), kMaxDenseSamples);
         return result;
     }
 
@@ -1169,12 +1249,28 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
         Eigen::Vector2d current_pos(pose.position.x, pose.position.y);
         double current_yaw = tf2::getYaw(pose.orientation);
 
+        if (!finiteVector2(current_pos) || !std::isfinite(current_yaw)) {
+            RCLCPP_WARN(logger_, "processPath: path contains a non-finite pose");
+            return result;
+        }
+
         double segment_dist = (current_pos - last_pos).norm();
 
         // 如果段距离过大，进行细分插值
-        int num_subdivisions = std::max(
-            1, static_cast<int>(
-                   std::ceil(segment_dist / params_.dense_sample_resolution)));
+        const double requested_subdivisions =
+            std::ceil(segment_dist / params_.dense_sample_resolution);
+        if (!std::isfinite(requested_subdivisions) ||
+            requested_subdivisions > static_cast<double>(kMaxDenseSamples) ||
+            dense_samples.size() +
+                    static_cast<std::size_t>(std::max(1.0, requested_subdivisions)) >
+                kMaxDenseSamples) {
+            RCLCPP_WARN(logger_,
+                        "processPath: path segment requires too many samples (%.0f)",
+                        requested_subdivisions);
+            return result;
+        }
+        const int num_subdivisions = std::max(
+            1, static_cast<int>(requested_subdivisions));
 
         for (int j = 1; j <= num_subdivisions; ++j) {
             double t = static_cast<double>(j) / num_subdivisions;
@@ -1306,6 +1402,13 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     }
 
     double total_time = arrival_times.back();
+    if (!std::isfinite(total_time) || total_time <= 0.0 ||
+        total_time > kMaxTrajectoryDurationSeconds) {
+        RCLCPP_WARN(logger_,
+                    "processPath: invalid integrated duration %.3f s",
+                    total_time);
+        return result;
+    }
     RCLCPP_DEBUG(logger_, "processPath: 运动学微元积分总时间: %.2f s",
                  total_time);
 
@@ -1336,15 +1439,37 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
 
     // 兜底：防止时间极小（取 max 后 total_time 必 >= 0.1，无需再判过小）
     total_time = std::max(total_time, 0.1);
+    if (!std::isfinite(total_time) || total_time > kMaxTrajectoryDurationSeconds) {
+        RCLCPP_WARN(logger_,
+                    "processPath: braking-time extension produced invalid duration %.3f s",
+                    total_time);
+        return result;
+    }
 
     // Step 4: 均匀时间重采样
     double time_resolution = params_.resample_time_resolution;
-    int num_waypoints =
-        std::max(params_.min_waypoints,
-                 static_cast<int>(std::ceil(total_time / time_resolution)) + 1);
+    const double requested_waypoints =
+        std::ceil(total_time / time_resolution) + 1.0;
+    if (!std::isfinite(requested_waypoints) || requested_waypoints < 2.0) {
+        RCLCPP_WARN(logger_, "processPath: invalid requested waypoint count %.3f",
+                    requested_waypoints);
+        return result;
+    }
+    int num_waypoints = params_.min_waypoints;
+    if (requested_waypoints < static_cast<double>(params_.max_waypoints)) {
+        num_waypoints = std::max(
+            params_.min_waypoints, static_cast<int>(requested_waypoints));
+    } else {
+        num_waypoints = params_.max_waypoints;
+    }
 
     // 确保路点数不超过最大限制
     num_waypoints = std::min(num_waypoints, params_.max_waypoints);
+    if (num_waypoints < 2 || num_waypoints > params_.max_waypoints) {
+        RCLCPP_WARN(logger_, "processPath: invalid resampled waypoint count %d",
+                    num_waypoints);
+        return result;
+    }
 
     // 重新计算实际的时间间隔
     double actual_time_interval = total_time / (num_waypoints - 1);

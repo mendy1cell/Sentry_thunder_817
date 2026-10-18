@@ -758,9 +758,10 @@ class MincoOptimizer {
             optPoints_.col(i) = x.segment<2>(i * 2);
         }
 
-        for (int i = 0; i < pieceNum_; ++i) {
-            optTimes_(i) = std::exp(x(dimPoints_ + i));
-        }
+        // 必须与 computeCostAndGradient 使用同一映射 τ → T（forwardT）。
+        // 此前用 exp(τ)，输出时间与优化结果不一致，例如 T=0.1 s 会被
+        // 还原成 0.035 s，轨迹被压缩约 3 倍。
+        forwardT(x.segment(dimPoints_, pieceNum_), optTimes_);
 
         minco_.setParameters(optPoints_, optTimes_);
     }

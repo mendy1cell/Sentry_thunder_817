@@ -25,7 +25,7 @@ find_package(nav_msgs REQUIRED)
 find_package(pcl_ros REQUIRED)
 
 option(SENTRY_LIVOX_DRIVER
-  "Build the livox CustomMsg input path (requires livox_ros_driver2)" OFF)
+  "Build the livox CustomMsg input path (requires livox_ros_driver2)" ON)
 if(SENTRY_LIVOX_DRIVER)
   find_package(livox_ros_driver2 REQUIRED)
 endif()

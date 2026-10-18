@@ -19,19 +19,27 @@ def generate_launch_description():
     imu_topic = LaunchConfiguration('imu_topic', default='/sensors/imu')
     lidar_type = LaunchConfiguration('lidar_type', default='livox_pointcloud2')
     save_pcd = LaunchConfiguration('save_pcd', default='false')
+    imu_acc_norm = LaunchConfiguration('imu_acc_norm', default='1.0')
+    imu_satu_acc = LaunchConfiguration('imu_satu_acc', default='3.0')
 
     lm_node = Node(
         package='small_point_lio',
         executable='small_point_lio_node',
         name='small_point_lio',
         output='screen',
-        parameters=[config_yaml,
-                    {'small_point_lio.world_frame': world_frame,
-                      'small_point_lio.lidar_topic': lidar_topic,
-                      'small_point_lio.imu_topic': imu_topic,
-                      'small_point_lio.lidar_type': lidar_type,
-                      'small_point_lio.save_pcd': save_pcd,
-                      'use_sim_time': use_sim_time}],
+        parameters=[
+            config_yaml,
+            {
+                'small_point_lio.world_frame': world_frame,
+                'small_point_lio.lidar_topic': lidar_topic,
+                'small_point_lio.imu_topic': imu_topic,
+                'small_point_lio.lidar_type': lidar_type,
+                'small_point_lio.save_pcd': save_pcd,
+                'small_point_lio.acc_norm': imu_acc_norm,
+                'small_point_lio.satu_acc': imu_satu_acc,
+                'use_sim_time': use_sim_time,
+            },
+        ],
         condition=IfCondition(EqualsSubstitution(backend, 'enabled')),
     )
 
@@ -50,6 +58,12 @@ def generate_launch_description():
         DeclareLaunchArgument('imu_topic', default_value='/sensors/imu'),
         DeclareLaunchArgument('lidar_type', default_value='livox_pointcloud2'),
         DeclareLaunchArgument('save_pcd', default_value='false'),
+        DeclareLaunchArgument(
+            'imu_acc_norm', default_value='1.0',
+            description='raw accelerometer magnitude: 1.0 for g, 9.81 for m/s^2'),
+        DeclareLaunchArgument(
+            'imu_satu_acc', default_value='3.0',
+            description='raw accelerometer saturation threshold in the input unit'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         lm_node,
         disabled_log,

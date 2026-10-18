@@ -38,6 +38,14 @@ add_executable(test_scan_pattern test/test_scan_pattern.cpp)
 target_include_directories(test_scan_pattern PRIVATE include)
 enable_testing()
 add_test(NAME scan_pattern_regression COMMAND test_scan_pattern)
+add_executable(test_holonomic_drive test/test_holonomic_drive.cpp)
+target_link_libraries(test_holonomic_drive
+  gz-sim8::gz-sim8 gz-transport13::gz-transport13 gz-msgs10::gz-msgs10)
+add_test(NAME holonomic_drive_regression COMMAND test_holonomic_drive
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/sentry_robot/model.sdf)
+set_tests_properties(holonomic_drive_regression PROPERTIES
+  ENVIRONMENT "GZ_SIM_SYSTEM_PLUGIN_PATH=$<TARGET_FILE_DIR:gz_holonomic_pose_system>;GZ_PARTITION=sentry_holonomic_regression"
+  TIMEOUT 60)
 ament_add_pytest_test(gazebo_sim_migration test/test_gazebo_sim_migration.py)
 ament_add_pytest_test(sentry_model_contract test/test_sentry_model.py)
 ament_add_pytest_test(static_transform_contract test/test_static_transforms.py)

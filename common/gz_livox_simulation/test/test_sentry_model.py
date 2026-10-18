@@ -16,18 +16,15 @@ def test_sentry_model_preserves_frames_and_extrinsics() -> None:
     root = ElementTree.parse(MODEL_PATH).getroot()
     model = root.find("model")
 
-    # When: links and fixed-joint poses are read from the SDF structure.
-    links = {link.attrib["name"] for link in model.findall("link")}
-    joint_poses = {
-        joint.attrib["name"]: joint.findtext("pose")
-        for joint in model.findall("joint")
-    }
+    # Sensors share one rigid body to avoid fixed-joint acceleration artifacts.
+    base = model.find("link[@name='base_link']")
+    frames = {f.attrib["name"] for f in model.findall("frame")}
 
     # Then: navigation and sensor frame contracts match the measured mounting.
-    assert {"base_footprint", "base_link", "imu_link", "livox_frame"} <= links
-    assert joint_poses["base_footprint_to_base_link"] == "0 0 0.10 0 0 0"
-    assert joint_poses["imu_joint"] == "0.12 0 0.125 0 0 0"
-    assert joint_poses["livox_joint"] == "0.12 0 0.175 0 0 0"
+    assert {"base_footprint", "imu_link", "lidar_link"} <= frames
+    assert base.findtext("pose") == "0 0 0.10 0 0 0"
+    assert base.find("sensor[@type='imu']").findtext("pose") == "-0.011 -0.02329 0.70412 0 0 0"
+    assert base.find("sensor[@type='custom']").findtext("pose") == "0 0 0.66 0 0 0"
 
 
 def test_sentry_model_uses_native_gazebo_plugins_without_odom_or_tf() -> None:
@@ -37,8 +34,8 @@ def test_sentry_model_uses_native_gazebo_plugins_without_odom_or_tf() -> None:
 
     # When: plugin and sensor configuration is inspected structurally.
     controller = model.find("plugin[@name='gz_livox_simulation::HolonomicPoseSystem']")
-    imu = model.find("link[@name='imu_link']/sensor[@type='imu']")
-    livox = model.find("link[@name='livox_frame']/sensor[@type='custom']/plugin")
+    imu = model.find("link[@name='base_link']/sensor[@type='imu']")
+    livox = model.find("link[@name='base_link']/sensor[@type='custom']/plugin")
     model_xml = ElementTree.tostring(model, encoding="unicode")
 
     # Then: only command, IMU, and Livox contracts are configured.
@@ -48,7 +45,7 @@ def test_sentry_model_uses_native_gazebo_plugins_without_odom_or_tf() -> None:
     assert imu.findtext("topic") == "/livox/imu"
     assert imu.findtext("gz_frame_id") == "imu_link"
     assert livox is not None
-    assert livox.findtext("frame_id") == "livox_frame"
+    assert livox.findtext("frame_id") == "lidar_link"
     assert livox.findtext("topic") == "/livox/lidar"
     assert all(marker not in model_xml for marker in ("gazebo_ros", "libgazebo_", "Odometry", "<tf"))
 
@@ -82,3 +79,60 @@ def test_launch_selects_raycast_capable_physics() -> None:
     # Then: the backend exposes ray intersections through Bullet collision queries.
     assert physics_argument in launch_source
     assert collision_detector == "bullet"
+
+
+def test_rmuc2026_floor_slab_has_primitive_collision() -> None:
+    # Given: the RMUC 2026 arena, whose 0.2 m floor slab top is two huge mesh
+    # triangles that a box chassis sinks through under Bullet trimesh contact.
+    import struct
+
+    arena = PACKAGE_ROOT.parent / "pb_rm_simulation" / "meshes" / "RMUC2026_world"
+    link = ElementTree.parse(arena / "model.sdf").getroot().find("model/link")
+    data = (arena / "meshes" / "RMUC2026_world.stl").read_bytes()
+    count = struct.unpack_from("<I", data, 80)[0]
+    slab = []
+    for i in range(count):
+        v = struct.unpack_from("<9f", data, 84 + 50 * i + 12)
+        xs, ys, zs = v[0::3], v[1::3], v[2::3]
+        if all(abs(z * 0.001 - 0.2) < 1e-6 for z in zs) and (
+            max(xs) - min(xs)
+        ) * (max(ys) - min(ys)) * 1e-6 > 200.0:
+            slab.extend(zip(xs, ys))
+
+    # When: the primitive floor collision is located.
+    floor = link.find("collision[@name='floor_slab']")
+    pose = [float(x) for x in floor.findtext("pose").split()]
+    size = [float(x) for x in floor.findtext("geometry/box/size").split()]
+
+    # Then: it covers the mesh slab exactly, top face at the slab top z=0.2.
+    xs = [x * 0.001 for x, _ in slab]
+    ys = [y * 0.001 for _, y in slab]
+    assert len(slab) == 6
+    assert abs(pose[0] - size[0] / 2 - min(xs)) < 1e-3
+    assert abs(pose[0] + size[0] / 2 - max(xs)) < 1e-3
+    assert abs(pose[1] - size[1] / 2 - min(ys)) < 1e-3
+    assert abs(pose[1] + size[1] / 2 - max(ys)) < 1e-3
+    assert abs(pose[2] + size[2] / 2 - 0.2) < 1e-6
+    assert link.find("collision[@name='collision']/geometry/mesh") is not None
+
+
+def test_sentry_chassis_contacts_are_spheres_spanning_the_footprint() -> None:
+    # Given: the chassis collision set. A box collision sinks ~15 cm into the
+    # RMUC arena's slope/step trimesh under Bullet; spheres stay on top.
+    base = ElementTree.parse(MODEL_PATH).getroot().find("model/link[@name='base_link']")
+    collisions = base.findall("collision")
+
+    # When: each contact's shape and offset is read.
+    shapes = {c.find("geometry")[0].tag for c in collisions}
+    radii = {float(c.findtext("geometry/sphere/radius")) for c in collisions}
+    offsets = [[float(v) for v in c.findtext("pose").split()[:3]] for c in collisions]
+
+    # Then: only spheres, filling the 0.30 x 0.30 x 0.12 envelope with no gaps
+    # wider than one radius between neighbours.
+    assert shapes == {"sphere"}
+    assert radii == {0.06}
+    assert len(collisions) == 9
+    assert {(x, y) for x, y, _ in offsets} == {
+        (x, y) for x in (-0.09, 0.0, 0.09) for y in (-0.09, 0.0, 0.09)
+    }
+    assert all(z == 0.0 for _, _, z in offsets)

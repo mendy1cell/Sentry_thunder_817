@@ -1251,12 +1251,20 @@
     }
   ],
   "adaptation": {
-    "CMakeLists.txt": "3cc4b446ed7b8146aab659b2421988464ea21ac2aa2d1df24ed240936b7f616a",
-    "config/hero_normalized.json": "075678e7faf268c74ea23fdfadcae51fb30600945627451c287461f18d696357",
-    "launch/hero_shinji.launch.py": "d7e9a9129a2b70e67c26af48b5497dff784da1a36afb272e058a33b125b26596",
+    ".gitignore": "2913cd4d19e2021aed0d85ae425509f8e3f53e0bbd6f0c2381bc92b50bda5625",
+    "CMakeLists.txt": "517bf2466c57922e1fe9f286479440e5e647d53e8577563f59abed915a1ee50d",
+    "config/config.json": "dc53d5800db68b4fc0f51b170e91c0323039d5d2230a0739fff42aa22a5c2522",
+    "config/hero_normalized.json": "791529cb03faf5f3f4030f28114f1ef0a807e9481ae0e0e267f2bc8e6bf7d590",
+    "include/shinji/config_server.hpp": "bef4e3d7351575da8092149cbc5053d8564f13b46373667a6a8eec84375a5ff9",
+    "include/shinji/shinji.hpp": "71dd8e4cd61ee6aefced9f9852853bf602798f88622e91ec32cc146167aa71c6",
+    "include/shinji/shinji_node.hpp": "50a4e5a44f389335915d6adf250110303a66cc21b19a18ae3dd157cdb1069bfc",
+    "launch/hero_shinji.launch.py": "2b7d29ceddbd4ab2f1a6677b60023a25bf83c774af952ac540e21c31df734dff",
+    "src/shinji/config_server.cpp": "27c419a30bcbdefafa14f85f0a0600bba7d00db53bae9c54a31563c0afd7d7e0",
     "src/shinji/globalmap_server.cpp": "eda52c7e9f5e3fa14578d252a2e72b1e53eca26becd8c1a4240500b108b09a20",
-    "src/shinji/shinji.cpp": "73e59d1a891a0fa65b1464464021ae4f3ddd7ef9a12a9c4a362bf4cac51e46c9",
-    ".gitignore": "2913cd4d19e2021aed0d85ae425509f8e3f53e0bbd6f0c2381bc92b50bda5625"
+    "src/shinji/shinji.cpp": "e6f36f781d2a2176e7310d3eb36ae11f7c9dc83ece34b6bd3d6486c8128d925b",
+    "src/shinji_fpfh_fixture.cpp": "87b35b7268d8a7cf13fd63f24278db4ee4254cdca786466558f1712a77f3993c",
+    "src/shinji_node.cpp": "7e82085581d767b0cc82d039c37187a81c2be0d3eaf6fa98d63d327c084ee828",
+    "test/test_shinji_query.cpp": "c471f46cb9b37bde7150210c7f247f71cffc271f3f96959b8ce2e9025304d9d0"
   },
   "excluded": [
     "build/",

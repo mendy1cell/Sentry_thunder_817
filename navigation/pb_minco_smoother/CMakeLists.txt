@@ -132,6 +132,18 @@ if(BUILD_TESTING)
     pluginlib
     interfaces
   )
+
+  # 局部路径抖动回归：未知代价不作障碍、τ→T 映射一致
+  ament_add_gtest(test_minco_regressions test/test_minco_regressions.cpp)
+  target_include_directories(test_minco_regressions PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    ${EIGEN3_INCLUDE_DIRS}
+    ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(test_minco_regressions ${OpenCV_LIBS})
+  ament_target_dependencies(test_minco_regressions
+    rclcpp
+    nav2_costmap_2d
+  )
 endif()
 
 # 导出

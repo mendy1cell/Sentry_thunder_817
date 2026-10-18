@@ -14,8 +14,12 @@
 
 #include "pb_nav2_plugins/behaviors/back_up_free_space.hpp"
 
+#include <Eigen/Core>
 #include <algorithm>
 #include <cmath>
+
+#include "tf2/utils.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
 namespace pb_nav2_behaviors
 {
@@ -124,6 +128,10 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
   escape_dir_x_ = gx / grad_norm;
   escape_dir_y_ = gy / grad_norm;
 
+  // Capture the robot yaw so onCycleUpdate can express the map-frame escape
+  // direction as a body-frame cmd_vel.
+  escape_yaw_ = tf2::getYaw(initial_pose_.pose.orientation);
+
   // ---- 6. Set up timing ----
   command_x_ = command->target.x;  // maximum travel distance
   command_time_allowance_ = command->time_allowance;
@@ -195,11 +203,16 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onCycleUpdate()
   const double speed = MIN_SPEED + (max_speed_ - MIN_SPEED) * alpha;
 
   // ---- 6. Publish velocity command ----
+  // escape_dir_* live in the map frame; cmd_vel is a body-frame command, so
+  // rotate by the inverse of the yaw captured at onRun time.
+  const Eigen::Vector2d body_dir =
+    rotateMapDirToBody(Eigen::Vector2d(escape_dir_x_, escape_dir_y_), escape_yaw_);
+
   auto cmd_vel = std::make_unique<geometry_msgs::msg::TwistStamped>();
   cmd_vel->header.stamp = clock_->now();
   cmd_vel->header.frame_id = robot_base_frame_;
-  cmd_vel->twist.linear.x = escape_dir_x_ * speed;
-  cmd_vel->twist.linear.y = escape_dir_y_ * speed;
+  cmd_vel->twist.linear.x = body_dir.x() * speed;
+  cmd_vel->twist.linear.y = body_dir.y() * speed;
   vel_pub_->publish(std::move(cmd_vel));
 
   return nav2_behaviors::ResultStatus{nav2_behaviors::Status::RUNNING, BackUpAction::Result::NONE};

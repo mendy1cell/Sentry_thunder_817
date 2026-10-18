@@ -49,3 +49,7 @@ noise.
   `glog`; C++20 is required.
 - Config/launch files reference legacy real-car topics, frames, and device
   IPs; adaptation to the normalized HERO contract is Task 11 work.
+
+## Local deviations
+
+- 2026-09-07: flipped SENTRY_LIVOX_DRIVER default from OFF to ON (this workspace targets MID360 sentry hardware).

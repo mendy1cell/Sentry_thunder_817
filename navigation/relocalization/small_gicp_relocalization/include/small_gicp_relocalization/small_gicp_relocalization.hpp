@@ -75,9 +75,7 @@ private:
   std::string map_frame_;
   std::string odom_frame_;
   std::string prior_pcd_file_;
-  std::string base_frame_;
   std::string robot_base_frame_;
-  std::string lidar_frame_;
   std::string input_cloud_topic_;
   std::string seed_topic_;
   rclcpp::Time last_scan_time_;
@@ -90,7 +88,6 @@ private:
   std::mutex state_mutex_;
 
   pcl::PointCloud<pcl::PointXYZ>::Ptr global_map_;
-  pcl::PointCloud<pcl::PointXYZ>::Ptr registered_scan_;
   pcl::PointCloud<pcl::PointXYZ>::Ptr accumulated_cloud_;
   pcl::PointCloud<pcl::PointCovariance>::Ptr target_;
   pcl::PointCloud<pcl::PointCovariance>::Ptr source_;

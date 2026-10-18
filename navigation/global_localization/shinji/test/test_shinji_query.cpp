@@ -132,8 +132,7 @@ fs::path makeFixture(const std::string& tag) {
     "voxel_resolution": 0.05,
     "inlier_fraction_threshold": 0.0,
     "num_threads": 1,
-    "num_neighbors": 5,
-    "variance": 0.25
+    "num_neighbors": 5
   },
   "teaser": {
     "enable": false,
@@ -157,13 +156,6 @@ fs::path makeFixture(const std::string& tag) {
     "min_x": 0.0, "max_x": 0.0,
     "min_y": 0.0, "max_y": 0.0,
     "min_z": 0.0, "max_z": 0.0
-  },
-  "initial_guess": {
-    "enable": false,
-    "voxel_resolution": 0.8,
-    "inlier_fraction_threshold": 0.5,
-    "translation": [0.0, 0.0, 0.0],
-    "rotation": [0.0, 0.0, 0.0, 1.0]
   },
   "static_extractor": {"enable": false, "min_frame_count": 2, "voxel_resolution": 0.15}
 }

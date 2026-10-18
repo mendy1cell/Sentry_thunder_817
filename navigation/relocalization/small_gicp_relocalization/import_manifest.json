@@ -65,8 +65,8 @@
   "adaptation": {
     "CMakeLists.txt": "ae27b61aa5504f67c4e01ae70eb3151b9fc0a96435e4736a2f1c95c3f3c2a10a",
     "config/hero_normalized.yaml": "cd747ecc6d1bdaeaa4d85f93703ebebfcecc35b930d4646883bd3ac72dcafd2e",
+    "include/small_gicp_relocalization/small_gicp_relocalization.hpp": "0ddfce81301fb292594f844ac79bc316f3889ebb5adf76668e9762f5486dd48b",
     "launch/hero_small_gicp.launch.py": "0a50425321f8fd12cc8449298296a315159a8dffe768c2b1cda8d6864210a381",
-    "src/small_gicp_relocalization.cpp": "32cea555dca24378f74562fc3dabefeee640a2fed50ae10a5e671917ed1c0f0b",
-    "include/small_gicp_relocalization/small_gicp_relocalization.hpp": "428c9bc7a5478c20f827e3bbda6d524f02990619dcda0e5084c720651a3e9b7d"
+    "src/small_gicp_relocalization.cpp": "2f058c92775054a61939903960fc6e5e5f96226c30004bd3edf8e9f5a6fa99eb"
   }
 }

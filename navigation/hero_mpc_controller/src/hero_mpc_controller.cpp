@@ -88,6 +88,26 @@ void HeroMpcController::configure(
                                       rclcpp::ParameterValue(1.0));
     node->get_parameter(plugin_name_ + ".trajectory_timeout", traj_timeout_);
 
+    // MINCO smoother runs as a sibling node (smoother_server), while this
+    // controller is hosted by controller_server. Keep the topic configurable
+    // and resolve a relative value against the common node namespace.
+    std::string minco_trajectory_topic;
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".minco_trajectory_topic",
+        rclcpp::ParameterValue("smoother_server/minco_polynomial_trajectory"));
+    node->get_parameter(plugin_name_ + ".minco_trajectory_topic",
+                        minco_trajectory_topic);
+    if (minco_trajectory_topic.empty()) {
+        throw nav2_core::PlannerException(
+            "MPC minco_trajectory_topic must not be empty");
+    }
+    if (minco_trajectory_topic.front() != '/') {
+        const std::string node_namespace = node->get_namespace();
+        minco_trajectory_topic =
+            (node_namespace == "/" ? "/" : node_namespace + "/") +
+            minco_trajectory_topic;
+    }
+
     // 速度约束参数
     declare_parameter_if_not_declared(node, plugin_name_ + ".max_velocity",
                                       rclcpp::ParameterValue(2.0));
@@ -114,6 +134,21 @@ void HeroMpcController::configure(
                         enable_yaw_tracking_);
     node->get_parameter(plugin_name_ + ".reference_yaw", reference_yaw_);
 
+    // MPC 前瞻级数：取第 N 级预测状态的速度作为指令 ≈ 0.05*(N-1)s 前瞻
+    // （MPC 步长 dt = 0.05 s；默认 3 与历史硬编码第 3 级的行为一致）
+    declare_parameter_if_not_declared(node, plugin_name_ + ".lookahead_stage",
+                                      rclcpp::ParameterValue(3));
+    node->get_parameter(plugin_name_ + ".lookahead_stage", lookahead_stage_);
+    if (lookahead_stage_ < 0 ||
+        lookahead_stage_ > MpcWrapper::get_horizon_steps()) {
+        RCLCPP_WARN(logger_,
+                    "[%s] lookahead_stage=%d 超出 [0, %d]，已钳制到边界",
+                    plugin_name_.c_str(), lookahead_stage_,
+                    MpcWrapper::get_horizon_steps());
+        lookahead_stage_ =
+            std::clamp(lookahead_stage_, 0, MpcWrapper::get_horizon_steps());
+    }
+
     // TF 容差
     double transform_tolerance = 0.1;
     declare_parameter_if_not_declared(node,
@@ -122,11 +157,6 @@ void HeroMpcController::configure(
     node->get_parameter(plugin_name_ + ".transform_tolerance",
                         transform_tolerance);
     transform_tolerance_ = tf2::durationFromSec(transform_tolerance);
-
-    // 控制频率
-    declare_parameter_if_not_declared(node, "controller_frequency",
-                                      rclcpp::ParameterValue(100.0));
-    node->get_parameter("controller_frequency", control_frequency_);
 
     // 权重参数 Q (6 维状态)
     declare_parameter_if_not_declared(
@@ -183,10 +213,11 @@ void HeroMpcController::configure(
     // -------------------------------------------------------------------------
 
     // MINCO 轨迹订阅器
-    // 话题名称: ~/minco_polynomial_trajectory
+    // 话题名称默认解析为 /smoother_server/minco_polynomial_trajectory；
+    // 带 namespace 时由参数解析为同一 namespace 下的 sibling topic。
     minco_traj_sub_ =
         node->create_subscription<interfaces::msg::MincoTrajectory>(
-            "/smoother_server/minco_polynomial_trajectory", rclcpp::QoS(10),
+            minco_trajectory_topic, rclcpp::QoS(10),
             std::bind(&HeroMpcController::mincoTrajectoryCallback, this,
                       std::placeholders::_1));
 
@@ -275,13 +306,15 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
                                                   tf2::TimePointZero);
             tf2::doTransform(pose, robot_pose_map, transform);
         } catch (const tf2::TransformException& ex) {
-            // 降级处理：仅在无法转换时报错，并使用原始 pose
-            // (防止此时没有任何输入给 MPC)
+            // Fail closed: the MPC state and reference trajectory are both in
+            // map, so using an untransformed pose here could generate a
+            // command in the wrong coordinate frame. Keep the trajectory
+            // alive and retry on the next control cycle.
             RCLCPP_ERROR_THROTTLE(
                 logger_, *clock_, 1000,
                 "[%s] 无法将机器人姿态转换到 map 坐标系 (TF Error: %s)",
                 plugin_name_.c_str(), ex.what());
-            robot_pose_map = pose;
+            return cmd_vel;
         }
     } else {
         robot_pose_map = pose;
@@ -292,41 +325,26 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     double y = robot_pose_map.pose.position.y;
     double yaw = tf2::getYaw(robot_pose_map.pose.orientation);
 
-    // 坐标系转换: 将机器人坐标系速度转换为世界坐标系速度
-    // Nav2 提供的 velocity 是机器人坐标系下的速度 (base_link)
-    double vx_body = velocity.linear.x;
-    double vy_body = velocity.linear.y;
-    double omega = velocity.angular.z;
-
     // 步骤 3: 设置 MPC 初始状态
-    // 【工业级改造】状态截断 (State Decoupling)
-    // 速度不再使用带噪声且受迫干扰的真实里程计速度，而是使用 MPC
-    // 上一次的最优预测指令。
-    // 这能有效防串扰（屏蔽细微抖动）和防止死锁（通过积分积攒逃逸力矩）。
-    static double last_cmd_vx_world = 0.0;
-    static double last_cmd_vy_world = 0.0;
-    static double last_cmd_omega = 0.0;
-    static rclcpp::Time last_call_time = clock_->now();
-
-    rclcpp::Time current_time = clock_->now();
-    double dt_call = (current_time - last_call_time).seconds();
-    last_call_time = current_time;
-
-    // 如果控制中断时间过长（例如重规划、停机重新开跑等），将内部记忆库对齐回现实世界
-    // if (dt_call > 0.5) {
-    //     bodyToWorld(vx_body, vy_body, yaw, last_cmd_vx_world,
-    //                 last_cmd_vy_world);
-    //     last_cmd_omega = omega;
-    //     RCLCPP_INFO(
-    //         logger_,
-    //         "[%s] 控制间隔过长(%.2fs)，已重置速度记忆锚点至当前真实里程计",
-    //         plugin_name_.c_str(), dt_call);
-    // }
-
-    // 将混合状态灌入 MPC (位置 x, y, yaw
-    // 严格以里程计为准闭环，速度以指令作为基准)
-    mpc_wrapper_->set_state(x, y, yaw, last_cmd_vx_world, last_cmd_vy_world,
-                            last_cmd_omega);
+    // 与 MINCO smoother 保持一致，使用 Nav2 当前周期传入的实测机体系
+    // 速度，而不是跨轨迹/跨实例保留的上一条 MPC 指令。转换到 map 世界系
+    // 后再注入 MPC，避免目标切换时继承已经失效的速度。
+    double vx_world = std::cos(yaw) * velocity.linear.x -
+                      std::sin(yaw) * velocity.linear.y;
+    double vy_world = std::sin(yaw) * velocity.linear.x +
+                      std::cos(yaw) * velocity.linear.y;
+    double omega = velocity.angular.z;
+    if (!std::isfinite(vx_world) || !std::isfinite(vy_world) ||
+        !std::isfinite(omega)) {
+        RCLCPP_WARN_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 当前里程计速度包含非有限值，MPC 初始速度置零",
+            plugin_name_.c_str());
+        vx_world = 0.0;
+        vy_world = 0.0;
+        omega = 0.0;
+    }
+    mpc_wrapper_->set_state(x, y, yaw, vx_world, vy_world, omega);
 
     // 步骤 4: 计算轨迹相对时间并采样参考轨迹
     double t_current;
@@ -391,20 +409,14 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     }
 
     // 步骤 6: 获取最优速度并转换坐标系
-    // 获取 MPC 预测的下一个状态 x_1
+    // 获取第 lookahead_stage_ 级 MPC 预测状态（≈ 0.05*(N-1)s 前瞻）
     // 从中提取速度分量 [v_x, v_y, ω] 作为速度指令
     // 这比直接积分控制量更稳健
-    StateVector x_next = mpc_wrapper_->get_next_state();
+    StateVector x_next = mpc_wrapper_->get_next_state(lookahead_stage_);
 
     double vx_cmd_world = x_next(kVelX);
     double vy_cmd_world = x_next(kVelY);
     double omega_cmd = x_next(kOmega);
-
-    // 【工业级改造】更新内部指令记忆，供下一帧 MPC
-    // 的起推起点使用（蓄力机制的核心）
-    last_cmd_vx_world = vx_cmd_world;
-    last_cmd_vy_world = vy_cmd_world;
-    last_cmd_omega = omega_cmd;
 
     // 关键坐标系转换: 将世界坐标系速度转换为机器人坐标系速度
     // Nav2 的 cmd_vel 需要机器人坐标系下的速度
@@ -421,6 +433,11 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
 
     omega_cmd = std::clamp(omega_cmd, -max_omega_, max_omega_);
 
+    // nav2 速度限制（speed_limit_ = 0 不限；语义见 clampTwistBySpeedLimit）
+    std::tie(vx_cmd_body, vy_cmd_body, omega_cmd) = clampTwistBySpeedLimit(
+        vx_cmd_body, vy_cmd_body, omega_cmd, max_vel_, max_omega_,
+        speed_limit_);
+
     // 设置输出
     cmd_vel.twist.linear.x = vx_cmd_body;
     cmd_vel.twist.linear.y = vy_cmd_body;
@@ -430,27 +447,38 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     publishPredictedPath(mpc_wrapper_->get_predicted_states());
     publishReferencePath(t_current);
 
-    // RCLCPP_INFO(logger_, "[%s] 输出速度指令: vx=%.2f, vy=%.2f, omega=%.2f",
-    //             plugin_name_.c_str(), cmd_vel.twist.linear.x,
-    //             cmd_vel.twist.linear.y, cmd_vel.twist.angular.z);
     return cmd_vel;
 }
 
 void HeroMpcController::setPlan(const nav_msgs::msg::Path& path) {
-    // 缓存全局路径（兼容 Nav2 接口）
-    global_plan_ = path;
-
     // 注意: 本控制器不使用离散路径，而是通过话题订阅 MINCO 多项式轨迹
     RCLCPP_DEBUG(logger_,
                  "[%s] 收到全局路径 (%zu 个点)，但本控制器使用 MINCO 轨迹",
                  plugin_name_.c_str(), path.poses.size());
 }
 
-void HeroMpcController::setSpeedLimit(const double& /*speed_limit*/,
-                                      const bool& /*percentage*/) {
-    // TODO(jinbo): 实现速度限制功能
-    RCLCPP_WARN_ONCE(logger_, "[%s] setSpeedLimit 功能尚未实现",
-                     plugin_name_.c_str());
+void HeroMpcController::setSpeedLimit(const double& speed_limit,
+                                      const bool& percentage) {
+    // Convert Nav2's two input forms into one internal representation:
+    // speed_limit_ is always an absolute linear-speed cap in m/s.
+    if (!std::isfinite(speed_limit) || speed_limit <= 0.0) {
+        speed_limit_ = 0.0;
+        RCLCPP_INFO(logger_, "[%s] 解除速度限制", plugin_name_.c_str());
+        return;
+    }
+
+    if (percentage) {
+        const double factor = std::clamp(speed_limit / 100.0, 0.0, 1.0);
+        speed_limit_ = max_vel_ * factor;
+        RCLCPP_INFO(logger_,
+                    "[%s] 设置速度限制: %.0f%%（最大线速 %.2f → %.2f m/s）",
+                    plugin_name_.c_str(), speed_limit, max_vel_,
+                    speed_limit_);
+    } else {
+        speed_limit_ = speed_limit;
+        RCLCPP_INFO(logger_, "[%s] 设置速度限制: %.2f m/s（绝对上限）",
+                    plugin_name_.c_str(), speed_limit);
+    }
 }
 
 // MINCO 轨迹处理函数
@@ -458,8 +486,43 @@ void HeroMpcController::mincoTrajectoryCallback(
     const interfaces::msg::MincoTrajectory::SharedPtr msg) {
     std::lock_guard<std::mutex> lock(traj_mutex_);
 
+    // -------------------------------------------------------------------------
+    // 入口防御：空/非法轨迹直接拒绝（traj_valid_ 置 false 并返回）
+    // 此前空轨迹会通过下方的系数数量校验（0 == 0），被置为 valid 且采样出
+    // 全零参考速度。三个条件各自独立检查，便于日志定位具体病因。
+    // -------------------------------------------------------------------------
+
     // 解析轨迹段数
     size_t num_segments = msg->durations.size();
+
+    // 条件 1: 轨迹无段（空轨迹）
+    if (num_segments == 0) {
+        RCLCPP_WARN(logger_, "[%s] 拒绝空 MINCO 轨迹: num_segments == 0",
+                    plugin_name_.c_str());
+        traj_valid_ = false;
+        return;
+    }
+
+    // 条件 2: 系数数组为空
+    if (msg->coefficients.empty()) {
+        RCLCPP_WARN(logger_,
+                    "[%s] 拒绝空 MINCO 轨迹: coefficients 为空 (%zu 段)",
+                    plugin_name_.c_str(), num_segments);
+        traj_valid_ = false;
+        return;
+    }
+
+    // 条件 3: 起始时间非法（<= 0，零时刻或负时刻无法计算相对时间 t）
+    if (msg->start_time.sec < 0 ||
+        (msg->start_time.sec == 0 && msg->start_time.nanosec == 0)) {
+        RCLCPP_WARN(logger_,
+                    "[%s] 拒绝非法 MINCO 轨迹: start_time <= 0 (sec=%d, "
+                    "nanosec=%u)",
+                    plugin_name_.c_str(), msg->start_time.sec,
+                    msg->start_time.nanosec);
+        traj_valid_ = false;
+        return;
+    }
 
     // 验证数据完整性
     // 每段有 2 维 x 6 系数 = 12 个数据 (S=3 五次多项式)
@@ -508,7 +571,6 @@ void HeroMpcController::mincoTrajectoryCallback(
 
     // 更新轨迹元数据
     traj_start_time_ = rclcpp::Time(msg->start_time);
-    traj_id_ = msg->trajectory_id;
     traj_valid_ = true;
 }
 
@@ -548,10 +610,6 @@ TrajectoryState HeroMpcController::sampleTrajectory(double t) const {
     state.vy = evaluatePolynomialDerivative(seg.y_coeffs, local_t_);
     state.ax = evaluatePolynomialSecondDerivative(seg.x_coeffs, local_t_);
     state.ay = evaluatePolynomialSecondDerivative(seg.y_coeffs, local_t_);
-    // RCLCPP_INFO(logger_,
-    //             "sampleTrajectory: local_t_ =%.2f, "
-    //             "x=%.2f, y=%.2f, vx=%.2f, vy=%.2f",
-    //             local_t_, state.x, state.y, state.vx, state.vy);
     return state;
 }
 
@@ -613,20 +671,6 @@ bool HeroMpcController::findSegment(double t, size_t& segment_index,
 // 坐标系转换函数
 // =============================================================================
 
-void HeroMpcController::bodyToWorld(double vx_body, double vy_body, double yaw,
-                                    double& vx_world, double& vy_world) {
-    // 旋转矩阵 R(yaw):
-    // [ cos(yaw)  -sin(yaw) ]
-    // [ sin(yaw)   cos(yaw) ]
-    //
-    // v_world = R * v_body
-    double c = std::cos(yaw);
-    double s = std::sin(yaw);
-
-    vx_world = vx_body * c - vy_body * s;
-    vy_world = vx_body * s + vy_body * c;
-}
-
 void HeroMpcController::worldToBody(double vx_world, double vy_world,
                                     double yaw, double& vx_body,
                                     double& vy_body) {
@@ -640,16 +684,6 @@ void HeroMpcController::worldToBody(double vx_world, double vy_world,
 
     vx_body = vx_world * c + vy_world * s;
     vy_body = -vx_world * s + vy_world * c;
-}
-
-double HeroMpcController::normalizeAngle(double angle) {
-    while (angle > M_PI) {
-        angle -= 2.0 * M_PI;
-    }
-    while (angle < -M_PI) {
-        angle += 2.0 * M_PI;
-    }
-    return angle;
 }
 
 // =============================================================================
@@ -687,17 +721,11 @@ void HeroMpcController::publishPredictedPath(
             carrot_in_base.header.frame_id = "base_link";
             carrot_in_base.header.stamp = current_time;
 
-            // 如果 carrot_pose 距离 base_link 原点大于 15cm (0.15m)
-            // 才发布，避免导航过冲时产生原地掉头
-            double dist_to_base = std::hypot(carrot_in_base.pose.position.x,
-                                             carrot_in_base.pose.position.y);
-            // if (dist_to_base > 0.15) {
             interfaces::msg::NavOutput nav_output_msg;
             nav_output_msg.header = carrot_in_base.header;
             nav_output_msg.mode = 0; // 0: normal navigation
             nav_output_msg.point = carrot_in_base;
             carrot_pose_pub_->publish(nav_output_msg);
-            // }
         } catch (const tf2::TransformException& ex) {
             RCLCPP_WARN_THROTTLE(logger_, *clock_, 1000,
                                  "[%s] 无法获取 map->base_link 变换: %s",
@@ -714,13 +742,7 @@ void HeroMpcController::publishPredictedPath(
 
     visualization_msgs::msg::MarkerArray marker_array;
 
-    // 1. 定义删除标记（用于清理可能存在的旧标记）
-    visualization_msgs::msg::Marker delete_marker;
-    delete_marker.action = visualization_msgs::msg::Marker::DELETEALL;
-    // marker_array.markers.push_back(delete_marker); // Nav2 Lifecycle
-    // Publisher 可能不支持混合 Action，通常直接覆盖即可
-
-    // 2. 遍历预测状态生成球体 Marker
+    // 遍历预测状态生成球体 Marker
     for (size_t i = 0; i < predicted_states.size(); ++i) {
         const auto& state = predicted_states[i];
 

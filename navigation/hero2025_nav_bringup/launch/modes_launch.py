@@ -30,6 +30,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
+    AppendEnvironmentVariable,
     DeclareLaunchArgument,
     IncludeLaunchDescription,
     LogInfo,
@@ -114,6 +115,7 @@ def generate_launch_description():
     bringup_pkg = get_package_share_directory('hero2025_nav_bringup')
     default_urdf_path = os.path.join(bringup_pkg, 'urdf', 'sentry27.urdf')
     mode = LaunchConfiguration('mode')
+    namespace = LaunchConfiguration('namespace')
     backend = LaunchConfiguration('backend')
     profile_path = LaunchConfiguration('profile_path')
     device_path = LaunchConfiguration('device_path')
@@ -392,6 +394,77 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('decision')),
     )
 
+    # Opt-in real-car nav2 stack (task 5 F2): composed only on the serial
+    # modes that own the command chain, and only when nav2:=true (fail-closed
+    # default off). map_server is enabled here (real-car prior map) and the
+    # real-car nav2_params.yaml is used; sim composes its own navigation_launch
+    # include in sim_launch.py with use_map_server defaulting off.
+    nav2 = LaunchConfiguration('nav2')
+    nav2_condition = PythonExpression([
+        "'", mode, "' in ['bench_loopback', 'hardware_smoke'] and '",
+        nav2, "' == 'true'",
+    ])
+
+    navigation_include = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(bringup_pkg, 'launch', 'navigation_launch.py')
+        ),
+        launch_arguments={
+            'namespace': namespace,
+            'use_map_server': 'true',
+            'params_file': os.path.join(
+                bringup_pkg, 'config', 'nav2_params.yaml'),
+            'use_sim_time': 'false',
+        }.items(),
+        condition=IfCondition(nav2_condition),
+    )
+
+    # hero_mpc_controller (controller_server FollowPath plugin) dlopens acados'
+    # libhpipm/libacados at runtime; mirror sim_launch.py's LD_LIBRARY_PATH
+    # injection so the real-car nav2 stack can resolve them.
+    acados_lib_env = AppendEnvironmentVariable(
+        'LD_LIBRARY_PATH', LaunchConfiguration('acados_lib_dir'),
+        condition=IfCondition(nav2_condition),
+    )
+
+    # Opt-in real-car livox lidar driver (task 6 F2): composes the
+    # livox_ros_driver2 MID360 driver directly (equivalent to its
+    # msg_MID360_launch.py) with xfer_format=4 (kAllMsg: dual output of
+    # CustomMsg /livox/lidar + PointCloud2 /livox/lidar/pointcloud, see
+    # lddc.cpp GetCurrentPublisher), remapped onto the contracted /sensors/*
+    # interface. Only hardware_smoke and only when lidar_driver:=true
+    # (fail-closed default off).
+    lidar_driver = LaunchConfiguration('lidar_driver')
+    lidar_driver_condition = PythonExpression([
+        "'", mode, "' == 'hardware_smoke' and '",
+        lidar_driver, "' == 'true'",
+    ])
+
+    livox_lidar_driver = Node(
+        package='livox_ros_driver2',
+        executable='livox_ros_driver2_standalone',
+        name='lidar_driver',
+        output='screen',
+        parameters=[{
+            'xfer_format': 4,
+            'multi_topic': 0,
+            'data_src': 0,
+            'publish_freq': 10.0,
+            'output_data_type': 0,
+            'frame_id': 'livox_frame',
+            'user_config_path': PathJoinSubstitution([
+                FindPackageShare('livox_ros_driver2'),
+                'config',
+                'MID360_config.json',
+            ]),
+        }],
+        remappings=[
+            ('/livox/lidar/pointcloud', '/sensors/lidar'),
+            ('/livox/imu', '/sensors/imu'),
+        ],
+        condition=IfCondition(lidar_driver_condition),
+    )
+
     disabled_log = LogInfo(
         msg='bringup mode disabled: no nodes launched, no motion, no sensor input',
         condition=IfCondition(
@@ -400,6 +473,9 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'namespace', default_value='',
+            description='Top-level namespace for the Nav2 stack'),
         DeclareLaunchArgument(
             'mode', default_value='disabled',
             description=' | '.join(ALLOWED_MODES)),
@@ -451,6 +527,24 @@ def generate_launch_description():
                         'decision_node + tovision_adapter; bench_loopback|'
                         'hardware_smoke only); default false keeps decision '
                         'startup fail-closed'),
+        DeclareLaunchArgument(
+            'nav2', default_value='false',
+            description='compose the full nav2 stack (navigation_launch.py + '
+                        'map_server + dog_map) on the bench_loopback/'
+                        'hardware_smoke command chain; default false keeps '
+                        'the stack fail-closed'),
+        DeclareLaunchArgument(
+            'lidar_driver', default_value='false',
+            description='hardware_smoke only: launch the livox lidar driver '
+                        'with /sensors/* remaps; default false keeps the '
+                        'driver fail-closed'),
+        DeclareLaunchArgument(
+            'acados_lib_dir',
+            default_value=os.path.join(
+                os.environ.get('ACADOS_SOURCE_DIR', '/home/ben/acados'),
+                'lib'),
+            description='acados lib dir for hero_mpc_controller '
+                        '(libhpipm/libacados), nav2 composition only'),
         OpaqueFunction(function=validate_mode),
         lio_include,
         map_odom_identity,
@@ -460,6 +554,8 @@ def generate_launch_description():
         supervisor,
         vision_targets_include,
         decision_include,
+        navigation_include,
+        acados_lib_env,
         replay_source,
         test_command_source,
         bench_reference_source,
@@ -468,5 +564,6 @@ def generate_launch_description():
         fake_vel_transform,
         hardware_bridge,
         rm_serial_driver,
+        livox_lidar_driver,
         disabled_log,
     ])

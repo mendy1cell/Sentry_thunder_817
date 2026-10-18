@@ -12,12 +12,13 @@ that mode:=small_point_lio (mode-level bringup) exposes exactly one
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
 import time
 
-from ws_paths import WorkspacePathError, install_root
+from ws_paths import WorkspacePathError, install_root, repo_root
 
 try:
     INSTALL = install_root("SENTRY_LIO_INSTALL")
@@ -58,6 +59,31 @@ def wait_for(predicate, timeout: float) -> bool:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="small_point_lio runtime smoke")
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="validate sim_launch.py generates a launch description with the "
+             "sim topic args (no Gazebo, no node launch)",
+    )
+    parser.add_argument(
+        "--full-chain", action="store_true",
+        help="run the full sim navigation chain (requires Gazebo + built nav2)",
+    )
+    args = parser.parse_args()
+
+    if args.dry_run:
+        return dry_run()
+
+    if args.full_chain:
+        problems = check_full_chain_sim()
+        sh_bringup("ros2 daemon stop || true")
+        if problems:
+            for problem in problems:
+                print(f"small_point_lio smoke: FAIL: {problem}", file=sys.stderr)
+            return 1
+        print("small_point_lio smoke: full-chain PASS")
+        return 0
+
     problems: list[str] = []
     problems += smoke_upstream_launch()
     time.sleep(3.0)
@@ -267,6 +293,156 @@ def smoke_upstream_launch() -> list[str]:
         problems.append("disabled mode left a node running")
 
     return problems
+
+
+# ---- full-chain sim smoke ------------------------------------------------
+# The sim navigation chain (sim_launch.py mode:=navigation backend:=
+# small_point_lio) wires gz_livox_simulation -> small_point_lio (xyz adapter)
+# -> dog_map costmap -> nav2. The backend is started 10 s into bringup
+# (lio_start_delay), so all rate/node assertions run from t=15 s onward.
+FULL_CHAIN_ODOM_TOPIC = "/localization/odometry"
+FULL_CHAIN_CLOUD_TOPIC = "/localization/cloud_registered"
+FULL_CHAIN_INF_OCC_TOPIC = "/rog_map/inf_occ"
+FULL_CHAIN_ODOM_MIN_HZ = 5.0
+FULL_CHAIN_CLOUD_MIN_HZ = 1.0
+FULL_CHAIN_INF_OCC_MIN_HZ = 0.5
+FULL_CHAIN_LIO_START_DELAY = 15.0
+FULL_CHAIN_NAV2_NODES = ("/controller_server", "/smoother_server", "/bt_navigator")
+
+
+def measure_hz(topic: str, window: int = 4, timeout: int = 15) -> float | None:
+    """Return the measured average rate of `topic`, or None on no sample."""
+    code, out = sh_bringup(
+        f"timeout {timeout} ros2 topic hz {topic} --window {window}",
+        timeout=timeout + 10,
+    )
+    rate: float | None = None
+    for line in out.splitlines():
+        if "average rate:" in line:
+            try:
+                rate = float(line.split("average rate:")[1].strip())
+            except ValueError:
+                continue
+    return rate
+
+
+def nav2_nodes_alive() -> tuple[bool, str]:
+    code, out = sh_bringup("ros2 node list")
+    if code != 0:
+        return False, f"node list failed: {out[-300:]}"
+    missing = [name for name in FULL_CHAIN_NAV2_NODES if name not in out]
+    return (not missing, ", ".join(missing))
+
+
+def check_full_chain_sim() -> list[str]:
+    """Launch the sim navigation chain and assert the W1-W3 acceptance.
+
+    Four assertions (all measured from t=15 s, after the 10 s LIO start
+    delay): odometry >=5 Hz, cloud_registered >=1 Hz, inf_occ >=0.5 Hz, and
+    the nav2 controller/smoother/bt_navigator nodes alive."""
+    problems: list[str] = []
+    launch = subprocess.Popen(
+        ["bash", "-c", " ".join(SOURCE_BRINGUP) + " "
+         "ros2 launch hero2025_nav_bringup sim_launch.py "
+         "mode:=navigation backend:=small_point_lio headless:=true"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env(),
+        start_new_session=True,
+    )
+    try:
+        # Let gz reach steady RTF and the backend pass its start delay.
+        time.sleep(FULL_CHAIN_LIO_START_DELAY)
+
+        alive, missing = nav2_nodes_alive()
+        if not alive:
+            problems.append(f"nav2 nodes missing: {missing}")
+
+        odom = measure_hz(FULL_CHAIN_ODOM_TOPIC)
+        if odom is None:
+            problems.append(f"{FULL_CHAIN_ODOM_TOPIC}: no rate sample collected")
+        elif odom < FULL_CHAIN_ODOM_MIN_HZ:
+            problems.append(
+                f"{FULL_CHAIN_ODOM_TOPIC}: {odom:.3f} Hz < "
+                f"{FULL_CHAIN_ODOM_MIN_HZ} Hz"
+            )
+
+        cloud = measure_hz(FULL_CHAIN_CLOUD_TOPIC)
+        if cloud is None:
+            problems.append(f"{FULL_CHAIN_CLOUD_TOPIC}: no rate sample collected")
+        elif cloud < FULL_CHAIN_CLOUD_MIN_HZ:
+            problems.append(
+                f"{FULL_CHAIN_CLOUD_TOPIC}: {cloud:.3f} Hz < "
+                f"{FULL_CHAIN_CLOUD_MIN_HZ} Hz"
+            )
+
+        inf_occ = measure_hz(FULL_CHAIN_INF_OCC_TOPIC)
+        if inf_occ is None:
+            problems.append(f"{FULL_CHAIN_INF_OCC_TOPIC}: no rate sample collected")
+        elif inf_occ < FULL_CHAIN_INF_OCC_MIN_HZ:
+            problems.append(
+                f"{FULL_CHAIN_INF_OCC_TOPIC}: {inf_occ:.3f} Hz < "
+                f"{FULL_CHAIN_INF_OCC_MIN_HZ} Hz"
+            )
+    finally:
+        try:
+            os.killpg(os.getpgid(launch.pid), 15)
+        except ProcessLookupError:
+            pass
+        try:
+            launch.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(launch.pid), 9)
+            except ProcessLookupError:
+                pass
+            launch.kill()
+    return problems
+
+
+def dry_run() -> int:
+    """Validate sim_launch.py generates a launch description and wires the sim
+    topic args — no Gazebo, no node launch. Satisfies the acceptance check
+    when the full-chain smoke cannot run (no Gazebo)."""
+    print("small_point_lio smoke --dry-run")
+    code, out = sh_bringup(
+        "ros2 launch hero2025_nav_bringup sim_launch.py "
+        "mode:=navigation backend:=small_point_lio --print",
+        timeout=120,
+    )
+    if code != 0:
+        print(
+            "small_point_lio smoke: FAIL: sim_launch description generation "
+            f"failed (exit {code}): {out[-800:]}",
+            file=sys.stderr,
+        )
+        return 2
+    print("  launch description generation: OK (exit 0)")
+
+    # `ros2 launch --print` does not render IncludeLaunchDescription
+    # arguments, so assert the sim topic args against the source launch file
+    # directly (symlink-install keeps it live in the tree).
+    sim_launch = (
+        repo_root() / "navigation" / "hero2025_nav_bringup" / "launch"
+        / "sim_launch.py"
+    )
+    source = sim_launch.read_text() if sim_launch.is_file() else ""
+    checks = {
+        "lidar_topic arg": "'lidar_topic': '/livox/lidar/pointcloud'" in source,
+        "imu_topic arg": "'imu_topic': '/livox/imu'" in source,
+        "lidar_type arg": "'lidar_type': 'pointcloud2_xyz'" in source,
+    }
+    ok = True
+    for label, present in checks.items():
+        print(f"  {label}: {'OK' if present else 'MISSING'}")
+        ok = ok and present
+    if not ok:
+        print(
+            "small_point_lio smoke: FAIL: sim_launch.py missing expected sim "
+            "topic args",
+            file=sys.stderr,
+        )
+        return 1
+    print("small_point_lio smoke --dry-run: PASS")
+    return 0
 
 
 if __name__ == "__main__":

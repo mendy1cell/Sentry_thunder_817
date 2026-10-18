@@ -5,8 +5,8 @@ Requires a sourced ROS Jazzy environment and the built super_lio install
 (SENTRY_LIO_INSTALL, SENTRY_WS_INSTALL, or <SENTRY_WS_ROOT or the scripts/
 parent>/install — resolved by scripts/ws_paths.py). Verifies:
 node starts, normalized output remaps and services exist, disabled backend
-launches nothing, and the LIVOX lidar type fails closed on builds without
-the livox input path.
+launches nothing, and the livox input path is compiled by default
+(explicit -DSENTRY_LIVOX_DRIVER=OFF builds still fail closed).
 """
 
 from __future__ import annotations
@@ -111,12 +111,20 @@ def main() -> int:
     if "/super_lio" in after:
         problems.append("disabled mode left a node running")
 
+    # The default build now compiles the livox input path (SENTRY_LIVOX_DRIVER
+    # defaults ON), so a LIVOX lidar_type request must NOT hit the fail-closed
+    # branch: the node subscribes to the livox CustomMsg topic and stays alive
+    # until `timeout` kills it (exit 124). The fail-closed branch still works:
+    # a package explicitly rebuilt with -DSENTRY_LIVOX_DRIVER=OFF throws
+    # "livox input path not compiled" from ROSWrapper.cpp:332-337 instead.
     code, out = sh(
         "timeout 20 ros2 run super_lio super_lio_node --ros-args -p lio.sensor.lidar_type:=1 "
         "-p lio.ros.lidar_topic:=/sensors/lidar -p lio.ros.imu_topic:=/sensors/imu"
     )
-    if code == 0 or "livox input path not compiled" not in out:
-        problems.append("LIVOX request did not fail closed")
+    if "livox input path not compiled" in out:
+        problems.append("LIVOX path not compiled (default build should include it)")
+    elif code != 124:
+        problems.append(f"LIVOX node exited early (code {code}); expected to stay alive until timeout")
 
     if problems:
         for problem in problems:

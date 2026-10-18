@@ -30,7 +30,7 @@ find_package(Eigen3 REQUIRED)
 find_package(TBB REQUIRED)
 
 option(SENTRY_LIVOX_DRIVER
-  "Build the livox CustomMsg lidar adapter (requires livox_ros_driver2)" OFF)
+  "Build the livox CustomMsg lidar adapter (requires livox_ros_driver2)" ON)
 if(SENTRY_LIVOX_DRIVER)
   find_package(livox_ros_driver2 REQUIRED)
 endif()
@@ -77,7 +77,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 
 if(SENTRY_LIVOX_DRIVER)
   target_compile_definitions(${PROJECT_NAME} PUBLIC HAVE_LIVOX_DRIVER=1)
-  ament_target_dependencies(${PROJECT_NAME} PUBLIC livox_ros_driver2)
+  ament_target_dependencies(${PROJECT_NAME} livox_ros_driver2)
 endif()
 
 rclcpp_components_register_nodes(${PROJECT_NAME}

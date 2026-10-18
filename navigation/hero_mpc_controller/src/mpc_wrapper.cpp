@@ -30,7 +30,6 @@
 
 #include "hero_mpc_controller/mpc_wrapper.hpp"
 
-#include <chrono>
 #include <stdexcept>
 
 namespace hero_mpc_controller {
@@ -46,8 +45,7 @@ MpcWrapper::MpcWrapper()
       nlp_in_(nullptr),
       nlp_out_(nullptr),
       nlp_solver_(nullptr),
-      is_initialized_(false),
-      solve_time_(0.0) {
+      is_initialized_(false) {
     // 初始化状态缓存
     current_state_.setZero();
 
@@ -103,7 +101,6 @@ MpcWrapper::MpcWrapper(MpcWrapper&& other) noexcept
       nlp_out_(other.nlp_out_),
       nlp_solver_(other.nlp_solver_),
       is_initialized_(other.is_initialized_),
-      solve_time_(other.solve_time_),
       current_state_(other.current_state_),
       W_(other.W_),
       W_e_(other.W_e_) {
@@ -135,7 +132,6 @@ MpcWrapper& MpcWrapper::operator=(MpcWrapper&& other) noexcept {
         nlp_out_ = other.nlp_out_;
         nlp_solver_ = other.nlp_solver_;
         is_initialized_ = other.is_initialized_;
-        solve_time_ = other.solve_time_;
         current_state_ = other.current_state_;
         W_ = other.W_;
         W_e_ = other.W_e_;
@@ -243,21 +239,6 @@ bool MpcWrapper::set_weights(const StateWeightMatrix& Q,
         ocp_nlp_cost_model_set(nlp_config_, nlp_dims_, nlp_in_, k, "W",
                                W_.data());
     }
-
-    return true;
-}
-
-bool MpcWrapper::set_terminal_weights(const StateWeightMatrix& Q_e) {
-    if (!is_initialized_) {
-        std::cerr << "[MpcWrapper] 错误: 求解器未初始化" << std::endl;
-        return false;
-    }
-
-    W_e_ = Q_e;
-
-    // 设置终端代价权重 (k = N)
-    ocp_nlp_cost_model_set(nlp_config_, nlp_dims_, nlp_in_, kHorizonSteps, "W",
-                           W_e_.data());
 
     return true;
 }
@@ -393,25 +374,31 @@ int MpcWrapper::solve() {
         return -1;
     }
 
-    // 记录求解开始时间
-    auto start_time = std::chrono::high_resolution_clock::now();
-
     // -------------------------------------------------------------------------
     // 调用 acados 求解器
     // -------------------------------------------------------------------------
     int status =
         omnidirectional_robot_dynamic_acados_solve(acados_ocp_capsule_);
 
-    // 记录求解结束时间
-    auto end_time = std::chrono::high_resolution_clock::now();
-    solve_time_ = std::chrono::duration<double>(end_time - start_time).count();
-
-    // 输出求解状态
+    // A newly replaced MINCO trajectory can invalidate the previous RTI/QP
+    // warm start. ACADOS_MINSTEP (status 4) is recoverable in this case;
+    // clear the QP memory once and retry with the current state/reference
+    // instead of making the controller publish a zero command for a cycle.
     if (status != 0) {
-        std::cerr << "[MpcWrapper] 警告: acados 求解返回非零状态 " << status
-                  << std::endl;
+        const int first_status = status;
+        omnidirectional_robot_dynamic_acados_reset(acados_ocp_capsule_, 1);
+        status = omnidirectional_robot_dynamic_acados_solve(acados_ocp_capsule_);
+        if (status != 0) {
+            std::cerr << "[MpcWrapper] 警告: acados 求解返回非零状态 "
+                      << first_status << "，重置后仍为 " << status << std::endl;
+        } else {
+            std::cerr << "[MpcWrapper] acados 首次求解状态 " << first_status
+                      << "，清理 QP 热启动后重试成功" << std::endl;
+        }
+        return status;
     }
 
+    // 输出求解状态
     return status;
 }
 
@@ -419,28 +406,9 @@ int MpcWrapper::solve() {
 // 结果获取接口
 // =============================================================================
 
-InputVector MpcWrapper::get_optimal_control() const { return get_control(0); }
-
-InputVector MpcWrapper::get_control(int stage) const {
-    InputVector u;
-    u.setZero();
-
-    if (!is_initialized_) {
-        std::cerr << "[MpcWrapper] 错误: 求解器未初始化" << std::endl;
-        return u;
-    }
-
-    if (stage < 0 || stage >= kHorizonSteps) {
-        std::cerr << "[MpcWrapper] 错误: 无效的阶段索引 " << stage << std::endl;
-        return u;
-    }
-
-    ocp_nlp_out_get(nlp_config_, nlp_dims_, nlp_out_, stage, "u", u.data());
-
-    return u;
+StateVector MpcWrapper::get_next_state(int stage) const {
+    return get_state(stage);
 }
-
-StateVector MpcWrapper::get_next_state() const { return get_state(3); }
 
 StateVector MpcWrapper::get_state(int stage) const {
     StateVector x;
@@ -475,22 +443,6 @@ std::vector<StateVector> MpcWrapper::get_predicted_states() const {
     }
 
     return states;
-}
-
-std::vector<InputVector> MpcWrapper::get_predicted_controls() const {
-    std::vector<InputVector> controls(kHorizonSteps);
-
-    if (!is_initialized_) {
-        std::cerr << "[MpcWrapper] 错误: 求解器未初始化" << std::endl;
-        return controls;
-    }
-
-    for (int k = 0; k < kHorizonSteps; ++k) {
-        ocp_nlp_out_get(nlp_config_, nlp_dims_, nlp_out_, k, "u",
-                        controls[k].data());
-    }
-
-    return controls;
 }
 
 }  // namespace hero_mpc_controller

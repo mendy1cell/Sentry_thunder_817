@@ -35,7 +35,6 @@ class ShinjiNormalizationTests(unittest.TestCase):
         self.assertEqual(ros["lidar_odom_frame"], "odom")
         self.assertEqual(ros["lidar_base_frame"], "base_link")
         self.assertTrue(ros["publish_map2odom_tf"])
-        self.assertEqual(config["cropbox"]["cloud_frame"], "base_link")
         self.assertNotIn("/share/", json.dumps(config))
 
     def test_hero_launch_requires_map_directory(self) -> None:

@@ -16,6 +16,8 @@
 #ifndef PB_NAV2_PLUGINS__BEHAVIORS__BACK_UP_FREE_SPACE_HPP_
 #define PB_NAV2_PLUGINS__BEHAVIORS__BACK_UP_FREE_SPACE_HPP_
 
+#include <Eigen/Core>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -29,6 +31,29 @@ using BackUpAction = nav2_msgs::action::BackUp;
 
 namespace pb_nav2_behaviors
 {
+
+/**
+ * @brief Rotate a direction vector from the map frame into the robot body frame.
+ *
+ * The ESDF escape direction is computed from the costmap and therefore
+ * expressed in the global (map) frame, while cmd_vel is a body-frame command.
+ * This applies the inverse of the robot's yaw rotation:
+ *
+ *   v_body = R(-yaw) * v_map = [ cos(yaw)*x + sin(yaw)*y,
+ *                               -sin(yaw)*x + cos(yaw)*y ]
+ *
+ * Pure function (no ROS state) so it can be unit-tested directly.
+ *
+ * @param map_dir Direction vector in the map frame.
+ * @param yaw     Robot yaw in the map frame [rad].
+ * @return The equivalent direction vector in the robot body frame.
+ */
+inline Eigen::Vector2d rotateMapDirToBody(const Eigen::Vector2d & map_dir, double yaw)
+{
+  const double c = std::cos(yaw);
+  const double s = std::sin(yaw);
+  return Eigen::Vector2d(c * map_dir.x() + s * map_dir.y(), -s * map_dir.x() + c * map_dir.y());
+}
 
 /**
  * @class pb_nav2_behaviors::BackUpFreeSpace
@@ -59,9 +84,13 @@ protected:
   // Lightweight local ESDF computed from the costmap message
   pb_nav2_plugins::LocalESDF esdf_;
 
-  // Normalised escape direction (ESDF gradient direction)
+  // Normalised escape direction (ESDF gradient direction, map frame)
   double escape_dir_x_{0.0};
   double escape_dir_y_{0.0};
+
+  // Robot yaw in the map frame captured at onRun time, used to rotate the
+  // map-frame escape direction into the body frame before publishing cmd_vel
+  double escape_yaw_{0.0};
 
   // Timestamp when the escape motion started (for smooth ramp-up)
   rclcpp::Time start_time_;

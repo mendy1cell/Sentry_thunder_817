@@ -6,8 +6,7 @@
 
 dog_map_node:
     ros__parameters:
-      odin_topic: "/localization/cloud_registered"
-      cloud_topic: "/livox/cloud_scans"
+      cloud_topic: "/localization/cloud_registered"
       half_map_size: 10.0 #以车为中心的局部地图,也就是点云分析范围
       resolution_z: 0.01 #z方向分辨率,用于高层分析
       heighter_than_ground_threshold: 0.091 #地面分割
@@ -20,7 +19,6 @@ dog_map_node:
       MAX_LOG_MID360: 34
       MAX_LOG_ODIN1: 34
       MIN_LOG: 5
-      map_yaml_path: ""
 bt_navigator:
   ros__parameters:
     use_sim_time: false
@@ -42,9 +40,9 @@ controller_server:
   ros__parameters:
     use_sim_time: false
     odom_topic: /localization/odometry
-    controller_frequency: 100.0
+    controller_frequency: 50.0
     min_x_velocity_threshold: 0.001
-    min_y_velocity_threshold: 0.5
+    min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 0.3
     progress_checker_plugins: ["progress_checker"]
@@ -63,16 +61,18 @@ controller_server:
       # 真实栈:MPC。此前在仿真发散是 LIO 启动窗口时间紊乱的连带后果
       # (当时还没有 lio_start_delay);delay 生效后需回归验证。
       plugin: "hero_mpc_controller::HeroMpcController"
-      max_velocity: 2.2
+      minco_trajectory_topic: "smoother_server/minco_polynomial_trajectory"
+      max_velocity: 0.6
       max_omega: 1.5
-      max_acceleration: 3.0
+      max_acceleration: 0.8
       max_alpha: 1.0
       enable_yaw_tracking: false
       reference_yaw: 0.0
-      controller_frequency: 100.0
+      controller_frequency: 50.0
       weight_q: [800.0, 800.0, 20.0, 100.0, 100.0, 5.0]
       weight_r: [1.0, 1.0, 0.5]
       carrot_point_index: 8
+      lookahead_stage: 1
     
 local_costmap:
   local_costmap:
@@ -213,8 +213,8 @@ smoother_server:
       mean_time_lower_bound: 0.9      # T_i 下界 = avg_T * 0.9
       mean_time_upper_bound: 1.1      # T_i 上界 = avg_T * 1.1
       # ========== 动力学约束 ==========
-      max_vel: 2.2                 # 最大速度 (m/s)
-      max_acc: 3.0                 # 最大加速度 (m/s²)
+      max_vel: 0.6                 # 最大速度 (m/s)
+      max_acc: 0.8                 # 最大加速度 (m/s²)
       safe_distance: 0.3           # 安全距离 (m)
       # ========== 路径处理参数 ==========
       min_waypoints: 2             # 最少路点数
@@ -275,10 +275,10 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [3.0, 3.0, 3.5]
-    min_velocity: [-3.0, -3.0, -3.5]
-    max_accel: [4.5, 4.5, 5.0]
-    max_decel: [-4.5, -4.5, -5.0]
+    max_velocity: [0.6, 0.6, 1.5]
+    min_velocity: [-0.6, -0.6, -1.5]
+    max_accel: [0.8, 0.8, 2.0]
+    max_decel: [-1.5, -1.5, -2.0]
     odom_topic: /localization/odometry
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

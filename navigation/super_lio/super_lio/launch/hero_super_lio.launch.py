@@ -24,7 +24,7 @@ def generate_launch_description():
         executable='super_lio_node',
         name='super_lio',
         output='screen',
-        parameters=[config_yaml,
+        parameters=[config_yaml, LaunchConfiguration('extra_params_file'),
                     {'lio.ros.world_frame': world_frame,
                      'lio.ros.lidar_topic': lidar_topic,
                      'lio.ros.imu_topic': imu_topic,
@@ -55,6 +55,8 @@ def generate_launch_description():
                                           '(SENTRY_LIVOX_DRIVER build), '
                                           '3=VELO16 PointCloud2 (default)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('extra_params_file', default_value=config_yaml,
+                              description='Optional environment-specific parameter overrides'),
         super_lio_node,
         disabled_log,
     ])

@@ -457,9 +457,13 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
       odom_imu.pose.pose.orientation.z = q.z();
       odom_imu.pose.pose.orientation.w = q.w();
 
-      odom_imu.twist.twist.linear.x = imu_state.v(0);
-      odom_imu.twist.twist.linear.y = imu_state.v(1);
-      odom_imu.twist.twist.linear.z = imu_state.v(2);
+      // nav_msgs/Odometry.twist is expressed in child_frame_id.  The ESKF
+      // stores v in the world frame, so rotate it back into imu_link before
+      // publishing; Nav2 and the MINCO smoother both rely on this contract.
+      const V3 imu_velocity_body = imu_state.R.transpose() * imu_state.v;
+      odom_imu.twist.twist.linear.x = imu_velocity_body(0);
+      odom_imu.twist.twist.linear.y = imu_velocity_body(1);
+      odom_imu.twist.twist.linear.z = imu_velocity_body(2);
 
       odom_imu.twist.twist.angular.x = imu_state.w(0);
       odom_imu.twist.twist.angular.y = imu_state.w(1);
@@ -670,9 +674,14 @@ void ROSWrapper::pub_odom(const NavState& state){
   odom.pose.pose.orientation.z = temp_q[2];
   odom.pose.pose.orientation.w = temp_q[3];
 
-  odom.twist.twist.linear.x = state.v[0];
-  odom.twist.twist.linear.y = state.v[1];
-  odom.twist.twist.linear.z = state.v[2];
+  // state.v is maintained in world_frame, while the Odometry child frame is
+  // imu_link. Publish the body-frame velocity required by the ROS/Nav2
+  // Odometry contract; publishing world velocity here causes a second
+  // world/body rotation in the MPC controller whenever yaw changes.
+  const V3 velocity_body = state.R.R_.transpose() * state.v;
+  odom.twist.twist.linear.x = velocity_body[0];
+  odom.twist.twist.linear.y = velocity_body[1];
+  odom.twist.twist.linear.z = velocity_body[2];
 
   pub_odom_->publish(odom);    // imu frame -> lidar frequency
 
