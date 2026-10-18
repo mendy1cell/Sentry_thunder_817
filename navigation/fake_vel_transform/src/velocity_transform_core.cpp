@@ -112,7 +112,7 @@ TransformConfigResult make_transform_config(const TransformConfig &config) {
                          config.max_linear,     config.max_angular,
                          config.command_timeout, config.reference_timeout,
                          config.static_spin,    config.forward_input_angular_z,
-                         odometry_frame};
+                         odometry_frame,        config.plan_heading_rotation};
 }
 
 namespace {
@@ -122,7 +122,7 @@ TransformConfig materialize_frames(TransformConfig config) {
                            config.max_linear,      config.max_angular,
                            config.command_timeout, config.reference_timeout,
                            config.static_spin,     config.forward_input_angular_z,
-                           config.map_frame};
+                           config.map_frame,       config.plan_heading_rotation};
   }
   return config;
 }
@@ -191,7 +191,8 @@ VelocityTransformCore::evaluate(const SteadyTime now) const {
   if (!odometry_) {
     return fault(TransformStatus::missing_odometry);
   }
-  if (!plan_) {
+  const bool rotate = config_.plan_heading_rotation;
+  if (rotate && !plan_) {
     return fault(TransformStatus::missing_plan);
   }
   if (!command_->valid) {
@@ -200,7 +201,7 @@ VelocityTransformCore::evaluate(const SteadyTime now) const {
   if (!odometry_->valid) {
     return fault(TransformStatus::invalid_odometry);
   }
-  if (!plan_->valid) {
+  if (rotate && !plan_->valid) {
     return fault(TransformStatus::invalid_plan);
   }
   if (!spin_valid_) {
@@ -212,12 +213,13 @@ VelocityTransformCore::evaluate(const SteadyTime now) const {
   if (now - odometry_->received_at >= config_.reference_timeout) {
     return fault(TransformStatus::stale_odometry);
   }
-  if (now - plan_->received_at >= config_.reference_timeout) {
+  if (rotate && now - plan_->received_at >= config_.reference_timeout) {
     return fault(TransformStatus::stale_plan);
   }
 
-  const double current_angle = plan_->value - odometry_->value;
-  const double angle_diff = -current_angle;
+  // Passthrough keeps angle_diff = 0, so the rotation below is the identity.
+  const double angle_diff =
+      rotate ? -(plan_->value - odometry_->value) : 0.0;
   double bounded_x = command_->value.linear_x;
   double bounded_y = command_->value.linear_y;
   const double largest = std::max(std::fabs(bounded_x), std::fabs(bounded_y));

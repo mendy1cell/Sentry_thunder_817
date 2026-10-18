@@ -197,6 +197,7 @@ private:
          rclcpp::Parameter("reference_timeout", 0.08),
          rclcpp::Parameter("static_spin", 0.0),
          rclcpp::Parameter("forward_input_angular_z", true),
+         rclcpp::Parameter("plan_heading_rotation", true),
          rclcpp::Parameter("use_sim_time", false)});
   }
 

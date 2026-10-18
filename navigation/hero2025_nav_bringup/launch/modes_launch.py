@@ -245,6 +245,10 @@ def generate_launch_description():
             'static_spin': 0.0,
             'forward_input_angular_z': True,
             'odometry_frame': 'odom',
+            # The MPC already outputs base_link velocity (world->base_link
+            # with the LIO yaw; base_link = the big-yaw/gimbal frame the MCU
+            # expects), so no second plan-heading rotation and no /local_plan.
+            'plan_heading_rotation': False,
         }],
         condition=IfCondition(
             PythonExpression(["'", mode, "' in ['bench_loopback', 'hardware_smoke']"])

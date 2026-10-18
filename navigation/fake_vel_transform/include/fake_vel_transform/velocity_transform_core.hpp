@@ -65,6 +65,12 @@ struct TransformConfig {
   // (no relocalization). Set to "odom" when a relocalization node owns
   // map->odom and the backend odometry drifts in the odom frame.
   const std::string odometry_frame;
+  // true: legacy policy, rotate the command by (plan heading - robot yaw)
+  // and require a fresh /local_plan. false: passthrough, the input is
+  // already in base_link (the MPC rotates world->base_link with the same
+  // LIO yaw), so only limits and stale/invalid gates apply. Library callers
+  // keep the legacy default; the node defaults to passthrough.
+  const bool plan_heading_rotation{true};
 };
 
 enum class TransformConfigError : std::uint8_t {

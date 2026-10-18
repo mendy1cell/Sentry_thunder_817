@@ -1,12 +1,16 @@
 # fake_vel_transform
 
-唯一 `/control/chassis_cmd_vel` 发布者：把 Nav2 局部路径朝向系的速度
-旋转到机器人实际朝向系（实车 legacy 四分之一路径策略移植），并叠加
-受限 spin。
+唯一 `/control/chassis_cmd_vel` 发布者：对 Nav2 速度做限幅、过期/非法
+清零后发给底盘，并叠加受限 spin。
 
-- 订阅 `/control/nav_cmd_vel`、`/localization/odometry`、`/local_plan`、
-  `/control/spin_cmd`；发布 `/control/chassis_cmd_vel`。
-- **帧语义显式分离**：`map_frame` 校验路径帧（恒为 map），
+- **默认透传**（`plan_heading_rotation:=false`）：MPC 已用 LIO 朝向把世界系
+  速度转到 `base_link`（雷达在大 yaw 上，即下位机要求的云台系），这里不再
+  旋转，也不订阅 `/local_plan`。
+- **legacy 模式**（`plan_heading_rotation:=true`）：按 `/local_plan` 四分之一
+  处朝向与里程计朝向之差旋转（老上位机假底盘系策略），且要求路径新鲜。
+- 订阅 `/control/nav_cmd_vel`、`/localization/odometry`、`/control/spin_cmd`
+  （legacy 模式另订阅 `/local_plan`）；发布 `/control/chassis_cmd_vel`。
+- **帧语义显式分离**：`map_frame` 校验路径帧（恒为 map，仅 legacy 模式），
   `odometry_frame` 校验里程计帧（恒为 odom，后端统一链路
   map→odom→base_link，由顶层 launch 派生）。
 - **stale-zero**：任一参考过期/非法/NaN 时只发精确正零；steady_clock

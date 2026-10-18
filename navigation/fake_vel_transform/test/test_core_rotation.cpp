@@ -77,6 +77,61 @@ TEST(VelocityTransformCore, HandlesWraparoundAndVectorNormSaturation) {
   EXPECT_NEAR(result.output.angular_z, 2.8, 1e-12);
 }
 
+TransformConfig passthrough(const double max_linear = 2.0) {
+  return {"map", "base_link", max_linear, 2.8, 100ms, 100ms, 0.0, true, "",
+          false};
+}
+
+TEST(VelocityTransformCore, PassthroughIgnoresPlanAndRobotYaw) {
+  // Given: passthrough mode, an arbitrary robot yaw and no plan at all.
+  const TwistInput command{0.3, -0.4, 9.0, 8.0, 7.0, 0.2};
+  for (const double robot_yaw : {0.0, 1.0, -2.5, kPi}) {
+    VelocityTransformCore core(passthrough());
+    core.update_odometry("map", "base_link", yaw(robot_yaw), SteadyTime{});
+    core.update_command(command, SteadyTime{});
+
+    // When: the output is evaluated.
+    const auto result = core.evaluate(SteadyTime{});
+
+    // Then: x/y/yaw pass unrotated; the non-planar axes stay zero.
+    EXPECT_EQ(result.status, fake_vel_transform::TransformStatus::ready);
+    EXPECT_DOUBLE_EQ(result.output.linear_x, 0.3);
+    EXPECT_DOUBLE_EQ(result.output.linear_y, -0.4);
+    EXPECT_DOUBLE_EQ(result.output.angular_z, 0.2);
+    EXPECT_DOUBLE_EQ(result.output.linear_z, 0.0);
+  }
+}
+
+TEST(VelocityTransformCore, PassthroughKeepsLimitsAndStaleGates) {
+  using fake_vel_transform::TransformStatus;
+  const SteadyTime start{};
+  // Given: an oversized command in passthrough mode.
+  VelocityTransformCore core(passthrough(1.0));
+  core.update_odometry("map", "base_link", yaw(0.7), start);
+  core.update_command({3.0, 4.0, 0.0, 0.0, 0.0, 0.0}, start);
+
+  // When/Then: the planar norm is bounded and direction is preserved.
+  const auto bounded = core.evaluate(start);
+  EXPECT_NEAR(std::hypot(bounded.output.linear_x, bounded.output.linear_y), 1.0,
+              1e-12);
+  EXPECT_NEAR(bounded.output.linear_y / bounded.output.linear_x, 4.0 / 3.0,
+              1e-12);
+
+  // When/Then: stale command and stale odometry still fail closed, and a
+  // later plan message never re-enables the plan gate.
+  EXPECT_EQ(core.evaluate(start + 100ms).status, TransformStatus::stale_command);
+  core.update_command({0.1, 0.0, 0.0, 0.0, 0.0, 0.0}, start + 150ms);
+  EXPECT_EQ(core.evaluate(start + 150ms).status,
+            TransformStatus::stale_odometry);
+  VelocityTransformCore no_odometry(passthrough());
+  no_odometry.update_command({0.1, 0.0, 0.0, 0.0, 0.0, 0.0}, start);
+  EXPECT_EQ(no_odometry.evaluate(start).status,
+            TransformStatus::missing_odometry);
+  no_odometry.update_odometry("map", "base_link", yaw(0.0), start);
+  no_odometry.update_plan("odom", {{0.0, 0.0, 0.0, 0.0}}, start);
+  EXPECT_EQ(no_odometry.evaluate(start).status, TransformStatus::ready);
+}
+
 TEST(VelocityTransformCore, AppliesForwardAndBoundedSpinPolicies) {
   // Given: forwarding disabled, static spin, and an oversized dynamic spin.
   auto core =

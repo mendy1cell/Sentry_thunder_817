@@ -102,9 +102,12 @@ public:
         kOdometryTopic, rclcpp::QoS(10).reliable(),
         [this](const nav_msgs::msg::Odometry &input) { odometry(input); },
         options);
-    plan_subscription_ = node_.create_subscription<nav_msgs::msg::Path>(
-        kPlanTopic, rclcpp::QoS(10).reliable(),
-        [this](const nav_msgs::msg::Path &input) { plan(input); }, options);
+    // Passthrough mode never reads the plan, so it must not wait on one.
+    if (config.transform.plan_heading_rotation) {
+      plan_subscription_ = node_.create_subscription<nav_msgs::msg::Path>(
+          kPlanTopic, rclcpp::QoS(10).reliable(),
+          [this](const nav_msgs::msg::Path &input) { plan(input); }, options);
+    }
     spin_subscription_ =
         node_.create_subscription<example_interfaces::msg::Float32>(
             kSpinTopic, rclcpp::QoS(10).reliable(),

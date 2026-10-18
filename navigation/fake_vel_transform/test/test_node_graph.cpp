@@ -33,6 +33,7 @@ rclcpp::NodeOptions bench_options() {
        rclcpp::Parameter("reference_timeout", 0.08),
        rclcpp::Parameter("static_spin", 0.0),
        rclcpp::Parameter("forward_input_angular_z", true),
+       rclcpp::Parameter("plan_heading_rotation", true),
        rclcpp::Parameter("use_sim_time", false)});
 }
 
@@ -250,6 +251,76 @@ TEST_F(NodeGraphTest, PublishesBoundedTransformAndZerosOnStaleOrFault) {
                exact_zero(outputs.back());
       },
       50ms));
+  ASSERT_NE(output_subscription, nullptr);
+}
+
+TEST_F(NodeGraphTest, DefaultPassthroughMovesWithoutLocalPlanPublisher) {
+  // Given: the default node (no plan_heading_rotation override) and no
+  // /local_plan publisher anywhere in the graph, as on the real car.
+  auto overrides = bench_options().parameter_overrides();
+  overrides.erase(
+      std::remove_if(overrides.begin(), overrides.end(),
+                     [](const rclcpp::Parameter &parameter) {
+                       return parameter.get_name() == "plan_heading_rotation";
+                     }),
+      overrides.end());
+  auto source = std::make_shared<rclcpp::Node>("test_command_source");
+  std::vector<geometry_msgs::msg::Twist> outputs;
+  auto output_subscription =
+      source->create_subscription<geometry_msgs::msg::Twist>(
+          "/control/chassis_cmd_vel", rclcpp::QoS(10).reliable(),
+          [&outputs](const geometry_msgs::msg::Twist &message) {
+            outputs.push_back(message);
+          });
+  auto node = std::make_shared<fake_vel_transform::FakeVelTransformNode>(
+      rclcpp::NodeOptions().parameter_overrides(overrides));
+  auto command = source->create_publisher<geometry_msgs::msg::Twist>(
+      "/control/nav_cmd_vel", rclcpp::QoS(10).reliable());
+  auto odometry = source->create_publisher<nav_msgs::msg::Odometry>(
+      "/localization/odometry", rclcpp::QoS(10).reliable());
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(source);
+  executor.add_node(node);
+  ASSERT_TRUE(spin_until(
+      executor,
+      [&]() {
+        return command->get_subscription_count() == 1U &&
+               odometry->get_subscription_count() == 1U;
+      },
+      500ms));
+
+  // When: a base_link command arrives with the robot at an arbitrary yaw.
+  nav_msgs::msg::Odometry odometry_message;
+  odometry_message.header.frame_id = "map";
+  odometry_message.child_frame_id = "base_link";
+  odometry_message.pose.pose.orientation = yaw(2.0);
+  geometry_msgs::msg::Twist command_message;
+  command_message.linear.x = 0.3;
+  command_message.linear.y = -0.4;
+  odometry->publish(odometry_message);
+  static_cast<void>(spin_until(executor, []() { return false; }, 5ms));
+  const auto before_command = outputs.size();
+  command->publish(command_message);
+  ASSERT_TRUE(spin_until(
+      executor,
+      [&]() {
+        return std::any_of(
+            outputs.begin() + static_cast<std::ptrdiff_t>(before_command),
+            outputs.end(),
+            [](const auto &output) { return !exact_zero(output); });
+      },
+      500ms));
+  const auto moved = *std::find_if(
+      outputs.begin() + static_cast<std::ptrdiff_t>(before_command),
+      outputs.end(), [](const auto &output) { return !exact_zero(output); });
+
+  // Then: the node does not subscribe to /local_plan, the command is passed
+  // through unrotated, and a stale command still zeros the chassis.
+  EXPECT_TRUE(node->get_subscriptions_info_by_topic("/local_plan").empty());
+  EXPECT_NEAR(moved.linear.x, 0.3, 1e-12);
+  EXPECT_NEAR(moved.linear.y, -0.4, 1e-12);
+  EXPECT_TRUE(spin_until(
+      executor, [&]() { return exact_zero(outputs.back()); }, 100ms));
   ASSERT_NE(output_subscription, nullptr);
 }
 

@@ -50,9 +50,11 @@ RuntimeConfig load_node_config(rclcpp::Node &node) {
   const RuntimeConfig base = std::get<RuntimeConfig>(result);
   const auto odometry_frame =
       node.declare_parameter<std::string>("odometry_frame", "");
-  if (odometry_frame.empty()) {
-    return base;
-  }
+  // Default false: the Nav2 command is already in base_link (the MPC rotates
+  // world->base_link with the LIO yaw), so a second plan-heading rotation
+  // would misdirect it. true restores the legacy fake-base policy.
+  const auto plan_heading_rotation =
+      node.declare_parameter<bool>("plan_heading_rotation", false);
   const TransformConfig &transform = base.transform;
   return RuntimeConfig{
       base.mode,
@@ -60,7 +62,9 @@ RuntimeConfig load_node_config(rclcpp::Node &node) {
                       transform.max_linear,      transform.max_angular,
                       transform.command_timeout, transform.reference_timeout,
                       transform.static_spin,     transform.forward_input_angular_z,
-                      odometry_frame}};
+                      odometry_frame.empty() ? transform.odometry_frame
+                                             : odometry_frame,
+                      plan_heading_rotation}};
 }
 
 } // namespace fake_vel_transform
