@@ -98,9 +98,15 @@ ros2 launch hero2025_nav_bringup rviz_launch.py
 #   world:=rmuc_2024            换场地（默认 rmuc_2026）
 #   backend:=small_point_lio    换 LIO 后端（默认 super_lio）
 #   relocalization:=small_gicp prior_map:=<PCD路径>
-#                               导航模式叠加 small_gicp 重定位，
-#                               仓库内置先验图 navigation/hero2025_nav_bringup/maps/RMUC.pcd
+#                               导航模式叠加 small_gicp 重定位；
+#                               仓库不再内置先验 PCD，需先用建图模式生成
 ```
+
+> 先验地图须自建。原内置 `maps/RMUC.pcd` 坐标被缩小了 1000 倍，且为
+> RMUC2024 场地，已删除。`maps/RMUC.pgm/yaml`（577×301 格，约
+> 28.85×15.05 m）同样来自 RMUC2024 场地，而 RMUC2026 场地约 29.8×16.1 m；
+> 实车静态层默认加载它，在实际场地建图后必须一并替换（PCD、PGM/YAML、
+> 出发点位姿和决策路点使用同一 `map` 坐标系）。
 
 建图完成后保存先验 PCD：
 
