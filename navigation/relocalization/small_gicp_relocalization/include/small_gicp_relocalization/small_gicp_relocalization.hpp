@@ -82,6 +82,9 @@ private:
   Eigen::Isometry3d map_to_prior_pcd_;
   Eigen::Isometry3d result_t_;
   Eigen::Isometry3d previous_result_t_;
+  // Configured init_pose as map->odom; the fallback guess until a result is
+  // accepted, so a rejected seed never leaves a stale guess behind.
+  Eigen::Isometry3d init_pose_t_{Eigen::Isometry3d::Identity()};
   std::optional<Eigen::Isometry3d> pending_seed_;
   std::int64_t pending_seed_stamp_ns_{};
   bool has_accepted_result_{};

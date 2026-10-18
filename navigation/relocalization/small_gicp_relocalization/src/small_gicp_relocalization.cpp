@@ -23,6 +23,7 @@
 #include "small_gicp/pcl/pcl_registration.hpp"
 #include "small_gicp/util/downsampling_omp.hpp"
 #include "small_gicp_relocalization/ground_constraint.hpp"
+#include "small_gicp_relocalization/initial_guess.hpp"
 #include "small_gicp_relocalization/prior_map_transform.hpp"
 #include "tf2_eigen/tf2_eigen.hpp"
 
@@ -104,6 +105,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
       Eigen::AngleAxisd(init_pose_[3], Eigen::Vector3d::UnitX()).toRotationMatrix();
   }
   previous_result_t_ = result_t_;
+  init_pose_t_ = result_t_;
 
   accumulated_cloud_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
   global_map_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
@@ -195,16 +197,12 @@ void SmallGicpRelocalizationNode::performRegistration()
     }
     registration_cloud.swap(accumulated_cloud_);
     accumulated_cloud_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-    if (has_accepted_result_) {
-      initial_guess = previous_result_t_;
-      enforce_correction_limits = true;
-    } else if (pending_seed_) {
-      initial_guess = *pending_seed_;
-      enforce_correction_limits = true;
-    } else {
-      initial_guess = previous_result_t_;
-      initial_alignment_available = !require_seed_for_initial_alignment_;
-    }
+    const InitialGuess selected = selectInitialGuess(
+      has_accepted_result_, previous_result_t_, pending_seed_, init_pose_t_,
+      require_seed_for_initial_alignment_);
+    initial_guess = selected.guess;
+    enforce_correction_limits = selected.enforce_correction_limits;
+    initial_alignment_available = selected.available;
     registration_scan_time = last_scan_time_;
     pending_seed_.reset();
     pending_seed_stamp_ns_ = 0;

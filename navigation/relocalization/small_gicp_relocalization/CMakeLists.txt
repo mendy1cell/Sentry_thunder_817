@@ -55,6 +55,13 @@ if(BUILD_TESTING)
   )
   target_include_directories(test_ground_constraint PRIVATE include)
   ament_target_dependencies(test_ground_constraint Eigen3)
+  ament_add_gtest(test_initial_guess
+    test/test_initial_guess.cpp
+    src/initial_guess.cpp
+    src/ground_constraint.cpp
+  )
+  target_include_directories(test_initial_guess PRIVATE include)
+  ament_target_dependencies(test_initial_guess Eigen3)
   ament_add_gtest(test_prior_map_transform
     test/test_prior_map_transform.cpp
     src/prior_map_transform.cpp
