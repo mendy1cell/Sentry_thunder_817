@@ -80,7 +80,7 @@ local_costmap:
       width: 5
       height: 5
       resolution: 0.025
-      robot_radius: 0.17
+      robot_radius: 0.37  # circumcircle of the 0.50 x 0.54 m chassis; base_link yaws with the gimbal, so the footprint must be orientation-free
       plugins: ["static_layer","fast_layer", "inflation_layer"]
       fast_layer:
         plugin: fast_layer::FastLayer
@@ -92,8 +92,8 @@ local_costmap:
         
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 2.5
-        inflation_radius: 0.40
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.55
       always_send_full_costmap: False
 
 global_costmap:
@@ -105,7 +105,7 @@ global_costmap:
       publish_frequency: 6.0 # 2->6
       global_frame: map
       robot_base_frame: base_link
-      robot_radius: 0.17
+      robot_radius: 0.37  # circumcircle of the 0.50 x 0.54 m chassis; base_link yaws with the gimbal, so the footprint must be orientation-free
       resolution: 0.025
       track_unknown_space: true
       plugins: ["static_layer","fast_layer","inflation_layer"]
@@ -121,8 +121,8 @@ global_costmap:
       #   pointcloud_topic: "/tracker/absolute_targets"
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 2.5
-        inflation_radius: 0.40
+        cost_scaling_factor: 4.5
+        inflation_radius: 0.65
       always_send_full_costmap: False
 
 # The yaml_filename does not need to be specified since it going to be set by defaults in launch.

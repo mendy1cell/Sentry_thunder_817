@@ -130,9 +130,11 @@ transforms:
     # base_link -> imu_link: identity rotation. Translation composes base->lidar
     # [0,0,0.66] with the static lidar->imu extrinsic [-0.011,-0.02329,0.04412]
     # from lio.extrinsic.lidar_imu in super_lio_mid360_real.yaml / livox_360.yaml:
-    # [-0.011, -0.02329, 0.66+0.04412=0.70412]. The driver's internal 180-degree
-    # IMU data extrinsic is applied to published IMU data, NOT to this TF, so it
-    # is not re-applied here. Static navigation config, NOT a calibration run.
+    # [-0.011, -0.02329, 0.66+0.04412=0.70412]. The Mid-360 is mounted inverted;
+    # the 180-degree roll is set as the lidar install attitude in the driver's
+    # MID360_config.json (applied on-device to the published data, as on the
+    # legacy car), NOT in this TF, so it is not re-applied here. Static
+    # navigation config, NOT a calibration run.
     parent: "base_link"
     child: "imu_link"
     matrix:

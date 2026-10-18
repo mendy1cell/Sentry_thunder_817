@@ -124,8 +124,8 @@ def _assert_contract(profile: dict) -> None:
     assert lidar_matrix[2] == [0.0, 0.0, 1.0, _BASE_TO_LIDAR_Z]
     assert _get(profile, "transforms.lidar_to_base.identity_measured") is False
     # base_link -> imu_link: identity rotation; translation composes base->lidar
-    # with the evidenced lidar->imu extrinsic (the driver's internal 180-degree
-    # IMU data extrinsic is applied to published data, NOT to this TF).
+    # with the evidenced lidar->imu extrinsic (the inverted-mount 180-degree roll
+    # lives in the driver's MID360_config.json install attitude, NOT this TF).
     imu_matrix = _get(profile, "transforms.imu_to_base.matrix")
     assert _close(imu_matrix[0][3], _LIDAR_TO_IMU[0])
     assert _close(imu_matrix[1][3], _LIDAR_TO_IMU[1])
