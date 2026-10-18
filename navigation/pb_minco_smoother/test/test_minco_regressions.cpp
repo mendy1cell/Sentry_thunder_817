@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <nav2_costmap_2d/cost_values.hpp>
@@ -18,6 +19,7 @@
 
 #include "pb_minco_smoother/costmap_esdf_adapter.hpp"
 #include "pb_minco_smoother/minco_optimizer.hpp"
+#include "pb_minco_smoother/warm_start.hpp"
 
 namespace {
 
@@ -106,4 +108,51 @@ TEST(MincoOptimizer, ReportedTimesMatchOptimizedTrajectory) {
 
     // 时间未被压缩：以 max_vel 匀速走完 4.9 m 也至少需要 length / max_vel
     EXPECT_GT(traj.getTotalDuration(), length / simConfig().max_vel);
+}
+
+// 热起始：LIO 过坡边沿的速度尖峰（实测 2.8 m/s，真值 0.4 m/s）不能被
+// 当作起点速度，否则新轨迹参考速度数倍于 max_vel。
+TEST(WarmStart, RejectsImplausibleMeasuredSpeedAndKeepsProjection) {
+    const Eigen::Vector2d projected(0.4, 0.1);
+    const Eigen::Vector2d projected_acc(0.2, 0.0);
+    const pb_minco::WarmStart warm = pb_minco::selectWarmStart(
+        projected, projected_acc, Eigen::Vector2d(2.8, 0.2), 0.6, 0.8);
+    EXPECT_TRUE(warm.measured_rejected);
+    EXPECT_FALSE(warm.used_measured);
+    EXPECT_TRUE(warm.velocity.isApprox(projected));
+    EXPECT_TRUE(warm.acceleration.isApprox(projected_acc));
+
+    const pb_minco::WarmStart nan_measured = pb_minco::selectWarmStart(
+        projected, projected_acc,
+        Eigen::Vector2d(std::numeric_limits<double>::quiet_NaN(), 0.0), 0.6,
+        0.8);
+    EXPECT_TRUE(nan_measured.measured_rejected);
+    EXPECT_TRUE(nan_measured.velocity.isApprox(projected));
+}
+
+TEST(WarmStart, StaleProjectionFallsBackToPlausibleMeasurement) {
+    // 目标完成后已停稳：投影仍报 0.6 m/s，实测 0.02 m/s。
+    const pb_minco::WarmStart warm = pb_minco::selectWarmStart(
+        Eigen::Vector2d(0.6, 0.0), Eigen::Vector2d(0.5, 0.0),
+        Eigen::Vector2d(0.02, 0.0), 0.6, 0.8);
+    EXPECT_TRUE(warm.used_measured);
+    EXPECT_FALSE(warm.measured_rejected);
+    EXPECT_TRUE(warm.velocity.isApprox(Eigen::Vector2d(0.02, 0.0)));
+    EXPECT_TRUE(warm.acceleration.isZero());
+}
+
+TEST(WarmStart, AgreeingProjectionKeepsContinuityWithBoundedAcceleration) {
+    const pb_minco::WarmStart warm = pb_minco::selectWarmStart(
+        Eigen::Vector2d(0.3, 0.0), Eigen::Vector2d(3.0, 4.0),
+        Eigen::Vector2d(0.35, 0.05), 0.6, 0.8);
+    EXPECT_FALSE(warm.used_measured);
+    EXPECT_TRUE(warm.velocity.isApprox(Eigen::Vector2d(0.3, 0.0)));
+    EXPECT_NEAR(warm.acceleration.norm(), 0.8, 1e-12);
+
+    // 投影非有限、实测也是尖峰：从静止起步。
+    const pb_minco::WarmStart broken = pb_minco::selectWarmStart(
+        Eigen::Vector2d(std::numeric_limits<double>::infinity(), 0.0),
+        Eigen::Vector2d::Zero(), Eigen::Vector2d(5.0, 0.0), 0.6, 0.8);
+    EXPECT_TRUE(broken.velocity.isZero());
+    EXPECT_TRUE(broken.acceleration.isZero());
 }

@@ -7,6 +7,7 @@
  */
 
 #include "pb_minco_smoother/minco_smoother.hpp"
+#include "pb_minco_smoother/warm_start.hpp"
 
 #include <tf2/utils.h>
 
@@ -35,8 +36,6 @@ constexpr int kMaxOutputSamples = 2000;
 constexpr std::size_t kMaxDenseSamples = 20000U;
 constexpr double kProjectionPastWindowSeconds = 0.25;
 constexpr double kProjectionFutureWindowSeconds = 0.50;
-// 投影速度与里程计实测速度之差超过该值即认为投影已失效 (m/s)。
-constexpr double kProjectionVelocityMismatch = 0.3;
 
 bool finiteVector2(const Eigen::Vector2d &value) {
     return value.array().isFinite().all();
@@ -417,31 +416,29 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             }
         }
 
-        // 热起始速度/加速度：投影与实测一致时沿用投影的完整 PVA，保证
-        // 重规划前后轨迹连续。若每次都改用实测速度并把加速度清零，起步
-        // 阶段每条新轨迹都从静止重新爬坡，高频重规划下 MPC 只能看到
-        // 爬坡最前面的一小段，参考速度始终接近零，机器人原地停滞。
-        // 投影与实测相差过大（例如目标完成后已停稳、或被外力阻挡）时
-        // 投影已失效，改用实测速度并从零加速度起步，避免后续目标被判
-        // "物理不可行"。
+        // 热起始速度/加速度选择规则见 warm_start.hpp：投影与实测一致时沿用
+        // 投影的完整 PVA（保证重规划连续、避免起步停滞）；投影失效时改用
+        // 实测速度并从零加速度起步；实测速度不可信（LIO 尖峰）时保留投影。
         if (use_projection) {
             std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
-            const Eigen::Vector2d measured_vel = current_robot_vel_2d_;
-            if (!finiteVector2(measured_vel) || !finiteVector2(head_vel) ||
-                !finiteVector2(head_acc) ||
-                (measured_vel - head_vel).norm() >
-                    kProjectionVelocityMismatch) {
+            const WarmStart warm =
+                selectWarmStart(head_vel, head_acc, current_robot_vel_2d_,
+                                params_.max_vel, params_.max_acc);
+            if (warm.used_measured) {
                 RCLCPP_INFO(
                     logger_,
                     "热起始速度采用实测 %.2f m/s（投影值 %.2f m/s 已失效）",
-                    measured_vel.norm(), head_vel.norm());
-                head_vel = finiteVector2(measured_vel)
-                               ? measured_vel
-                               : Eigen::Vector2d::Zero();
-                head_acc.setZero();
-            } else if (head_acc.norm() > params_.max_acc) {
-                head_acc *= params_.max_acc / head_acc.norm();
+                    current_robot_vel_2d_.norm(), head_vel.norm());
+            } else if (warm.measured_rejected) {
+                RCLCPP_WARN_THROTTLE(
+                    logger_, *clock_, 1000,
+                    "里程计速度 %.2f m/s 不可信（超过 %.1f×max_vel），"
+                    "热起始沿用投影 %.2f m/s",
+                    current_robot_vel_2d_.norm(),
+                    kMeasuredSpeedPlausibilityFactor, head_vel.norm());
             }
+            head_vel = warm.velocity;
+            head_acc = warm.acceleration;
         }
 
         // 如果没有有效投影，退化为使用路径第一个点和零速、零加速
