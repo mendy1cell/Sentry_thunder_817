@@ -61,7 +61,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 ALLOWED_WORLDS = ('RMUC', 'rmuc_2024', 'rmuc_2025', 'RMUL', 'rmul_2024',
-                  'rmul_2025', 'rmuc_2026')
+                  'rmul_2025', 'rmuc_2026', 'rmuc_2027', 'rmul_2027')
 ALLOWED_SIM_MODES = ('mapping', 'navigation')
 ALLOWED_SIM_RELOCALIZATION = ('none', 'small_gicp')
 
@@ -305,7 +305,7 @@ def generate_launch_description():
             'world', default_value='rmuc_2026',
             description=' | '.join(ALLOWED_WORLDS)),
         DeclareLaunchArgument(
-            'backend', default_value='super_lio',
+            'backend', default_value='small_point_lio',
             description='super_lio | small_point_lio'),
         DeclareLaunchArgument(
             'headless', default_value='false',

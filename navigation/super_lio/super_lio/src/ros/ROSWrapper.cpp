@@ -312,6 +312,10 @@ ROSWrapper::ROSWrapper(const rclcpp::NodeOptions& options)
   const V3 t_bi(base_imu[0], base_imu[1], base_imu[2]);
   base_frame_.R_ib = R_bi.transpose();
   base_frame_.t_ib = -(R_bi.transpose() * t_bi);
+  if (!base_frame_.identity()) {
+    LOG(INFO) << BLUE << " ---> base_imu extrinsic: t=" << t_bi.transpose()
+              << " (used t_ib=" << base_frame_.t_ib.transpose() << ")" << RESET;
+  }
   LOG(INFO) << GREEN << " ---> Using Lidar type: "
             << lidarTypeToString(g_lidar_type) << RESET;
 

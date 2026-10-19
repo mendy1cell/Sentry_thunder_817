@@ -12,3 +12,5 @@
                             1.0, 0.0, 0.0,
                             0.0, 1.0, 0.0,
                             0.0, 0.0, 1.0]
+    # Same as hero_normalized.yaml: IMU in base_link [x,y,z,r,p,y].
+    lio.extrinsic.base_imu: [-0.011, -0.02329, 0.70412, 0.0, 0.0, 0.0]

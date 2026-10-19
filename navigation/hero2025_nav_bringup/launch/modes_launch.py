@@ -483,7 +483,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'mode', default_value='disabled',
             description=' | '.join(ALLOWED_MODES)),
-        DeclareLaunchArgument('backend', default_value='super_lio'),
+        DeclareLaunchArgument('backend', default_value='small_point_lio'),
         DeclareLaunchArgument('shinji_teaser_enabled', default_value='true'),
         DeclareLaunchArgument(
             'profile_path',

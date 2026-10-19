@@ -49,14 +49,22 @@ RMUL_2024_CONFIG: Final[WorldConfig] = WorldConfig(
 RMUC_2026_CONFIG: Final[WorldConfig] = WorldConfig(
     'RMUC2026.sdf', '6.35', '7.6', '0.2', '0.0'
 )
+RMUC_2027_CONFIG: Final[WorldConfig] = WorldConfig(
+    'rmuc_2027.sdf', '6.35', '7.6', '0.2', '0.0'
+)
+RMUL_2027_CONFIG: Final[WorldConfig] = WorldConfig(
+    'rmul_2027.sdf', '6.0', '4.0', '0.2', '0.0'
+)
 WORLD_CONFIGS: Final[dict[str, WorldConfig]] = {
     'RMUC': RMUC_2024_CONFIG,
     'rmuc_2024': RMUC_2024_CONFIG,
     'rmuc_2025': RMUC_2024_CONFIG,
-    'RMUL': RMUL_2024_CONFIG,
+    'RMUL': RMUL_2027_CONFIG,
     'rmul_2024': RMUL_2024_CONFIG,
     'rmul_2025': RMUL_2024_CONFIG,
     'rmuc_2026': RMUC_2026_CONFIG,
+    'rmuc_2027': RMUC_2027_CONFIG,
+    'rmul_2027': RMUL_2027_CONFIG,
 }
 STANDALONE_WORLD: Final[str] = 'empty_livox'
 PHYSICS_ENGINE_ARGUMENT: Final[str] = (
@@ -89,13 +97,17 @@ def generate_launch_description() -> LaunchDescription:
     def launch_simulation(context: LaunchContext) -> list[Action]:
         selected_world = LaunchConfiguration('world').perform(context)
         world_config = WORLD_CONFIGS.get(selected_world)
-        world_path = (
-            os.path.join(arena_share, 'worlds', world_config.world_file)
-            if world_config is not None
-            else empty_world_path
-            if selected_world == STANDALONE_WORLD
-            else selected_world
-        )
+
+        # 2027 worlds are in gz_livox_simulation/worlds; older ones in pb_rm_simulation/worlds
+        if world_config is not None:
+            if world_config.world_file in ('rmuc_2027.sdf', 'rmul_2027.sdf'):
+                world_path = os.path.join(simulation_share, 'worlds', world_config.world_file)
+            else:
+                world_path = os.path.join(arena_share, 'worlds', world_config.world_file)
+        elif selected_world == STANDALONE_WORLD:
+            world_path = empty_world_path
+        else:
+            world_path = selected_world
         headless_argument = (
             ' -s --headless-rendering'
             if IfCondition(LaunchConfiguration('headless')).evaluate(context)

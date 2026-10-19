@@ -171,7 +171,7 @@ def generate_launch_description():
             description='integrated | vision_standalone | sim; empty default '
                         'is the zero-node safe state'),
         DeclareLaunchArgument(
-            'backend', default_value='super_lio',
+            'backend', default_value='small_point_lio',
             description='LIO backend for integrated localization and sim'),
         DeclareLaunchArgument(
             'device_path', default_value='',
