@@ -144,6 +144,10 @@ if(BUILD_TESTING)
     lio
     ${cpp_typesupport_target})
   ament_target_dependencies(test_std_msg_handler rclcpp sensor_msgs)
+  ament_add_gtest(test_base_frame test/test_base_frame.cpp)
+  target_include_directories(test_base_frame PRIVATE include)
+  ament_target_dependencies(test_base_frame basic)
+  target_link_libraries(test_base_frame Eigen3::Eigen)
 endif()
 
 ament_package()

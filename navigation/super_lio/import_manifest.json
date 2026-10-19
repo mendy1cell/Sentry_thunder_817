@@ -251,13 +251,15 @@
     }
   ],
   "adaptation": {
-    "super_lio/CMakeLists.txt": "0d7e5533351f1eb347c0547b7664d5ea5cd210c805b9359c4525210e1f984d79",
-    "super_lio/config/hero_normalized.yaml": "86e3c0c8fb3ff7f1cd1ebce68a2b824942db1180ca9b5780a6bd421288d260e7",
-    "super_lio/include/ros/ROSWrapper.h": "0a111db77f1a93a14661955bb3aaacead911ce06f415bee1ad62c1027790250b",
-    "super_lio/launch/hero_super_lio.launch.py": "8f65076e8967fc66399fc21fc948c941ffb86c8a8ceb9fc318e6a5ecf6f83e7c",
+    "super_lio/CMakeLists.txt": "88041bf13303ec9a06fc2baff74c2f9ecd85572e7a45f5ec2982f430db27b077",
+    "super_lio/config/hero_normalized.yaml": "4479c09e162c1d5d39439c0c4b715105c1c896108bc2db5214d3a63b357209c9",
+    "super_lio/include/ros/ROSWrapper.h": "15250f6888e9ab07fbb5929bad177ae653a477ae0aeb0c64d72b465a89fdbf5f",
+    "super_lio/include/ros/base_frame.hpp": "f27aaaadf5f851bd0a47c6ccefae8d871ae1e4dcf7be88aa07e93dd9893eb6eb",
+    "super_lio/launch/hero_super_lio.launch.py": "a7321574bb7c9066141287bea6c11067de73c6dae5fc685d4ca18233e882ff55",
     "super_lio/package.xml": "d1aa17b64d064f8a0b9e83d0c9495b44848f076aacd0cbc684fc99b2fe0d343a",
-    "super_lio/src/apps/super_lio_node.cpp": "a8beeef9f9a9bd63f0797a3545c2dfb41dc43e77ac18cb0858df0c6f1eb8fcbe",
-    "super_lio/src/ros/ROSWrapper.cpp": "ad08b1996eb2a4e9b9994947e53bf06d7bb2cf4fd332b7519596704077888bda",
+    "super_lio/src/apps/super_lio_node.cpp": "82d9258ad20fd9eeece46b2fec99bfb0cfe39ef32e53b09dc51797497af5377a",
+    "super_lio/src/ros/ROSWrapper.cpp": "7a98d391ff32e5e77d9224af93dc4c1504329f40dbdc20e99c431573d75dd689",
+    "super_lio/test/test_base_frame.cpp": "d9f4f7fce61e2df03c3f20e025f36608ced0d8f347a6d52e1f9715df2c593e02",
     "super_lio/test/test_std_msg_handler.cpp": "e5b66565bf52c9cde84abb68fa4b5be0b8722c668d60afea47633fae4d23a9cf"
   }
 }

@@ -44,6 +44,11 @@
                               0.0, 1.0, 0.0,
                               0.0, 0.0, 1.0]
     lio.extrinsic.odom_robo: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    # Pose of the IMU in base_link [x, y, z, roll, pitch, yaw] (m, rad), the
+    # URDF base_link -> imu_link origin. Odometry, TF and clouds are published
+    # for base_link (floor at z ~ 0) instead of the IMU 0.70 m up, which hid
+    # every obstacle below ~0.7 m from dog_map. Keep equal to sentry27.urdf.
+    lio.extrinsic.base_imu: [-0.011, -0.02329, 0.70412, 0.0, 0.0, 0.0]
 
     lio.map.save_map: true
     lio.map.if_filter: true

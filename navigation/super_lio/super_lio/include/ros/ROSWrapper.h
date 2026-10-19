@@ -44,6 +44,7 @@
 
 #include "lio/ESKF.h"
 #include "OctVoxMap/OctVoxMap.hpp"
+#include "ros/base_frame.hpp"
 
 
 namespace LI2Sup{
@@ -92,6 +93,9 @@ public:
   rclcpp::CallbackGroup::SharedPtr getSensorCallbackGroup() {
     return cb_sensor_;
   }
+  // imu -> base_link re-expression applied to every published pose/cloud;
+  // also used to keep a saved map in the published map frame.
+  const BaseFrameExtrinsic& baseFrame() const { return base_frame_; }
 
 private:
   void imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg);
@@ -141,6 +145,7 @@ private:
   bool publish_tf_{true};
 
   BASIC::V3 last_path_point_ = BASIC::V3(0, 0, -100);
+  BaseFrameExtrinsic base_frame_;
 
 /// output.
 private:

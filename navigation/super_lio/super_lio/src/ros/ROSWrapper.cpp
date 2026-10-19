@@ -1,7 +1,9 @@
 
 #include "ros/ROSWrapper.h"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include <pcl/common/transforms.h>
 
+#include <cmath>
 #include <stdexcept>
 
 
@@ -287,6 +289,29 @@ ROSWrapper::ROSWrapper(const rclcpp::NodeOptions& options)
   this->get_parameter("lio.ros.world_frame", world_frame_);
   this->get_parameter("lio.ros.imu_frame", imu_frame_);
   this->get_parameter("lio.ros.publish_tf", publish_tf_);
+  // Pose of the IMU in base_link [x, y, z, roll, pitch, yaw] (m, rad), i.e.
+  // the URDF base_link -> imu_link origin. Published odometry, TF and clouds
+  // are re-expressed for base_link with the world origin at base_link at
+  // start-up; all-zero keeps the upstream IMU-frame output.
+  std::vector<double> base_imu = this->declare_parameter<std::vector<double>>(
+      "lio.extrinsic.base_imu", std::vector<double>(6, 0.0));
+  if (base_imu.size() != 6U) {
+    throw std::invalid_argument("lio.extrinsic.base_imu must have 6 values");
+  }
+  for (const double value : base_imu) {
+    if (!std::isfinite(value)) {
+      throw std::invalid_argument("lio.extrinsic.base_imu must be finite");
+    }
+  }
+  const M3 R_bi =
+      (Eigen::AngleAxisd(base_imu[5], Eigen::Vector3d::UnitZ()) *
+       Eigen::AngleAxisd(base_imu[4], Eigen::Vector3d::UnitY()) *
+       Eigen::AngleAxisd(base_imu[3], Eigen::Vector3d::UnitX()))
+          .toRotationMatrix()
+          .cast<scalar>();
+  const V3 t_bi(base_imu[0], base_imu[1], base_imu[2]);
+  base_frame_.R_ib = R_bi.transpose();
+  base_frame_.t_ib = -(R_bi.transpose() * t_bi);
   LOG(INFO) << GREEN << " ---> Using Lidar type: "
             << lidarTypeToString(g_lidar_type) << RESET;
 
@@ -445,11 +470,15 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
     nav_msgs::msg::Odometry odom_imu, odom_robo;
 
     {
-      odom_imu.pose.pose.position.x = imu_state.p(0);
-      odom_imu.pose.pose.position.y = imu_state.p(1);
-      odom_imu.pose.pose.position.z = imu_state.p(2);
+      // Same base_link re-expression as pub_odom (child is imu_frame_).
+      M3 R_base;
+      V3 p_base;
+      base_frame_.basePose(imu_state.R, imu_state.p, R_base, p_base);
+      odom_imu.pose.pose.position.x = p_base(0);
+      odom_imu.pose.pose.position.y = p_base(1);
+      odom_imu.pose.pose.position.z = p_base(2);
 
-      Quat q(imu_state.R);
+      Quat q(R_base);
       q.normalize();
 
       odom_imu.pose.pose.orientation.x = q.x();
@@ -460,14 +489,16 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
       // nav_msgs/Odometry.twist is expressed in child_frame_id.  The ESKF
       // stores v in the world frame, so rotate it back into imu_link before
       // publishing; Nav2 and the MINCO smoother both rely on this contract.
-      const V3 imu_velocity_body = imu_state.R.transpose() * imu_state.v;
+      const V3 imu_velocity_body =
+          base_frame_.baseBodyVelocity(imu_state.R, imu_state.v, imu_state.w);
+      const V3 imu_omega_body = base_frame_.baseBodyAngularRate(imu_state.w);
       odom_imu.twist.twist.linear.x = imu_velocity_body(0);
       odom_imu.twist.twist.linear.y = imu_velocity_body(1);
       odom_imu.twist.twist.linear.z = imu_velocity_body(2);
 
-      odom_imu.twist.twist.angular.x = imu_state.w(0);
-      odom_imu.twist.twist.angular.y = imu_state.w(1);
-      odom_imu.twist.twist.angular.z = imu_state.w(2);
+      odom_imu.twist.twist.angular.x = imu_omega_body(0);
+      odom_imu.twist.twist.angular.y = imu_omega_body(1);
+      odom_imu.twist.twist.angular.z = imu_omega_body(2);
     }
 
     {
@@ -659,58 +690,59 @@ bool ROSWrapper::sync_measure(MeasureGroup& meas){
 
 
 void ROSWrapper::pub_odom(const NavState& state){
+  // The estimator state is the IMU; publish base_link (see base_frame.hpp).
+  M3 R_base;
+  V3 p_base;
+  base_frame_.basePose(state.R.R_, state.p, R_base, p_base);
+  const V3 w_imu = eskf_ ? eskf_->GetDynamicState().w : V3::Zero();
+  Quat q_base(R_base);
+  q_base.normalize();
+
   nav_msgs::msg::Odometry odom;
   odom.header.frame_id = world_frame_;
   odom.child_frame_id = imu_frame_;
 
   odom.header.stamp = toRosTime(state.timestamp);
-  odom.pose.pose.position.x = state.p[0];
-  odom.pose.pose.position.y = state.p[1];
-  odom.pose.pose.position.z = state.p[2];
+  odom.pose.pose.position.x = p_base[0];
+  odom.pose.pose.position.y = p_base[1];
+  odom.pose.pose.position.z = p_base[2];
 
-  V4 temp_q = state.R.coeffs();
-  odom.pose.pose.orientation.x = temp_q[0];
-  odom.pose.pose.orientation.y = temp_q[1];
-  odom.pose.pose.orientation.z = temp_q[2];
-  odom.pose.pose.orientation.w = temp_q[3];
+  odom.pose.pose.orientation.x = q_base.x();
+  odom.pose.pose.orientation.y = q_base.y();
+  odom.pose.pose.orientation.z = q_base.z();
+  odom.pose.pose.orientation.w = q_base.w();
 
-  // state.v is maintained in world_frame, while the Odometry child frame is
-  // imu_link. Publish the body-frame velocity required by the ROS/Nav2
-  // Odometry contract; publishing world velocity here causes a second
-  // world/body rotation in the MPC controller whenever yaw changes.
-  const V3 velocity_body = state.R.R_.transpose() * state.v;
+  // nav_msgs/Odometry.twist is expressed in child_frame_id (base_link): the
+  // world velocity rotated into the body plus the IMU lever arm, and the
+  // body angular rate (previously never filled, so wz was always 0).
+  const V3 velocity_body =
+      base_frame_.baseBodyVelocity(state.R.R_, state.v, w_imu);
+  const V3 omega_body = base_frame_.baseBodyAngularRate(w_imu);
   odom.twist.twist.linear.x = velocity_body[0];
   odom.twist.twist.linear.y = velocity_body[1];
   odom.twist.twist.linear.z = velocity_body[2];
+  odom.twist.twist.angular.x = omega_body[0];
+  odom.twist.twist.angular.y = omega_body[1];
+  odom.twist.twist.angular.z = omega_body[2];
 
   pub_odom_->publish(odom);    // imu frame -> lidar frequency
-
-  V3 robo_position = state.R.R_ * ( - g_odom_robo.R_ * g_odom_robo.t_) + state.p;
 
   if(g_2_robot){
     static auto pub_msg2uav_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
         "/mavros/vision_pose/pose", 10);
-    M3 robo_rotation = state.R.R_ * g_odom_robo.R_;
     msg2uav_.header.stamp = odom.header.stamp;
-    msg2uav_.pose.position.x = robo_position[0];
-    msg2uav_.pose.position.y = robo_position[1];
-    msg2uav_.pose.position.z = robo_position[2];
-    Quat robo_quat(robo_rotation);
-    msg2uav_.pose.orientation.w = robo_quat.w();
-    msg2uav_.pose.orientation.x = robo_quat.x();
-    msg2uav_.pose.orientation.y = robo_quat.y();
-    msg2uav_.pose.orientation.z = robo_quat.z();
+    msg2uav_.pose = odom.pose.pose;
     pub_msg2uav_->publish(msg2uav_);
   }
 
-  if((last_path_point_ - robo_position).norm() > 0.1)
+  if((last_path_point_ - p_base).norm() > 0.1)
   {
     path_.header.stamp = odom.header.stamp;
     geometry_msgs::msg::PoseStamped point;
     point.pose = odom.pose.pose;
     path_.poses.push_back(point);
     pub_path_->publish(path_);
-    last_path_point_ = robo_position;
+    last_path_point_ = p_base;
   }
 
   geometry_msgs::msg::TransformStamped tf_msg;
@@ -719,32 +751,28 @@ void ROSWrapper::pub_odom(const NavState& state){
   tf_msg.header.frame_id = world_frame_;
   tf_msg.child_frame_id = imu_frame_;
 
-  tf_msg.transform.translation.x = state.p[0];
-  tf_msg.transform.translation.y = state.p[1];
-  tf_msg.transform.translation.z = state.p[2];
-
-  tf_msg.transform.rotation.x = temp_q.x();
-  tf_msg.transform.rotation.y = temp_q.y();
-  tf_msg.transform.rotation.z = temp_q.z();
-  tf_msg.transform.rotation.w = temp_q.w();
+  tf_msg.transform.translation.x = p_base[0];
+  tf_msg.transform.translation.y = p_base[1];
+  tf_msg.transform.translation.z = p_base[2];
+  tf_msg.transform.rotation = odom.pose.pose.orientation;
 
   if (publish_tf_) {
     tf_broadcaster_->sendTransform(tf_msg);
   }
-
-  // tf_msg.child_frame_id = "god";
-  // tf_msg.transform.rotation.x = 0.0;
-  // tf_msg.transform.rotation.y = 0.0;
-  // tf_msg.transform.rotation.z = 0.0;
-  // tf_msg.transform.rotation.w = 1.0;
-  // tf_broadcaster_->sendTransform(tf_msg);
-
 }
 
 
 void ROSWrapper::pub_cloud_world(const CloudPtr& pc, double time){
   sensor_msgs::msg::PointCloud2 cloud;
-  pcl::toROSMsg(*pc, cloud);
+  if (base_frame_.identity()) {
+    pcl::toROSMsg(*pc, cloud);
+  } else {
+    // The estimator's world origin is the IMU at start-up; shift the cloud
+    // into the published (base_link-origin) world so it matches the TF.
+    PointCloudType shifted;
+    pcl::transformPointCloud(*pc, shifted, base_frame_.worldTransform());
+    pcl::toROSMsg(shifted, cloud);
+  }
   cloud.header.frame_id = world_frame_;
   cloud.header.stamp = toRosTime(time);
   pub_cloud_world_->publish(cloud);
