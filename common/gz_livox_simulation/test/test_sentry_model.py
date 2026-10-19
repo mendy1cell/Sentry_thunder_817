@@ -24,7 +24,11 @@ def test_sentry_model_preserves_frames_and_extrinsics() -> None:
     assert {"base_footprint", "imu_link", "lidar_link"} <= frames
     assert base.findtext("pose") == "0 0 0.10 0 0 0"
     assert base.find("sensor[@type='imu']").findtext("pose") == "-0.011 -0.02329 0.70412 0 0 0"
-    assert base.find("sensor[@type='custom']").findtext("pose") == "0 0 0.66 0 0 0"
+    lidar = base.find("sensor[@type='custom']")
+    # Inverted mount (roll pi) with the matching install attitude, so the
+    # published cloud is upright in lidar_link like the real driver output.
+    assert lidar.findtext("pose") == "0 0 0.66 3.14159265358979 0 0"
+    assert lidar.findtext("plugin/install_attitude_rpy") == "3.14159265358979 0 0"
 
 
 def test_sentry_model_uses_native_gazebo_plugins_without_odom_or_tf() -> None:

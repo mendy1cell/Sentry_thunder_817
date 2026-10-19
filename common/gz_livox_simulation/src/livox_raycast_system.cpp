@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <gz/math/Quaternion.hh>
 #include <gz/math/Vector3.hh>
 #include <gz/plugin/Register.hh>
 #include <gz/sim/System.hh>
@@ -48,6 +49,17 @@ public:
       frame_id_ = sdf->Get<std::string>("frame_id", "livox_frame").first;
       topic_ = sdf->Get<std::string>("topic", "/livox/lidar").first;
       const double scan_rate_hz = sdf->Get<double>("scan_rate_hz", 10.0).first;
+      // Livox on-device install attitude (MID360_config.json
+      // extrinsic_parameter): rotates the published points from the device
+      // frame into the mounting frame. Rays are still cast along the device
+      // axes, so an inverted mount (sensor <pose> roll pi) looks down while
+      // the published cloud stays upright, as on the real car.
+      const auto attitude =
+          sdf->Get<gz::math::Vector3d>("install_attitude_rpy",
+                                       gz::math::Vector3d::Zero)
+              .first;
+      install_rotation_ = gz::math::Quaterniond(attitude.X(), attitude.Y(),
+                                                attitude.Z());
       if (samples_ <= 0 || downsample_ <= 0 || min_range_ < 0.0 ||
           max_range_ <= min_range_) {
         throw std::invalid_argument(
@@ -188,11 +200,14 @@ public:
       double axis_z{};
       AxisFromRotate(pending_scan_[index].rotate, axis_x, axis_y, axis_z);
 
+      const gz::math::Vector3d mounted =
+          install_rotation_ * gz::math::Vector3d(range * axis_x, range * axis_y,
+                                                 range * axis_z);
       livox_ros_driver2::msg::CustomPoint point;
       point.offset_time = pending_scan_[index].offset_time_ns;
-      point.x = static_cast<float>(range * axis_x);
-      point.y = static_cast<float>(range * axis_y);
-      point.z = static_cast<float>(range * axis_z);
+      point.x = static_cast<float>(mounted.X());
+      point.y = static_cast<float>(mounted.Y());
+      point.z = static_cast<float>(mounted.Z());
       point.reflectivity = 0U;
       point.tag = 0U;
       point.line = 0U;
@@ -222,6 +237,7 @@ private:
   std::int64_t downsample_{1};
   std::int64_t current_start_index_{0};
   std::int64_t pending_time_ns_{0};
+  gz::math::Quaterniond install_rotation_{gz::math::Quaterniond::Identity};
   double min_range_{0.1};
   double max_range_{200.0};
   std::string frame_id_;

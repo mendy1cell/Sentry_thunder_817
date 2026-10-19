@@ -98,8 +98,13 @@
         <topic>/livox/imu</topic>
         <gz_frame_id>imu_link</gz_frame_id>
       </sensor>
+      <!-- Mounted inverted on the big yaw like the real car: rays are cast
+           along the flipped device axes (roll pi, so the -7..52 deg Mid-360
+           elevation band looks down), and install_attitude_rpy rotates the
+           published points back upright, matching the driver's roll-180
+           install attitude. lidar_link therefore stays identity. -->
       <sensor name="livox_csv_raycast" type="custom">
-        <pose>0 0 0.66 0 0 0</pose>
+        <pose>0 0 0.66 3.14159265358979 0 0</pose>
         <always_on>true</always_on>
         <update_rate>10</update_rate>
         <topic>/livox/lidar</topic>
@@ -110,6 +115,7 @@
           <min_range>0.1</min_range>
           <max_range>200.0</max_range>
           <scan_rate_hz>10</scan_rate_hz>
+          <install_attitude_rpy>3.14159265358979 0 0</install_attitude_rpy>
           <frame_id>lidar_link</frame_id>
           <topic>/livox/lidar</topic>
         </plugin>
