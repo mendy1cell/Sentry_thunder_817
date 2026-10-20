@@ -62,7 +62,6 @@ controller_server:
       max_alpha: 1.0
       enable_yaw_tracking: false
       reference_yaw: 0.0
-      controller_frequency: 50.0
       weight_q: [800.0, 800.0, 20.0, 100.0, 100.0, 5.0]
       weight_r: [1.0, 1.0, 0.5]
       carrot_point_index: 8
@@ -184,15 +183,15 @@ smoother_server:
       stage1_weight_feasibility: 40.0  # 阶段1 动力学可行性权重
       stage1_weight_time: 20.0        # 阶段1 时间正则化权重
       stage1_weight_mean_time: 40.0   # 阶段1 平均时间约束权重
-      stage1_max_iterations: 8000     # 阶段1 最大迭代次数
+      stage1_max_iterations: 300      # 阶段1 最大迭代次数
       # ========== 第二阶段优化权重：优化动力学性质 ==========
       weight_smooth: 1.0           # 平滑性权重
       weight_obstacle: 7500.0       # 避障权重（ESDF）
       weight_feasibility: 100.0     # 动力学可行性权重
       weight_time: 25.0            # 时间正则化权重
       weight_mean_time: 100.0          # 平均时间约束权重
-      max_iterations: 8000          # L-BFGS 最大迭代次数
-      g_epsilon: 0.0            # 梯度收敛阈值
+      max_iterations: 300           # L-BFGS 最大迭代次数
+      g_epsilon: 1.0e-4       # 梯度收敛阈值
       integral_resolution: 32       # 积分采样分辨率
       # ========== 平均时间约束参数 ==========
       mean_time_lower_bound: 0.9      # T_i 下界 = avg_T * 0.9
@@ -203,6 +202,9 @@ smoother_server:
       safe_distance: 0.3           # 安全距离 (m)
       # ========== 路径处理参数 ==========
       min_waypoints: 2             # 最少路点数
+      max_waypoints: 50            # 最多路点数（代码默认值）
+      trajectory_continuity_threshold: 0.25  # 轨迹连续性距离阈值 (m)（代码默认值）
+      projection_search_resolution: 0.02     # 投影点搜索时间分辨率 (s)（代码默认值）
       # ========== 输出参数 ==========
       output_dt: 0.1               # 输出轨迹采样间隔 (s)
       publish_trajectory: true     # 发布轨迹可视化 (话题: minco_trajectory)

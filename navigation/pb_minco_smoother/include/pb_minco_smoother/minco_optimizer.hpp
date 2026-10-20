@@ -29,6 +29,7 @@
 #define PB_MINCO_SMOOTHER__MINCO_OPTIMIZER_HPP_
 
 #include <Eigen/Eigen>
+#include <chrono>
 #include <cmath>
 #include <ctime>
 #include <functional>
@@ -99,6 +100,9 @@ struct MincoOptimizerConfig {
     int max_iterations = 200;  ///< 最大迭代次数
     double g_epsilon = 1e-4;   ///< 梯度收敛阈值
     double min_time = 0.1;     ///< 最小段时间 (s)
+    /// 单次 optimize() 的墙钟时间预算 (s)，<=0 表示不限制。超时后由 L-BFGS
+    /// 进度回调中止迭代，返回已接受的最优迭代点（best-so-far）。
+    double time_budget_sec = 0.0;
 };
 
 /**
@@ -234,11 +238,23 @@ class MincoOptimizer {
         params.min_step = 1.0e-32;
         params.delta = 5.0e-3;
 
+        // 墙钟时间预算：通过进度回调在迭代间检查，超时即以当前已接受点收尾
+        timed_out_ = false;
+        has_deadline_ = config_.time_budget_sec > 0.0;
+        if (has_deadline_) {
+            deadline_ = std::chrono::steady_clock::now() +
+                        std::chrono::duration_cast<
+                            std::chrono::steady_clock::duration>(
+                            std::chrono::duration<double>(
+                                config_.time_budget_sec));
+        }
+
         // 执行优化
         double finalCost;
         int ret =
             lbfgs::lbfgsOptimize(x, finalCost, &MincoOptimizer::costFunction,
-                                 nullptr, nullptr, this, params);
+                                 nullptr, &MincoOptimizer::progressCallback,
+                                 this, params);
 
         // 检查结果：诚实失败传播（nav-stack-repair Todo 10）。
         // 返回码语义（见 pb_minco_smoother/lbfgs.hpp）分三类：
@@ -284,7 +300,27 @@ class MincoOptimizer {
         return energy;
     }
 
+    /// 上一次 optimize() 是否因时间预算耗尽而提前结束（结果为 best-so-far）
+    bool timedOut() const { return timed_out_; }
+
    private:
+    /**
+     * @brief L-BFGS 进度回调：超过时间预算则返回非零中止迭代
+     * @note 回调在每次线搜索成功后调用，此时 x 是已接受的迭代点，
+     *       中止后 lbfgsOptimize 返回 LBFGS_CANCELED（>=0，视为成功）。
+     */
+    static int progressCallback(void *instance, const Eigen::VectorXd &,
+                                const Eigen::VectorXd &, double, double, int,
+                                int) {
+        auto *self = static_cast<MincoOptimizer *>(instance);
+        if (self->has_deadline_ &&
+            std::chrono::steady_clock::now() > self->deadline_) {
+            self->timed_out_ = true;
+            return 1;
+        }
+        return 0;
+    }
+
     /**
      * @brief L-BFGS 代价函数回调
      *
@@ -847,6 +883,11 @@ class MincoOptimizer {
     int dimPoints_ = 0;
     int dimTimes_ = 0;
     int totalDim_ = 0;
+
+    // 时间预算状态（由 optimize() 设置，progressCallback 读取）
+    bool has_deadline_ = false;
+    bool timed_out_ = false;
+    std::chrono::steady_clock::time_point deadline_;
 
     // ========== 预分配缓冲区 (Pre-allocated Buffers) ==========
     // 这些缓冲区在 initialize() 中一次性分配，之后在 costFunction 中重复使用

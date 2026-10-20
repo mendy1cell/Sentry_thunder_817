@@ -18,10 +18,16 @@
 OccMap::OccMap(double heighter_than_ground_threshold,
                double higher_than_car_threshold, double half_map_size,
                double resolution_z, int frame_save,
-               const std::string& pgm_yaml_path)
+               const std::string& pgm_yaml_path, double fallback_origin_x,
+               double fallback_origin_y, double fallback_size_x,
+               double fallback_size_y)
     : higher_than_ground_threshold_(heighter_than_ground_threshold),
       higher_than_car_threshold_(higher_than_car_threshold),
       half_map_size_(half_map_size),
+      fallback_origin_x_(fallback_origin_x),
+      fallback_origin_y_(fallback_origin_y),
+      fallback_size_x_(fallback_size_x),
+      fallback_size_y_(fallback_size_y),
       resolution_z(resolution_z),
       frame_save_(frame_save),
       pgm_yaml_path(pgm_yaml_path),
@@ -32,16 +38,20 @@ OccMap::OccMap(double heighter_than_ground_threshold,
     // without requiring a second YAML/PGM map artifact.
     if (pgm_yaml_path.empty()) {
       resolution = 0.05;
-      cloud_at_map_origin = {-half_map_size_, -half_map_size_, 0.0};
-      const int cells = std::max(
-          1, static_cast<int>(std::ceil(2.0 * half_map_size_ / resolution)));
-      cv::Mat live_map(cells, cells, CV_8UC1, cv::Scalar(0));
+      // Extent is configurable (fallback_* params) so it can cover the whole
+      // global costmap instead of a fixed +-half_map_size_ box.
+      cloud_at_map_origin = {fallback_origin_x_, fallback_origin_y_, 0.0};
+      const int cells_x = std::max(
+          1, static_cast<int>(std::ceil(fallback_size_x_ / resolution)));
+      const int cells_y = std::max(
+          1, static_cast<int>(std::ceil(fallback_size_y_ / resolution)));
+      cv::Mat live_map(cells_y, cells_x, CV_8UC1, cv::Scalar(0));
       InitMap(live_map);
       RCLCPP_INFO(
           rclcpp::get_logger("dog_map"),
           "dog_map: no static map; using live occupancy grid %dx%d at "
           "resolution %.3f m with origin (%.2f, %.2f)",
-          cells, cells, resolution, cloud_at_map_origin[0],
+          cells_x, cells_y, resolution, cloud_at_map_origin[0],
           cloud_at_map_origin[1]);
     } else {
       YAML::Node config;

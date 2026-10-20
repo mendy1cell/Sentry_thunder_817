@@ -32,6 +32,9 @@
 
 #include <stdexcept>
 
+#include "rclcpp/clock.hpp"
+#include "rclcpp/logging.hpp"
+
 namespace hero_mpc_controller {
 
 // =============================================================================
@@ -369,8 +372,12 @@ bool MpcWrapper::set_terminal_reference(const EndRefVector& ref_e) {
 // =============================================================================
 
 int MpcWrapper::solve() {
+    // 50 Hz 控制循环内禁止直接写 std::cerr，改用限频 RCLCPP 日志
+    static const rclcpp::Logger logger = rclcpp::get_logger("MpcWrapper");
+    static rclcpp::Clock steady_clock(RCL_STEADY_TIME);
+
     if (!is_initialized_) {
-        std::cerr << "[MpcWrapper] 错误: 求解器未初始化" << std::endl;
+        RCLCPP_ERROR_THROTTLE(logger, steady_clock, 2000, "求解器未初始化");
         return -1;
     }
 
@@ -389,11 +396,15 @@ int MpcWrapper::solve() {
         omnidirectional_robot_dynamic_acados_reset(acados_ocp_capsule_, 1);
         status = omnidirectional_robot_dynamic_acados_solve(acados_ocp_capsule_);
         if (status != 0) {
-            std::cerr << "[MpcWrapper] 警告: acados 求解返回非零状态 "
-                      << first_status << "，重置后仍为 " << status << std::endl;
+            RCLCPP_WARN_THROTTLE(
+                logger, steady_clock, 1000,
+                "acados 求解返回非零状态 %d，重置后仍为 %d", first_status,
+                status);
         } else {
-            std::cerr << "[MpcWrapper] acados 首次求解状态 " << first_status
-                      << "，清理 QP 热启动后重试成功" << std::endl;
+            RCLCPP_INFO_THROTTLE(
+                logger, steady_clock, 1000,
+                "acados 首次求解状态 %d，清理 QP 热启动后重试成功",
+                first_status);
         }
         return status;
     }

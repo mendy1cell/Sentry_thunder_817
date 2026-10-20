@@ -61,15 +61,6 @@ class DogMapNode : public rclcpp::Node {
             out->emplace_back(pt.x, pt.y, pt.z, 0);
         }
 
-        sor_->setInputCloud(out);
-        sor_->setMeanK(50);
-        sor_->setStddevMulThresh(1.0);
-
-        pcl::PointCloud<HEROPointXYZK> filtered_out;
-        sor_->filter(filtered_out);
-
-        *cloud_in_ = filtered_out;
-
         Eigen::Matrix4f tf_mat = Eigen::Matrix4f::Identity();
         try {
             tf_stamped = this->tf_buffer_->lookupTransform(
@@ -99,8 +90,35 @@ class DogMapNode : public rclcpp::Node {
         }
         // tf
 
-        pcl::transformPointCloud(*cloud_in_, *cloud_in_, tf_mat);
-        if (!cloud_in_->empty()) {
+        // Crop first (transform + range limit), then SOR on the reduced cloud.
+        pcl::transformPointCloud(*out, *cloud_in_, tf_mat);
+        {
+            const double px = tf_stamped.transform.translation.x;
+            const double py = tf_stamped.transform.translation.y;
+            pcl::PassThrough<HEROPointXYZK> pass;
+            pass.setInputCloud(cloud_in_);
+            pass.setFilterFieldName("z");
+            pass.setFilterLimits(0.03, higher_than_car_threshold + 0.3);
+            pass.filter(*cloud_in_);
+            pass.setInputCloud(cloud_in_);
+            pass.setFilterFieldName("x");
+            pass.setFilterLimits(px - half_map_size, px + half_map_size);
+            pass.filter(*cloud_in_);
+            pass.setInputCloud(cloud_in_);
+            pass.setFilterFieldName("y");
+            pass.setFilterLimits(py - half_map_size, py + half_map_size);
+            pass.filter(*cloud_in_);
+        }
+        if (cloud_in_->size() > 50) {
+            sor_->setInputCloud(cloud_in_);
+            sor_->setMeanK(50);
+            sor_->setStddevMulThresh(1.0);
+            pcl::PointCloud<HEROPointXYZK> filtered_out;
+            sor_->filter(filtered_out);
+            *cloud_in_ = filtered_out;
+        }
+        if (!cloud_in_->empty() &&
+            cost_pub_.ground_pc_pub->get_subscription_count() > 0) {
             auto msg = sensor_msgs::msg::PointCloud2();
             pcl::toROSMsg(*cloud_in_, msg);
 
@@ -193,12 +211,11 @@ class DogMapNode : public rclcpp::Node {
             std::chrono::duration_cast<std::chrono::milliseconds>(end_time -
                                                                   start_time)
                 .count();
-         std::cout << " -- [DOG INFO] Map updated in " << time_consuming <<
-         "ms." << std::endl;
+        RCLCPP_DEBUG(this->get_logger(), "Map updated in %.0f ms.",
+                     time_consuming);
     }
 
     DogMapNode() : Node("dog_map_node") {
-        this->declare_parameter<std::string>("odin_topic", odin_topic);
         this->declare_parameter<std::string>("cloud_topic", cloud_topic);
         this->declare_parameter<std::string>("map_yaml_path", "");
         this->declare_parameter<double>("heighter_than_ground_threshold", 0.05);
@@ -219,6 +236,12 @@ class DogMapNode : public rclcpp::Node {
         uint8_t MIN_LOG = 5;
         this->declare_parameter<double>("half_map_size", 10.0);
         this->declare_parameter<double>("resolution_z", 0.03);
+        // Live grid extent used only when map_yaml_path is empty. Defaults
+        // cover the 40x30 m global costmap (origin -20,-15) plus 2 m margin.
+        this->declare_parameter<double>("fallback_origin_x", -22.0);
+        this->declare_parameter<double>("fallback_origin_y", -17.0);
+        this->declare_parameter<double>("fallback_size_x", 44.0);
+        this->declare_parameter<double>("fallback_size_y", 34.0);
         this->declare_parameter<int>("frame_save", 3);
         this->get_parameter("LOG_OCC_HIT_mid360", LOG_OCC_HIT_MID360);
         this->get_parameter("LOG_OCC_HIT_odin1", LOG_OCC_HIT_ODIN1);
@@ -234,7 +257,6 @@ class DogMapNode : public rclcpp::Node {
         std::cout <<" MAX_LOG_ODIN1 "<<(int )MAX_LOG_ODIN1<<std::endl;
         std::cout <<" MIN_LOG "<<(int )MIN_LOG<<std::endl;
         this->get_parameter("frame_save", frame_save);
-        this->get_parameter("odin_topic", odin_topic);
         this->get_parameter("resolution_z", resolution_z);
         this->get_parameter("cloud_topic", cloud_topic);
         this->get_parameter("map_yaml_path", map_yaml_path);
@@ -243,6 +265,10 @@ class DogMapNode : public rclcpp::Node {
         this->get_parameter("higher_than_car_threshold",
                             higher_than_car_threshold);
         this->get_parameter("half_map_size", half_map_size);
+        this->get_parameter("fallback_origin_x", fallback_origin_x);
+        this->get_parameter("fallback_origin_y", fallback_origin_y);
+        this->get_parameter("fallback_size_x", fallback_size_x);
+        this->get_parameter("fallback_size_y", fallback_size_y);
        
          cloud_in_ = std::make_shared<pcl::PointCloud<HEROPointXYZK>>();
          const rclcpp::QoS qos(
@@ -253,7 +279,9 @@ class DogMapNode : public rclcpp::Node {
              rclcpp::QoS(1).best_effort().keep_last(1).durability_volatile());
         occ_map_ = new OccMap(heighter_than_ground_threshold,
                               higher_than_car_threshold, half_map_size,
-                              resolution_z, frame_save, map_yaml_path);
+                              resolution_z, frame_save, map_yaml_path,
+                              fallback_origin_x, fallback_origin_y,
+                              fallback_size_x, fallback_size_y);
         occ_map_->SetLOGParams(LOG_OCC_HIT_MID360, LOG_OCC_HIT_ODIN1, LOG_OCC_FREE, THR_OCC, MAX_LOG_MID360, MAX_LOG_ODIN1, MIN_LOG);
         cost_pub_.cost_pc_pub =
             this->create_publisher<sensor_msgs::msg::PointCloud2>(
@@ -302,7 +330,7 @@ class DogMapNode : public rclcpp::Node {
 
     std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
     std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
-    std::string odin_topic = "odin1/slam", cloud_topic = "registered_scan";
+    std::string cloud_topic = "registered_scan";
 
     geometry_msgs::msg::TransformStamped tf_stamped;
 
@@ -311,6 +339,8 @@ class DogMapNode : public rclcpp::Node {
    private:
     std::shared_ptr<pcl::StatisticalOutlierRemoval<HEROPointXYZK>> sor_;
     double half_map_size{10.0};
+    double fallback_origin_x{-22.0}, fallback_origin_y{-17.0};
+    double fallback_size_x{44.0}, fallback_size_y{34.0};
     double heighter_than_ground_threshold{0.05};
     double higher_than_car_threshold{0.5};
     double resolution_z{0.03};

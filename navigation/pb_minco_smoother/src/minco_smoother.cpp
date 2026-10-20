@@ -98,11 +98,13 @@ void MincoSmoother::configure(
     // 参数说明：
     // - max_distance: ESDF 最大距离，设为 safe_distance 的 10
     // 倍以提供足够的梯度场
-    // - roi_margin: ROI 外扩距离，设为 4.0m 确保覆盖优化可能的区域
+    // - roi_margin: ROI 外扩距离，取 max_distance：ESDF 在超过 max_distance
+    //   后梯度恒为零，更大的外扩只会增加距离变换的计算量
+    const double esdf_max_distance = params_.safe_distance * 10.0;
     esdf_adapter_ = std::make_shared<CostmapESDFAdapter>(
         logger_,
-        params_.safe_distance * 10.0,  // max_distance = 10 * safe_distance
-        4.0);                          // roi_margin = 4.0m
+        esdf_max_distance,  // max_distance = 10 * safe_distance
+        esdf_max_distance); // roi_margin = max_distance
 
     // 创建里程计订阅器（用于获取当前速度，实现平滑重规划）
     odom_sub_ = node->create_subscription<nav_msgs::msg::Odometry>(
@@ -503,7 +505,8 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         }
 
         // 4.1 发布中间路点可视化（便于调试观察均匀时间分配后的路点位置）
-        if (waypoints_marker_pub_) {
+        if (waypoints_marker_pub_ &&
+            waypoints_marker_pub_->get_subscription_count() > 0) {
             publishWaypointsVisualization(waypoints, path.header);
         }
 
@@ -553,6 +556,12 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             stage1_config.max_iterations = params_.stage1_max_iterations;
             stage1_config.g_epsilon = params_.g_epsilon;
             stage1_config.integral_resolution = params_.integral_resolution;
+            // stage1 最多占用总预算的 40%（含已消耗的前处理时间）
+            stage1_config.time_budget_sec = std::max(
+                0.005, max_time.seconds() * 0.4 -
+                           std::chrono::duration<double>(steady_clock::now() -
+                                                         start_time)
+                               .count());
 
             stage1_optimizer_->setConfig(stage1_config);
             if (esdf_available) {
@@ -591,7 +600,8 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             initialTimes = stage1_optimizer_->getOptimizedTimes();
 
             // 发布第一阶段轨迹可视化
-            if (params_.publish_trajectory && stage1_trajectory_pub_) {
+            if (params_.publish_trajectory && stage1_trajectory_pub_ &&
+                stage1_trajectory_pub_->get_subscription_count() > 0) {
                 Trajectory<5, 2> stage1Traj;
                 stage1_optimizer_->getTrajectory(stage1Traj);
                 auto stage1_path = trajectoryToPath(stage1Traj, path.header);
@@ -619,6 +629,12 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             stage2_config.max_iterations = params_.max_iterations;
             stage2_config.g_epsilon = params_.g_epsilon;
             stage2_config.integral_resolution = params_.integral_resolution;
+            // stage2 使用剩余预算；超时则以 best-so-far 收尾
+            stage2_config.time_budget_sec = std::max(
+                0.005, max_time.seconds() -
+                           std::chrono::duration<double>(steady_clock::now() -
+                                                         start_time)
+                               .count());
 
             optimizer_->setConfig(stage2_config);
             if (esdf_available) {
@@ -636,6 +652,13 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             }
 
             bool success = optimizer_->optimize(innerPoints, initialTimes);
+            if (success && optimizer_->timedOut()) {
+                RCLCPP_WARN_THROTTLE(
+                    logger_, *clock_, 5000,
+                    "MINCO stage2 hit time budget (%.0f ms); using "
+                    "best-so-far solution",
+                    max_time.seconds() * 1000.0);
+            }
 
             if (!success) {
                 // [真实失败] 最终阶段优化失败（L-BFGS 真实失败，语义同
@@ -690,12 +713,15 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         path = smoothedPath;
 
         // 14. 发布轨迹可视化
-        if (params_.publish_trajectory && trajectory_pub_) {
-            publishTrajectoryVisualization(optimizedTraj, path.header);
+        // 复用步骤 12 已算好的 smoothedPath（此时 path == smoothedPath）
+        if (params_.publish_trajectory && trajectory_pub_ &&
+            trajectory_pub_->get_subscription_count() > 0) {
+            trajectory_pub_->publish(smoothedPath);
         }
 
         // 14.1 发布最终优化路点可视化（MarkerArray）
-        if (final_waypoints_marker_pub_) {
+        if (final_waypoints_marker_pub_ &&
+            final_waypoints_marker_pub_->get_subscription_count() > 0) {
             // 构建包含首尾的完整路点矩阵
             Eigen::Matrix2Xd finalWaypoints(2, pieceNum + 1);
             finalWaypoints.col(0) = headPVA.col(0);

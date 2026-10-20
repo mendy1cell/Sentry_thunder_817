@@ -271,26 +271,29 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     cmd_vel.twist.linear.y = 0.0;
     cmd_vel.twist.angular.z = 0.0;
 
-    // 步骤 1: 检查轨迹有效性
+    // 步骤 1: 获取轨迹快照并检查有效性
+    // 一次加锁拷贝 shared_ptr，后续整个周期（含预测时域采样与可视化）
+    // 都使用同一份快照，轨迹中途被替换也不会混用两条参考。
+    std::shared_ptr<const MincoTrajectoryData> traj;
     {
         std::lock_guard<std::mutex> lock(traj_mutex_);
+        traj = traj_;
+    }
 
-        if (!traj_valid_) {
-            RCLCPP_WARN_THROTTLE(logger_, *clock_, 1000,
-                                 "[%s] 轨迹无效，输出零速度",
-                                 plugin_name_.c_str());
-            return cmd_vel;
-        }
+    if (!traj) {
+        RCLCPP_WARN_THROTTLE(logger_, *clock_, 1000,
+                             "[%s] 轨迹无效，输出零速度", plugin_name_.c_str());
+        return cmd_vel;
+    }
 
-        // 检查轨迹是否超时
-        double traj_age = (clock_->now() - traj_start_time_).seconds();
-        if (traj_age > traj_total_duration_ + traj_timeout_) {
-            RCLCPP_WARN_THROTTLE(
-                logger_, *clock_, 1000,
-                "[%s] 轨迹已超时 (age=%.2fs, duration=%.2fs)，输出零速度",
-                plugin_name_.c_str(), traj_age, traj_total_duration_);
-            return cmd_vel;
-        }
+    // 检查轨迹是否超时
+    const double traj_age = (clock_->now() - traj->start_time).seconds();
+    if (traj_age > traj->total_duration + traj_timeout_) {
+        RCLCPP_WARN_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 轨迹已超时 (age=%.2fs, duration=%.2fs)，输出零速度",
+            plugin_name_.c_str(), traj_age, traj->total_duration);
+        return cmd_vel;
     }
 
     // 步骤 2: 获取当前机器人状态
@@ -347,11 +350,7 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     mpc_wrapper_->set_state(x, y, yaw, vx_world, vy_world, omega);
 
     // 步骤 4: 计算轨迹相对时间并采样参考轨迹
-    double t_current;
-    {
-        std::lock_guard<std::mutex> lock(traj_mutex_);
-        t_current = (clock_->now() - traj_start_time_).seconds();
-    }
+    const double t_current = (clock_->now() - traj->start_time).seconds();
 
     // 采样参考轨迹并设置到 MPC
     const int N = MpcWrapper::get_horizon_steps();
@@ -359,7 +358,7 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
 
     for (int k = 0; k <= N; ++k) {
         double t_k = t_current + k * dt;
-        TrajectoryState ref_state = sampleTrajectory(t_k);
+        TrajectoryState ref_state = sampleTrajectory(*traj, t_k);
 
         // 计算参考航向角
         // 如果启用航向跟踪，根据速度方向计算；否则使用固定值
@@ -445,7 +444,7 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
 
     // 步骤 7: 发布可视化信息
     publishPredictedPath(mpc_wrapper_->get_predicted_states());
-    publishReferencePath(t_current);
+    publishReferencePath(*traj, t_current);
 
     return cmd_vel;
 }
@@ -484,12 +483,10 @@ void HeroMpcController::setSpeedLimit(const double& speed_limit,
 // MINCO 轨迹处理函数
 void HeroMpcController::mincoTrajectoryCallback(
     const interfaces::msg::MincoTrajectory::SharedPtr msg) {
-    std::lock_guard<std::mutex> lock(traj_mutex_);
-
     // -------------------------------------------------------------------------
-    // 入口防御：空/非法轨迹直接拒绝（traj_valid_ 置 false 并返回）
-    // 此前空轨迹会通过下方的系数数量校验（0 == 0），被置为 valid 且采样出
-    // 全零参考速度。三个条件各自独立检查，便于日志定位具体病因。
+    // 入口防御：空/非法轨迹直接拒绝（告警限频），保留上一条有效轨迹不变。
+    // 先在锁外完整解析并校验，成功后再一次性替换 traj_。
+    // 三个条件各自独立检查，便于日志定位具体病因。
     // -------------------------------------------------------------------------
 
     // 解析轨迹段数
@@ -497,30 +494,30 @@ void HeroMpcController::mincoTrajectoryCallback(
 
     // 条件 1: 轨迹无段（空轨迹）
     if (num_segments == 0) {
-        RCLCPP_WARN(logger_, "[%s] 拒绝空 MINCO 轨迹: num_segments == 0",
-                    plugin_name_.c_str());
-        traj_valid_ = false;
+        RCLCPP_WARN_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 拒绝空 MINCO 轨迹: num_segments == 0，保留上一条有效轨迹",
+            plugin_name_.c_str());
         return;
     }
 
     // 条件 2: 系数数组为空
     if (msg->coefficients.empty()) {
-        RCLCPP_WARN(logger_,
-                    "[%s] 拒绝空 MINCO 轨迹: coefficients 为空 (%zu 段)",
-                    plugin_name_.c_str(), num_segments);
-        traj_valid_ = false;
+        RCLCPP_WARN_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 拒绝空 MINCO 轨迹: coefficients 为空 (%zu 段)，保留上一条有效轨迹",
+            plugin_name_.c_str(), num_segments);
         return;
     }
 
     // 条件 3: 起始时间非法（<= 0，零时刻或负时刻无法计算相对时间 t）
     if (msg->start_time.sec < 0 ||
         (msg->start_time.sec == 0 && msg->start_time.nanosec == 0)) {
-        RCLCPP_WARN(logger_,
-                    "[%s] 拒绝非法 MINCO 轨迹: start_time <= 0 (sec=%d, "
-                    "nanosec=%u)",
-                    plugin_name_.c_str(), msg->start_time.sec,
-                    msg->start_time.nanosec);
-        traj_valid_ = false;
+        RCLCPP_WARN_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 拒绝非法 MINCO 轨迹: start_time <= 0 (sec=%d, nanosec=%u)，"
+            "保留上一条有效轨迹",
+            plugin_name_.c_str(), msg->start_time.sec, msg->start_time.nanosec);
         return;
     }
 
@@ -528,22 +525,20 @@ void HeroMpcController::mincoTrajectoryCallback(
     // 每段有 2 维 x 6 系数 = 12 个数据 (S=3 五次多项式)
     size_t expected_coeffs = num_segments * 2 * 6;
     if (msg->coefficients.size() != expected_coeffs) {
-        RCLCPP_ERROR(logger_, "[%s] 轨迹系数数量不匹配: 期望 %zu，实际 %zu",
-                     plugin_name_.c_str(), expected_coeffs,
-                     msg->coefficients.size());
-        traj_valid_ = false;
+        RCLCPP_ERROR_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 轨迹系数数量不匹配: 期望 %zu，实际 %zu，保留上一条有效轨迹",
+            plugin_name_.c_str(), expected_coeffs, msg->coefficients.size());
         return;
     }
-
-    // 清空旧数据
-    minco_segments_.clear();
-    minco_segments_.reserve(num_segments);
 
     // 解析多项式系数
     // 系数顺序: [段0_x_c5, 段0_x_c4, 段0_x_c3, 段0_x_c2, 段0_x_c1, 段0_x_c0,
     //           段0_y_c5, 段0_y_c4, 段0_y_c3, 段0_y_c2, 段0_y_c1, 段0_y_c0,
     //           段1_x_c5, ...]
-    traj_total_duration_ = 0.0;
+    auto new_traj = std::make_shared<MincoTrajectoryData>();
+    new_traj->segments.reserve(num_segments);
+    new_traj->total_duration = 0.0;
     for (size_t i = 0; i < num_segments; ++i) {
         MincoSegment seg;
         seg.duration = msg->durations[i];
@@ -565,30 +560,33 @@ void HeroMpcController::mincoTrajectoryCallback(
         seg.y_coeffs[4] = msg->coefficients[base_idx + 10];  // c1
         seg.y_coeffs[5] = msg->coefficients[base_idx + 11];  // c0
 
-        minco_segments_.push_back(seg);
-        traj_total_duration_ += seg.duration;
+        new_traj->segments.push_back(seg);
+        new_traj->total_duration += seg.duration;
     }
 
     // 更新轨迹元数据
-    traj_start_time_ = rclcpp::Time(msg->start_time);
-    traj_valid_ = true;
+    new_traj->start_time = rclcpp::Time(msg->start_time);
+
+    // 整体替换；控制线程持有的旧快照不受影响
+    std::lock_guard<std::mutex> lock(traj_mutex_);
+    traj_ = std::move(new_traj);
 }
 
-TrajectoryState HeroMpcController::sampleTrajectory(double t) const {
+TrajectoryState HeroMpcController::sampleTrajectory(
+    const MincoTrajectoryData& traj, double t) {
     TrajectoryState state{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 
-    std::lock_guard<std::mutex> lock(traj_mutex_);
-
-    if (minco_segments_.empty()) {
+    const auto& segments = traj.segments;
+    if (segments.empty()) {
         return state;
     }
 
     // 查找所在段
     size_t seg_idx;
     double local_t_;
-    if (!findSegment(t, seg_idx, local_t_)) {
+    if (!findSegment(segments, t, seg_idx, local_t_)) {
         // t 超出轨迹范围，返回终点状态
-        const auto& last_seg = minco_segments_.back();
+        const auto& last_seg = segments.back();
         double t_end = last_seg.duration;
 
         state.x = evaluatePolynomial(last_seg.x_coeffs, t_end);
@@ -602,7 +600,7 @@ TrajectoryState HeroMpcController::sampleTrajectory(double t) const {
     }
 
     // 在当前段采样
-    const auto& seg = minco_segments_[seg_idx];
+    const auto& seg = segments[seg_idx];
 
     state.x = evaluatePolynomial(seg.x_coeffs, local_t_);
     state.y = evaluatePolynomial(seg.y_coeffs, local_t_);
@@ -645,8 +643,9 @@ double HeroMpcController::evaluatePolynomialSecondDerivative(
            2.0 * coeffs[3];
 }
 
-bool HeroMpcController::findSegment(double t, size_t& segment_index,
-                                    double& local_t) const {
+bool HeroMpcController::findSegment(const std::vector<MincoSegment>& segments,
+                                    double t, size_t& segment_index,
+                                    double& local_t) {
     if (t < 0.0) {
         segment_index = 0;
         local_t = 0.0;
@@ -654,13 +653,13 @@ bool HeroMpcController::findSegment(double t, size_t& segment_index,
     }
 
     double accumulated_time = 0.0;
-    for (size_t i = 0; i < minco_segments_.size(); ++i) {
-        if (t <= accumulated_time + minco_segments_[i].duration) {
+    for (size_t i = 0; i < segments.size(); ++i) {
+        if (t <= accumulated_time + segments[i].duration) {
             segment_index = i;
             local_t = t - accumulated_time;
             return true;
         }
-        accumulated_time += minco_segments_[i].duration;
+        accumulated_time += segments[i].duration;
     }
 
     // t 超出轨迹范围
@@ -785,7 +784,8 @@ void HeroMpcController::publishPredictedPath(
     predicted_path_pub_->publish(marker_array);
 }
 
-void HeroMpcController::publishReferencePath(double t_start) {
+void HeroMpcController::publishReferencePath(const MincoTrajectoryData& traj,
+                                             double t_start) {
     if (reference_path_pub_->get_subscription_count() == 0) {
         return;
     }
@@ -798,7 +798,7 @@ void HeroMpcController::publishReferencePath(double t_start) {
 
     for (int k = 0; k <= N; ++k) {
         double t_k = t_start + k * dt;
-        TrajectoryState ref = sampleTrajectory(t_k);
+        TrajectoryState ref = sampleTrajectory(traj, t_k);
 
         visualization_msgs::msg::Marker marker;
         marker.header.frame_id = "map";

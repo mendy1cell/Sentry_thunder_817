@@ -39,7 +39,9 @@ class OccMap {
     OccMap(double higher_than_ground_threshold,
            double higher_than_car_threshold, double half_map_size,
            double resolution_z, int frame_save,
-           const std::string& pgm_yaml_path = "");
+           const std::string& pgm_yaml_path = "",
+           double fallback_origin_x = -22.0, double fallback_origin_y = -17.0,
+           double fallback_size_x = 44.0, double fallback_size_y = 34.0);
     ~OccMap();
     void InitMap(cv::Mat& grid_map);
     void Update(pcl::PointCloud<HEROPointXYZK>::Ptr cloud, Pose pose);
@@ -107,9 +109,18 @@ class OccMap {
             if (index < 0 || index >= grid_map_.cols * grid_map_.rows * layer_z)
                 break;
             // 更新 Free 状态
-            occ_map[index] =
-                std::max(static_cast<int>(occ_map[index]) + LOG_OCC_FREE,
-                         static_cast<int>(MIN_LOG));
+            // 多线程射线可能经过同一格子,用CAS保证读改写原子性
+            {
+                uint8_t old_v = __atomic_load_n(&occ_map[index], __ATOMIC_RELAXED);
+                uint8_t new_v;
+                do {
+                    new_v = static_cast<uint8_t>(
+                        std::max(static_cast<int>(old_v) + LOG_OCC_FREE,
+                                 static_cast<int>(MIN_LOG)));
+                } while (!__atomic_compare_exchange_n(
+                    &occ_map[index], &old_v, new_v, true, __ATOMIC_RELAXED,
+                    __ATOMIC_RELAXED));
+            }
 
             // 选择下一个要跨越的栅格
             if (tMax[0] < tMax[1]) {
@@ -140,6 +151,8 @@ class OccMap {
     double higher_than_ground_threshold_;
     double higher_than_car_threshold_;
     double half_map_size_;
+    double fallback_origin_x_, fallback_origin_y_;
+    double fallback_size_x_, fallback_size_y_;
     double resolution_z;
     int frame_save_;
     std::string pgm_yaml_path;

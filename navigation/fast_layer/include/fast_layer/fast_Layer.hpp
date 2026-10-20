@@ -48,13 +48,19 @@ private:
   bool footprint_clearing_enabled_;
   std::mutex mutex_cloud;
   rclcpp::Clock::SharedPtr clock_;
-  pcl::PointCloud<pcl::PointXYZ> cloud_;
+  pcl::PointCloud<pcl::PointXYZ>::ConstPtr cloud_;  // swapped under mutex_cloud
+  double cloud_resolution_;  // resolution of the incoming (coarse) grid, e.g. dog_map 0.05
+  bool has_last_bounds_ = false;
+  double last_min_x_ = 0.0, last_min_y_ = 0.0, last_max_x_ = 0.0, last_max_y_ = 0.0;
 
+  // Rectangle of costmap cells (inclusive) covered by one coarse cloud cell
   struct pointt
   {
-    unsigned int mx;
-    unsigned int my;
-    pointt(unsigned int mx, unsigned int my) : mx(mx), my(my) {}
+    unsigned int mx0, my0, mx1, my1;
+    pointt(unsigned int mx0, unsigned int my0, unsigned int mx1, unsigned int my1)
+    : mx0(mx0), my0(my0), mx1(mx1), my1(my1)
+    {
+    }
   };
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pointcloud_sub_;
   std::vector<pointt> plists;  // buffer 10 frames

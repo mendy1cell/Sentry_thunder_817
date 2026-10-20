@@ -140,6 +140,25 @@ struct TrajectoryState {
 };
 
 /**
+ * @struct MincoTrajectoryData
+ * @brief 一条完整 MINCO 轨迹的不可变快照
+ *
+ * 回调线程每次收到合法消息就构造一个新实例并整体替换 traj_；
+ * 控制线程在一个周期开头拷贝一次 shared_ptr，整个预测时域都从同一份
+ * 快照采样，避免时域内混用新旧两条参考轨迹。
+ */
+struct MincoTrajectoryData {
+    /// 轨迹段
+    std::vector<MincoSegment> segments;
+
+    /// 轨迹起始时间戳
+    rclcpp::Time start_time;
+
+    /// 轨迹总持续时间 [s]
+    double total_duration{0.0};
+};
+
+/**
  * @brief 按 nav2 速度限制语义对速度指令限幅（纯函数，供 gtest 覆盖）
  *
  * 语义对齐 nav2 SpeedLimit 约定（参照 nav2_velocity_smoother 的同名回调），
@@ -293,10 +312,12 @@ class HeroMpcController : public nav2_core::Controller {
      * 根据当前时间 t，计算轨迹上的位置、速度、加速度
      * 如果 t 超出轨迹范围，返回终点状态
      *
+     * @param traj 轨迹快照（调用方在周期开头获取）
      * @param t 相对于轨迹起始的时间 [s]
      * @return 采样状态
      */
-    TrajectoryState sampleTrajectory(double t) const;
+    static TrajectoryState sampleTrajectory(const MincoTrajectoryData& traj,
+                                            double t);
 
     /**
      * @brief 评估五次多项式
@@ -338,12 +359,14 @@ class HeroMpcController : public nav2_core::Controller {
     /**
      * @brief 查找给定时间所在的轨迹段
      *
+     * @param segments 轨迹段
      * @param t 相对于轨迹起始的时间 [s]
      * @param segment_index [out] 段索引
      * @param local_t [out] 段内局部时间
      * @return 是否在轨迹范围内
      */
-    bool findSegment(double t, size_t& segment_index, double& local_t) const;
+    static bool findSegment(const std::vector<MincoSegment>& segments, double t,
+                            size_t& segment_index, double& local_t);
 
     // =========================================================================
     // 坐标系转换函数
@@ -379,9 +402,10 @@ class HeroMpcController : public nav2_core::Controller {
     /**
      * @brief 发布参考轨迹用于可视化
      *
+     * @param traj 轨迹快照
      * @param t_start 起始时间
      */
-    void publishReferencePath(double t_start);
+    void publishReferencePath(const MincoTrajectoryData& traj, double t_start);
 
    protected:
     // =========================================================================
@@ -440,17 +464,9 @@ class HeroMpcController : public nav2_core::Controller {
     /// 轨迹数据互斥锁
     mutable std::mutex traj_mutex_;
 
-    /// 缓存的 MINCO 轨迹段
-    std::vector<MincoSegment> minco_segments_;
-
-    /// 轨迹起始时间戳
-    rclcpp::Time traj_start_time_;
-
-    /// 轨迹总持续时间 [s]
-    double traj_total_duration_{0.0};
-
-    /// 轨迹是否有效
-    bool traj_valid_{false};
+    /// 当前有效的 MINCO 轨迹快照（nullptr 表示尚无有效轨迹）；
+    /// 读写均需持有 traj_mutex_，读取方只拷贝指针后即可释放锁
+    std::shared_ptr<const MincoTrajectoryData> traj_;
 
     // =========================================================================
     // 参数

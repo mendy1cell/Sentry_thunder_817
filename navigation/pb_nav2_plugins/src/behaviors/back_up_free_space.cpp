@@ -128,9 +128,9 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
   escape_dir_x_ = gx / grad_norm;
   escape_dir_y_ = gy / grad_norm;
 
-  // Capture the robot yaw so onCycleUpdate can express the map-frame escape
-  // direction as a body-frame cmd_vel.
-  escape_yaw_ = tf2::getYaw(initial_pose_.pose.orientation);
+  // Note: yaw is intentionally NOT frozen here. robot_base_frame_ (base_link)
+  // rotates with the gimbal, so onCycleUpdate re-reads the yaw every cycle to
+  // keep the map-frame escape direction correct in the body frame.
 
   // ---- 6. Set up timing ----
   command_x_ = command->target.x;  // maximum travel distance
@@ -204,9 +204,11 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onCycleUpdate()
 
   // ---- 6. Publish velocity command ----
   // escape_dir_* live in the map frame; cmd_vel is a body-frame command, so
-  // rotate by the inverse of the yaw captured at onRun time.
+  // rotate by the inverse of the *current* yaw of robot_base_frame_ (base_link
+  // yaws with the gimbal, so a yaw frozen at onRun goes stale while it turns).
+  const double current_yaw = tf2::getYaw(current_pose.pose.orientation);
   const Eigen::Vector2d body_dir =
-    rotateMapDirToBody(Eigen::Vector2d(escape_dir_x_, escape_dir_y_), escape_yaw_);
+    rotateMapDirToBody(Eigen::Vector2d(escape_dir_x_, escape_dir_y_), current_yaw);
 
   auto cmd_vel = std::make_unique<geometry_msgs::msg::TwistStamped>();
   cmd_vel->header.stamp = clock_->now();

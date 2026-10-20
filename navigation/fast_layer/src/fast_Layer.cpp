@@ -1,5 +1,10 @@
 #include "fast_layer/fast_Layer.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+
 // #include <nav2_costmap_2d/footprint.hpp>
 namespace fast_layer
 {
@@ -10,6 +15,7 @@ void FastLayer::onInitialize()
   std::string topics_string;
 
   declareParameter("pointcloud_topic", rclcpp::ParameterValue("pointcloud"));
+  declareParameter("cloud_resolution", rclcpp::ParameterValue(0.05));
   auto node = node_.lock();
   if (!node) {
     throw std::runtime_error{"Failed to lock node"};
@@ -19,6 +25,7 @@ void FastLayer::onInitialize()
   was_reset_ = false;
   matchSize();
   node->get_parameter(name_ + ".pointcloud_topic", topics_string);
+  node->get_parameter(name_ + ".cloud_resolution", cloud_resolution_);
   rclcpp::QoS qos(10);
   qos.best_effort();
   pointcloud_sub_ = node->create_subscription<sensor_msgs::msg::PointCloud2>(
@@ -28,39 +35,76 @@ void FastLayer::updateBounds(
   double robot_x, double robot_y, double robot_yaw, double * min_x, double * min_y, double * max_x,
   double * max_y)
 {
-  //...
   std::lock_guard<Costmap2D::mutex_t> guard(*getMutex());
   if (rolling_window_)
     updateOrigin(robot_x - getSizeInMetersX() / 2, robot_y - getSizeInMetersY() / 2);
-  *min_x = std::min(*min_x, robot_x - getSizeInMetersX() / 2);
-  *min_y = std::min(*min_y, robot_y - getSizeInMetersY() / 2);
-  *max_x = std::max(*max_x, robot_x + getSizeInMetersX() / 2);
-  *max_y = std::max(*max_y, robot_y + getSizeInMetersY() / 2);
-  pcl::PointCloud<pcl::PointXYZ> cloud_temp;
+
+  // Only a pointer copy under the cloud lock
+  pcl::PointCloud<pcl::PointXYZ>::ConstPtr cloud;
   {
     std::lock_guard<std::mutex> lock(mutex_cloud);
-    cloud_temp = cloud_;
+    cloud = cloud_;
   }
-  if (cloud_temp.empty()) {
+
+  // Previously marked region must be revisited so stale obstacles get cleared
+  if (has_last_bounds_) {
+    *min_x = std::min(*min_x, last_min_x_);
+    *min_y = std::min(*min_y, last_min_y_);
+    *max_x = std::max(*max_x, last_max_x_);
+    *max_y = std::max(*max_y, last_max_y_);
+  }
+  has_last_bounds_ = false;
+  if (!cloud || cloud->empty()) {
     return;
   }
-  for (auto & point : cloud_temp.points) {
-    double wx = point.x;
-    double wy = point.y;
-    // double p_cost = 0.0;
-    unsigned int mx, my;
-    // std::cout << "show map info" << std::endl;
-    // std::cout << "getSizeInCellsX: " << getSizeInCellsX() << std::endl;
-    // std::cout << "getSizeInCellsY: " << getSizeInCellsY() << std::endl;
-    // std::cout << "getOriginX: " << getOriginX() << std::endl;
-    // std::cout << "getOriginY: " << getOriginY() << std::endl;
-    // std::cout << "getResolution: " << getResolution() << std::endl;
-    if (worldToMap(wx, wy, mx, my)) {
-      // std::cout << "point mxbbbbbbbbbb: " << mx << " my: " << my << std::endl;
-      plists.emplace_back(mx, my);
-      touch(wx, wy, min_x, min_y, max_x, max_y);
+
+  const double res = getResolution();
+  const double ox = getOriginX();
+  const double oy = getOriginY();
+  const int size_x = static_cast<int>(getSizeInCellsX());
+  const int size_y = static_cast<int>(getSizeInCellsY());
+  const double half = cloud_resolution_ / 2.0;
+  const double eps = 1e-6;
+  double cur_min_x = std::numeric_limits<double>::max();
+  double cur_min_y = std::numeric_limits<double>::max();
+  double cur_max_x = std::numeric_limits<double>::lowest();
+  double cur_max_y = std::numeric_limits<double>::lowest();
+
+  for (const auto & point : cloud->points) {
+    // costmap cell range [lo, hi] covered by the coarse cell centred on this point
+    int x0 = static_cast<int>(std::floor((point.x - half - ox) / res + eps));
+    int x1 = static_cast<int>(std::ceil((point.x + half - ox) / res - eps)) - 1;
+    int y0 = static_cast<int>(std::floor((point.y - half - oy) / res + eps));
+    int y1 = static_cast<int>(std::ceil((point.y + half - oy) / res - eps)) - 1;
+    if (x1 < x0) x1 = x0;
+    if (y1 < y0) y1 = y0;
+    if (x1 < 0 || y1 < 0 || x0 >= size_x || y0 >= size_y) {
+      continue;
     }
+    x0 = std::max(x0, 0);
+    y0 = std::max(y0, 0);
+    x1 = std::min(x1, size_x - 1);
+    y1 = std::min(y1, size_y - 1);
+    plists.emplace_back(
+      static_cast<unsigned int>(x0), static_cast<unsigned int>(y0), static_cast<unsigned int>(x1),
+      static_cast<unsigned int>(y1));
+    cur_min_x = std::min(cur_min_x, ox + x0 * res);
+    cur_min_y = std::min(cur_min_y, oy + y0 * res);
+    cur_max_x = std::max(cur_max_x, ox + (x1 + 1) * res);
+    cur_max_y = std::max(cur_max_y, oy + (y1 + 1) * res);
   }
+  if (plists.empty()) {
+    return;
+  }
+  *min_x = std::min(*min_x, cur_min_x);
+  *min_y = std::min(*min_y, cur_min_y);
+  *max_x = std::max(*max_x, cur_max_x);
+  *max_y = std::max(*max_y, cur_max_y);
+  last_min_x_ = cur_min_x;
+  last_min_y_ = cur_min_y;
+  last_max_x_ = cur_max_x;
+  last_max_y_ = cur_max_y;
+  has_last_bounds_ = true;
 }
 
 // void FastLayer::matchSize() {}
@@ -72,15 +116,12 @@ void FastLayer::updateCosts(
 {
   // std::lock_guard<std::mutex> lock(mutex_cloud);
   std::lock_guard<Costmap2D::mutex_t> guard(*getMutex());
-  for (const auto & point : plists) {
-    // std::cout << "point mx: " << point.mx << " my: " << point.my << std::endl;
-    // if (
-    //   master_grid.getIndex(point.mx, point.my) <
-    //   master_grid.getSizeInCellsX() * master_grid.getSizeInCellsY())
-    master_grid.setCost(point.mx, point.my, nav2_costmap_2d::LETHAL_OBSTACLE);
-    // else {
-    //   RCLCPP_WARN(logger_, "Point mx or my is out of bounds: mx=%u, my=%u", point.mx, point.my);
-    // }
+  for (const auto & rect : plists) {
+    for (unsigned int my = rect.my0; my <= rect.my1; ++my) {
+      for (unsigned int mx = rect.mx0; mx <= rect.mx1; ++mx) {
+        master_grid.setCost(mx, my, nav2_costmap_2d::LETHAL_OBSTACLE);
+      }
+    }
   }
   plists.clear();
 }
@@ -98,10 +139,11 @@ void FastLayer::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPt
         tf_->lookupTransform(global_frame_, frame_id, tf2::TimePointZero);
       Eigen::Matrix4f eigen_transform =
         tf2::transformToEigen(transform_stamped).matrix().cast<float>();
+      // Convert/transform outside the lock, then swap in the pointer
       pcl::PointCloud<pcl::PointXYZ> cloud_temp;
       pcl::fromROSMsg(*msg, cloud_temp);
-      pcl::PointCloud<pcl::PointXYZ> transformed_cloud;
-      pcl::transformPointCloud(cloud_temp, transformed_cloud, eigen_transform);
+      auto transformed_cloud = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+      pcl::transformPointCloud(cloud_temp, *transformed_cloud, eigen_transform);
       std::lock_guard<std::mutex> lock(mutex_cloud);
       cloud_ = transformed_cloud;
 
@@ -112,8 +154,10 @@ void FastLayer::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPt
       return;
     }
   } else {
+    auto cloud = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+    pcl::fromROSMsg(*msg, *cloud);
     std::lock_guard<std::mutex> lock(mutex_cloud);
-    pcl::fromROSMsg(*msg, cloud_);
+    cloud_ = cloud;
   }
 }
 

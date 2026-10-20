@@ -8,7 +8,8 @@
              goal changes, or it becomes blocked (IsPathValid); replanning it
              every tick let Smac flip sides around obstacles and made the
              local path swing. MINCO keeps 5 Hz on the not-yet-travelled part
-             (TruncatePathLocal) because it tracks time from the robot's
+             (TruncatePathLocal, forward window 8 m: bounds the MINCO piece
+             count and the ESDF ROI; MINCO is a local planner) because it tracks time from the robot's
              current state and is the only layer that avoids obstacles (the
              MPC does not read the costmap). -->
         <RateController hz="5.0">
@@ -27,7 +28,7 @@
                 <ComputePathToPose goal="{goal}" path="{global_path}" planner_id="GridBased"/>
               </Fallback>
               <TruncatePathLocal input_path="{global_path}" output_path="{remaining_path}"
-                                 distance_forward="1000.0" distance_backward="0.0"
+                                 distance_forward="8.0" distance_backward="0.0"
                                  max_robot_pose_search_dist="3.0" robot_frame="base_link"/>
               <SmoothPath unsmoothed_path="{remaining_path}" smoothed_path="{path}" smoother_id="minco_smoother"/>
             </Sequence>
