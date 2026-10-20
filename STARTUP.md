@@ -90,17 +90,48 @@ ros2 launch hero2025_nav_bringup sim_launch.py
 ./scripts/kill_sim.sh
 ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation
 
-# RViz（另开终端，建图/导航都适用）
+# RViz（另开终端，建图/导航都适用；或在上面的命令后加 rviz:=true 一起启动）
 ros2 launch hero2025_nav_bringup rviz_launch.py
 
 # 可选参数
 #   headless:=true              无 GUI 只跑 gz server
-#   world:=rmuc_2024            换场地（默认 rmuc_2026）
-#   backend:=small_point_lio    换 LIO 后端（默认 super_lio）
+#   rviz:=true                  同时启动 RViz
+#   world:=<场地名>             换场地（默认 rmuc_2026），可选值见下方「场地切换」
+#   backend:=super_lio          换 LIO 后端（默认 small_point_lio）
 #   relocalization:=small_gicp prior_map:=<PCD路径>
 #                               导航模式叠加 small_gicp 重定位；
 #                               仓库不再内置先验 PCD，需先用建图模式生成
 ```
+
+**场地切换**（`world:=` 可选值，建图/导航模式通用）：
+
+```bash
+# RMUC（有先验栅格 maps/RMUC.yaml）
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation world:=rmuc_2026   # 默认
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation world:=rmuc_2027
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation world:=rmuc_2024
+
+# RMUL（无先验栅格，dog_map 用实时栅格）
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation world:=rmul_2027
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation world:=rmul_2024
+```
+
+| `world` | 实际加载的场地 | 出生点 (x, y) | dog_map 地图 |
+|---|---|---|---|
+| `rmuc_2026`（默认） | RMUC2026 | 6.35, 7.6 | 先验 `maps/RMUC.yaml` |
+| `rmuc_2027` | rmuc_2027 | 6.35, 7.6 | 先验 `maps/RMUC.yaml` |
+| `rmuc_2024` / `rmuc_2025` / `RMUC` | RMUC2024 | 6.35, 7.6 | 先验 `maps/RMUC.yaml` |
+| `rmul_2027` / `RMUL` | rmul_2027 | 6.5, 6.6 | 实时栅格 |
+| `rmul_2024` / `rmul_2025` | RMUL2024 | 4.3, 3.35 | 实时栅格 |
+
+- 只有以上名字能用（`ALLOWED_WORLDS`），其它名字会被 `sim_launch.py` 拒绝。
+- 名字以 `rmuc` 开头的场地都加载同一份 `maps/RMUC.yaml`，它来自 RMUC2024
+  场地，换成 `rmuc_2026` / `rmuc_2027` 时尺寸可能对不上，见下方提示。
+- 名字以 `rmul` 开头的场地没有先验图，dog_map 使用实时栅格，默认覆盖
+  44×34 m（原点 -22, -17）。场地更大时用 dog_map 参数
+  `fallback_origin_x/y`、`fallback_size_x/y` 调整。
+- 换场地前先 `./scripts/kill_sim.sh`，建图产出的 PCD 与场地一一对应，
+  不要混用。
 
 > 先验地图须自建。原内置 `maps/RMUC.pcd` 坐标被缩小了 1000 倍，且为
 > RMUC2024 场地，已删除。`maps/RMUC.pgm/yaml`（577×301 格，约
@@ -112,7 +143,9 @@ ros2 launch hero2025_nav_bringup rviz_launch.py
 
 ```bash
 ros2 service call /localization/save_map std_srvs/srv/Trigger {}
-# PCD 落在 navigation/super_lio/super_lio/map/
+# small_point_lio（默认）：~/.ros/small_point_lio/pcd/scan.pcd
+#   （可用环境变量 SENTRY27_LIO_OUTPUT_DIR 改目录）
+# super_lio：navigation/super_lio/super_lio/map/
 ```
 
 零物理串口（传 `device_path` 即报错拒绝）。需要 Gazebo 资产
@@ -141,11 +174,11 @@ ros2 service call /localization/save_map std_srvs/srv/Trigger {}
 ### 2.1 只看定位（选一个后端）
 
 ```bash
-# Super-LIO（默认推荐）
-ros2 launch hero2025_nav_bringup modes_launch.py mode:=super_lio
-
-# Small Point LIO
+# Small Point LIO（默认后端）
 ros2 launch hero2025_nav_bringup modes_launch.py mode:=small_point_lio
+
+# Super-LIO（可选后端）
+ros2 launch hero2025_nav_bringup modes_launch.py mode:=super_lio
 ```
 
 **用途**：定位调试。输出 `/localization/odometry`、
@@ -224,7 +257,7 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | 参数 | 值 | 默认 | 说明 |
 |---|---|---|---|
 | `mode` | integrated / vision_standalone / sim | 空 | 空 = 零节点安全态 |
-| `backend` | super_lio / small_point_lio | super_lio | integrated 定位与 sim 后端 |
+| `backend` | super_lio / small_point_lio | small_point_lio | integrated 定位与 sim 后端 |
 | `device_path` | /dev/pts/N 或 /dev/ttyUSB0 | 空 | integrated→台架环回；vision_standalone 必需；sim 禁止 |
 | `relocalization` | none / small_gicp / shinji / auto | none | integrated 实车路径 |
 | `prior_map` | 路径 | 空 | 重定位必需 |
@@ -240,7 +273,7 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | 参数 | 值 | 默认 | 说明 |
 |---|---|---|---|
 | `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / vision_standalone / disabled | disabled | 启动模式 |
-| `backend` | super_lio / small_point_lio | super_lio | hardware_smoke/replay 用的后端 |
+| `backend` | super_lio / small_point_lio | small_point_lio | hardware_smoke/replay 用的后端 |
 | `relocalization` | none / small_gicp / shinji / auto | none | 冷启动重定位选择 |
 | `prior_map` | 路径 | 空 | 重定位必需（PCD 文件或目录） |
 | `device_path` | /dev/pts/N | 空 | bench_loopback / vision_standalone；无回退 |

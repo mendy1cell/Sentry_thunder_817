@@ -165,8 +165,9 @@
 - 场地 mesh 降面优化(**36 万 → 1.5 万面**),**RTF 达到 1.0 实时**;
   仿真传感器帧与实车 URDF 对齐,后端 extrinsic 直接复用。
 - 导航模式下 **RMUC 先验图参与 dog_map**:启动时按 `world` 参数查表加载
-  `maps/<world>.yaml` 先验栅格(rmuc* → RMUC.yaml;RMUL 无先验图则
-  fail-fast 并提示先用建图模式产图)。live 链已修复:dog_map 单输入
+  `maps/<world>.yaml` 先验栅格(rmuc* → RMUC.yaml;RMUL 无先验图,
+  dog_map 改用 44×34 m 的实时栅格,范围由 `fallback_origin_x/y`、
+  `fallback_size_x/y` 配置)。live 链已修复:dog_map 单输入
   订阅 `/localization/cloud_registered`(LIO 配准点云),发布
   `/rog_map/*` 供 fast_layer 消费,与实车 `nav2:=true` 组装共用同一条链。
 - `sim_launch.py` 是独立入口,不触碰六模式契约;`run_sim.sh` 一键启动。
