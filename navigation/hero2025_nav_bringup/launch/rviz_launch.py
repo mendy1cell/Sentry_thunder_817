@@ -33,12 +33,19 @@ def generate_launch_description():
         description="Full path to the RViz config file to use",
     )
 
+    declare_use_sim_time_cmd = DeclareLaunchArgument(
+        "use_sim_time",
+        default_value="false",
+        description="Use the Gazebo clock (true when started from sim_launch.py)",
+    )
+
     # Launch rviz
     start_rviz_cmd = Node(
         package="rviz2",
         executable="rviz2",
         namespace=namespace,
         arguments=["-d", rviz_config_file],
+        parameters=[{"use_sim_time": LaunchConfiguration("use_sim_time")}],
         output="screen",
         remappings=[
             ("/tf", "tf"),
@@ -59,6 +66,7 @@ def generate_launch_description():
     # Declare the launch options
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_rviz_config_file_cmd)
+    ld.add_action(declare_use_sim_time_cmd)
 
     # Add any conditioned actions
     ld.add_action(start_rviz_cmd)

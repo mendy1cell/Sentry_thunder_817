@@ -48,6 +48,8 @@ public:
       max_range_ = sdf->Get<double>("max_range", 200.0).first;
       frame_id_ = sdf->Get<std::string>("frame_id", "livox_frame").first;
       topic_ = sdf->Get<std::string>("topic", "/livox/lidar").first;
+      // CustomMsg is only consumed by super_lio; set false to skip it.
+      publish_custom_ = sdf->Get<bool>("publish_custom_msg", true).first;
       const double scan_rate_hz = sdf->Get<double>("scan_rate_hz", 10.0).first;
       // Livox on-device install attitude (MID360_config.json
       // extrinsic_parameter): rotates the published points from the device
@@ -97,9 +99,11 @@ public:
         rclcpp::init(0, nullptr);
       }
       node_ = rclcpp::Node::make_shared("gz_livox_raycast_system");
-      custom_publisher_ =
-          node_->create_publisher<livox_ros_driver2::msg::CustomMsg>(
-              topic_, rclcpp::SensorDataQoS());
+      if (publish_custom_) {
+        custom_publisher_ =
+            node_->create_publisher<livox_ros_driver2::msg::CustomMsg>(
+                topic_, rclcpp::SensorDataQoS());
+      }
       cloud_publisher_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
           topic_ + "/pointcloud", rclcpp::SensorDataQoS());
       configured_ = true;
@@ -222,7 +226,9 @@ public:
     }
 
     custom.point_num = static_cast<std::uint32_t>(custom.points.size());
-    custom_publisher_->publish(custom);
+    if (custom_publisher_) {
+      custom_publisher_->publish(custom);
+    }
     cloud_publisher_->publish(cloud);
     current_start_index_ += samples_;
     request_pending_ = false;
@@ -246,6 +252,7 @@ private:
   bool configured_{false};
   bool request_pending_{false};
   rclcpp::Node::SharedPtr node_;
+  bool publish_custom_{true};
   rclcpp::Publisher<livox_ros_driver2::msg::CustomMsg>::SharedPtr
       custom_publisher_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_publisher_;

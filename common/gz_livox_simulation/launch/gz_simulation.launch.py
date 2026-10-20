@@ -52,8 +52,10 @@ RMUC_2026_CONFIG: Final[WorldConfig] = WorldConfig(
 RMUC_2027_CONFIG: Final[WorldConfig] = WorldConfig(
     'rmuc_2027.sdf', '6.35', '7.6', '0.2', '0.0'
 )
+# Most open flat floor spot of the RMUL 2027 arena (floor top z = 0.10,
+# >= 1.4 m clear of walls and steps); z 0.10 drops the chassis ~4 cm.
 RMUL_2027_CONFIG: Final[WorldConfig] = WorldConfig(
-    'rmul_2027.sdf', '6.0', '4.0', '0.2', '0.0'
+    'rmul_2027.sdf', '6.5', '6.6', '0.10', '0.0'
 )
 WORLD_CONFIGS: Final[dict[str, WorldConfig]] = {
     'RMUC': RMUC_2024_CONFIG,
@@ -197,30 +199,6 @@ def generate_launch_description() -> LaunchDescription:
                     '/cmd_vel_chassis@geometry_msgs/msg/Twist]gz.msgs.Twist',
                 ],
                 output='screen',
-            ),
-            Node(
-                package='tf2_ros',
-                executable='static_transform_publisher',
-                name='base_footprint_to_base_link',
-                arguments=[
-                    '--x',
-                    '0.0',
-                    '--y',
-                    '0.0',
-                    '--z',
-                    '0.10',
-                    '--roll',
-                    '0.0',
-                    '--pitch',
-                    '0.0',
-                    '--yaw',
-                    '0.0',
-                    '--frame-id',
-                    'base_footprint',
-                    '--child-frame-id',
-                    'base_link',
-                ],
-                parameters=[{'use_sim_time': use_sim_time}],
             ),
             Node(
                 package='tf2_ros',

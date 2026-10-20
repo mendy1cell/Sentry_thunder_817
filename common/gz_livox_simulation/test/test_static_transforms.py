@@ -7,13 +7,6 @@ LAUNCH_PATH = (
 )
 EXPECTED_TRANSFORMS = {
     (
-        "base_footprint",
-        "base_link",
-        "0.0",
-        "0.0",
-        "0.10",
-    ),
-    (
         "base_link",
         "imu_link",
         "-0.011",

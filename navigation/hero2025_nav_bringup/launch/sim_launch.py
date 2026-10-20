@@ -105,6 +105,7 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time')
     relocalization = LaunchConfiguration('relocalization')
     prior_map = LaunchConfiguration('prior_map')
+    auto_drive = LaunchConfiguration('auto_drive')
 
     navigation_condition = PythonExpression(
         ["'", mode, "' == 'navigation'"])
@@ -132,10 +133,11 @@ def generate_launch_description():
         }.items(),
     )
 
-    # Backend subscribes the sim's native topics. super_lio uses the LIVOX
-    # CustomMsg input path (SENTRY_LIVOX_DRIVER build, lidar_type=1), which
-    # the gz plugin publishes natively on /livox/lidar with per-point
-    # offset_time semantics. small_point_lio reads its yaml.
+    # Backend subscribes the sim's native topics. small_point_lio (default)
+    # reads the PointCloud2 on /livox/lidar/pointcloud. The optional
+    # super_lio backend uses the LIVOX CustomMsg path (SENTRY_LIVOX_DRIVER
+    # build, lidar_type=1) on /livox/lidar; the gz plugin always publishes
+    # both (its publish_custom_msg SDF param defaults to true).
     #
     # The backend start is DELAYED (lio_start_delay, default 10 s): during
     # cold start the gz GUI plus (navigation mode) the nav2 process storm
@@ -183,6 +185,10 @@ def generate_launch_description():
             'imu_satu_acc': '29.43',
             'use_sim_time': use_sim_time,
             'world_frame': world_frame_value,
+            # Sim mapping produces the prior map, so /localization/save_map
+            # must work; the real-car default (false) stays untouched.
+            'save_pcd': PythonExpression(
+                ["'true' if '", mode, "' == 'mapping' else 'false'"]),
         }.items(),
     )
 
@@ -207,6 +213,7 @@ def generate_launch_description():
     # Mapping mode only: drive the sim chassis in a circle so the LIO map
     # gets full arena coverage. In navigation mode nav2 owns the command
     # stream and this fixture must not fight it for /cmd_vel_chassis.
+    # auto_drive:=false leaves /cmd_vel_chassis to a keyboard teleop.
     # Delayed with the backend so the robot never moves before LIO tracks.
     test_command_source = TimerAction(
         period=lio_start_delay,
@@ -217,7 +224,15 @@ def generate_launch_description():
             parameters=[{'linear_x': 0.3, 'angular_z': 0.2}],
             remappings=[('/control/nav_cmd_vel', '/cmd_vel_chassis')],
         )],
-        condition=IfCondition(mapping_condition),
+        condition=IfCondition(PythonExpression([
+            "'", mode, "' == 'mapping' and '", auto_drive, "' == 'true'"])),
+    )
+
+    rviz = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(bringup_pkg, 'launch', 'rviz_launch.py')),
+        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        condition=IfCondition(LaunchConfiguration('rviz')),
     )
 
     # ---- navigation mode composition --------------------------------
@@ -311,6 +326,13 @@ def generate_launch_description():
             'headless', default_value='false',
             description='run only the gz server (no GUI)'),
         DeclareLaunchArgument(
+            'auto_drive', default_value='true',
+            description='mapping mode: drive the synthetic circle; false '
+            'leaves /cmd_vel_chassis to keyboard teleop'),
+        DeclareLaunchArgument(
+            'rviz', default_value='false',
+            description='also start RViz (nav2_default_view, sim time)'),
+        DeclareLaunchArgument(
             'use_sim_time', default_value='true',
             description='gazebo sim clock is the only clock in sim mode'),
         DeclareLaunchArgument(
@@ -333,6 +355,7 @@ def generate_launch_description():
         super_lio_timer,
         small_point_lio_timer,
         test_command_source,
+        rviz,
         map_odom_identity,
         small_gicp_reloc,
         acados_lib_env,
