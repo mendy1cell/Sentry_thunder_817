@@ -15,16 +15,23 @@
 #include "small_gicp_relocalization/small_gicp_relocalization.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include "pcl_conversions/pcl_conversions.h"
 #include "small_gicp/pcl/pcl_registration.hpp"
 #include "small_gicp/util/downsampling_omp.hpp"
+#include "small_gicp_relocalization/component_params.hpp"
 #include "small_gicp_relocalization/ground_constraint.hpp"
+#include "small_gicp_relocalization/ground_planarity.hpp"
 #include "small_gicp_relocalization/initial_guess.hpp"
 #include "small_gicp_relocalization/prior_map_transform.hpp"
+#include "small_gicp_relocalization/scan_context.hpp"
+#include "small_gicp_relocalization/spawn_prior.hpp"
 #include "tf2_eigen/tf2_eigen.hpp"
 
 namespace small_gicp_relocalization
@@ -32,8 +39,7 @@ namespace small_gicp_relocalization
 
 SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptions & options)
 : Node("small_gicp_relocalization", options),
-  result_t_(Eigen::Isometry3d::Identity()),
-  previous_result_t_(Eigen::Isometry3d::Identity())
+  result_t_(Eigen::Isometry3d::Identity())
 {
   this->declare_parameter("num_threads", 4);
   this->declare_parameter("num_neighbors", 20);
@@ -44,6 +50,10 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("odom_frame", "odom");
   this->declare_parameter("robot_base_frame", "");
   this->declare_parameter("prior_pcd_file", "");
+  // Directory written by build_map_bundle. Empty: no global relocalization.
+  // prior_pcd_file stays the registration target; both must be in the same map
+  // frame (an empty prior_pcd_file falls back to the bundle's map.pcd).
+  this->declare_parameter("map_bundle", "");
   this->declare_parameter("init_pose", std::vector<double>{0., 0., 0., 0., 0., 0.});
   this->declare_parameter("input_cloud_topic", "registered_scan");
   this->declare_parameter("seed_topic", "/localization/map_to_odom_seed");
@@ -55,8 +65,27 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("max_registration_translation_correction", 2.0);
   this->declare_parameter("max_registration_yaw_correction", 0.7853981633974483);
   this->declare_parameter("require_seed_for_initial_alignment", false);
+  // A pending seed is retried for this many registration attempts (accepted
+  // ends it immediately), then dropped.
+  this->declare_parameter("seed_max_attempts", 5);
+  // Planarity gates applied to the registered map->base pose when
+  // constrain_to_ground is true.
+  this->declare_parameter("max_ground_height_error", 0.05);
+  this->declare_parameter("max_ground_tilt_rad", 0.08726646259971647);
+  // Spawn point prior in the map frame, [x, y, yaw]. When enabled and no
+  // result has been accepted yet it becomes the initial pending seed.
+  // TODO: fill measured coordinates (placeholders are zeros).
+  this->declare_parameter("spawn_prior.enabled", false);
+  this->declare_parameter("spawn_prior.side", "red");
+  this->declare_parameter("spawn_prior.red", std::vector<double>{0.0, 0.0, 0.0});
+  this->declare_parameter("spawn_prior.blue", std::vector<double>{0.0, 0.0, 0.0});
   this->declare_parameter("publish_status", false);
   this->declare_parameter("status_topic", "/localization/reloc_status");
+  // std_msgs/Bool (transient_local): true while the pose is trusted (NORMAL or
+  // OBS_DEGRADED). std_msgs/String: "<STATE>: <reason>". Both on change and at
+  // 1 Hz.
+  this->declare_parameter("pose_trusted_topic", "/localization/pose_trusted");
+  this->declare_parameter("state_topic", "/localization/state");
   this->declare_parameter(
     "map_to_prior_pcd", std::vector<double>{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
 
@@ -69,6 +98,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->get_parameter("odom_frame", odom_frame_);
   this->get_parameter("robot_base_frame", robot_base_frame_);
   this->get_parameter("prior_pcd_file", prior_pcd_file_);
+  this->get_parameter("map_bundle", map_bundle_dir_);
   this->get_parameter("init_pose", init_pose_);
   this->get_parameter("input_cloud_topic", input_cloud_topic_);
   this->get_parameter("seed_topic", seed_topic_);
@@ -81,8 +111,14 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     "max_registration_translation_correction", max_registration_translation_correction_);
   this->get_parameter("max_registration_yaw_correction", max_registration_yaw_correction_);
   this->get_parameter("require_seed_for_initial_alignment", require_seed_for_initial_alignment_);
+  this->get_parameter("seed_max_attempts", seed_max_attempts_);
+  this->get_parameter("max_ground_height_error", max_ground_height_error_);
+  this->get_parameter("max_ground_tilt_rad", max_ground_tilt_rad_);
+  this->get_parameter("spawn_prior.enabled", spawn_prior_enabled_);
   this->get_parameter("publish_status", publish_status_);
   this->get_parameter("status_topic", status_topic_);
+  this->get_parameter("pose_trusted_topic", pose_trusted_topic_);
+  this->get_parameter("state_topic", state_topic_);
   map_to_prior_pcd_ = parsePriorMapTransform(
     this->get_parameter("map_to_prior_pcd").as_double_array());
 
@@ -95,6 +131,74 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     !std::isfinite(max_registration_yaw_correction_) || max_registration_yaw_correction_ <= 0.0) {
     throw std::invalid_argument("invalid registration quality parameters");
   }
+  if (
+    seed_max_attempts_ <= 0 || !std::isfinite(max_ground_height_error_) ||
+    max_ground_height_error_ <= 0.0 || !std::isfinite(max_ground_tilt_rad_) ||
+    max_ground_tilt_rad_ <= 0.0)
+  {
+    throw std::invalid_argument("invalid seed / ground planarity parameters");
+  }
+  if (pose_trusted_topic_.empty() || state_topic_.empty()) {
+    throw std::invalid_argument("pose_trusted_topic and state_topic must not be empty");
+  }
+  // Each declares its prefixed parameters and throws std::invalid_argument on
+  // invalid values.
+  observability_params_ = declareObservabilityParams(*this);
+  estimator_ = MapOdomEstimator(declareEstimatorParams(*this));
+  state_machine_ = LocalizationStateMachine(declareStateMachineParams(*this));
+  const LioHealthParams lio_health_params = declareLioHealthParams(*this);
+  lio_health_ = LioHealth(lio_health_params);
+  global_params_ = declareGlobalRelocParams(*this);
+  if (global_params_.max_accept_mean_error > max_registration_mean_error_) {
+    RCLCPP_WARN(
+      this->get_logger(),
+      "global_reloc.max_accept_mean_error (%.4f) exceeds max_registration_mean_error (%.4f): "
+      "global acceptance is meant to be stricter than tracking, so the effective limit of a "
+      "search is max_registration_mean_error. Calibrate it per map (about 1.4x the steady "
+      "state tracking mean error).",
+      global_params_.max_accept_mean_error, max_registration_mean_error_);
+  }
+  trusted_base_lag_ = static_cast<std::size_t>(lio_health_params.velocity_confirm_samples);
+  // Without a base frame there is no odom->base_link to watch.
+  lio_health_enabled_ = !robot_base_frame_.empty();
+  if (!map_bundle_dir_.empty()) {
+    if (robot_base_frame_.empty()) {
+      throw std::invalid_argument(
+        "map_bundle needs robot_base_frame: the global search builds the query scan in the "
+        "base frame and starts from odom->base_link");
+    }
+    try {
+      bundle_ = std::make_shared<const MapBundle>(loadMapBundle(map_bundle_dir_));
+    } catch (const std::exception & ex) {
+      throw std::invalid_argument(
+        "map_bundle '" + map_bundle_dir_ + "' is invalid: " + ex.what());
+    }
+    global_enabled_ = true;
+    if (std::abs(bundle_->ground_z - map_ground_z_) > 0.1) {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "map_bundle ground_z (%.3f) differs from map_ground_z (%.3f): global candidates are "
+        "placed at map_ground_z", bundle_->ground_z, map_ground_z_);
+    }
+    if (!map_to_prior_pcd_.isApprox(Eigen::Isometry3d::Identity())) {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "map_to_prior_pcd is not the identity: the map_bundle must have been built from the "
+        "cloud in the map frame, otherwise its candidates do not match the registration target");
+    }
+    RCLCPP_INFO(
+      this->get_logger(), "Loaded map bundle '%s': %zu keyframes x %d descriptors, %d x %d",
+      map_bundle_dir_.c_str(), bundle_->keyframes.size(), bundle_->augment_count,
+      bundle_->params.num_rings, bundle_->params.num_sectors);
+  }
+  state_reason_ = "waiting for first alignment";
+  if (spawn_prior_enabled_) {
+    // Throws std::invalid_argument on a bad side or malformed coordinates.
+    spawn_prior_map_to_base_ = spawnPriorMapToBase(
+      this->get_parameter("spawn_prior.side").as_string(),
+      this->get_parameter("spawn_prior.red").as_double_array(),
+      this->get_parameter("spawn_prior.blue").as_double_array(), map_ground_z_);
+  }
 
   // [x, y, z, roll, pitch, yaw] - init_pose parameters
   if (!init_pose_.empty() && init_pose_.size() >= 6) {
@@ -104,17 +208,11 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
       Eigen::AngleAxisd(init_pose_[4], Eigen::Vector3d::UnitY()) *
       Eigen::AngleAxisd(init_pose_[3], Eigen::Vector3d::UnitX()).toRotationMatrix();
   }
-  previous_result_t_ = result_t_;
   init_pose_t_ = result_t_;
 
   accumulated_cloud_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
   global_map_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-  register_ = std::make_shared<small_gicp::Registration<
-    small_gicp::GICPFactor, small_gicp::ParallelReductionOMP, small_gicp::RestrictDoFFactor>>();
-  if (constrain_to_ground_) {
-    register_->general_factor.set_rotation_mask(Eigen::Array3d(0.0, 0.0, 1.0));
-    register_->general_factor.set_translation_mask(Eigen::Array3d(1.0, 1.0, 0.0));
-  }
+  register_ = makeRegistration();
 
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
@@ -149,6 +247,9 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   if (publish_status_) {
     status_pub_ = this->create_publisher<std_msgs::msg::Bool>(status_topic_, 10);
   }
+  pose_trusted_pub_ = this->create_publisher<std_msgs::msg::Bool>(
+    pose_trusted_topic_, rclcpp::QoS(1).reliable().transient_local());
+  state_pub_ = this->create_publisher<std_msgs::msg::String>(state_topic_, 10);
 
   register_timer_ = this->create_wall_timer(
     std::chrono::milliseconds(500),  // 2 Hz
@@ -157,10 +258,67 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   transform_timer_ = this->create_wall_timer(
     std::chrono::milliseconds(50),  // 20 Hz
     std::bind(&SmallGicpRelocalizationNode::publishTransform, this));
+
+  status_timer_ = this->create_wall_timer(
+    std::chrono::seconds(1),
+    std::bind(&SmallGicpRelocalizationNode::publishStatusTopics, this));
+
+  // Forces a global search from any state (no-op answer without a map_bundle).
+  relocalize_srv_ = this->create_service<std_srvs::srv::Trigger>(
+    "~/relocalize",
+    std::bind(
+      &SmallGicpRelocalizationNode::relocalizeService, this, std::placeholders::_1,
+      std::placeholders::_2));
+  if (global_enabled_) {
+    global_timer_ = this->create_wall_timer(
+      std::chrono::milliseconds(100),
+      std::bind(&SmallGicpRelocalizationNode::globalRelocTick, this));
+  }
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    publishPoseTrusted(true);
+    publishState();
+  }
+  if (global_enabled_) {
+    // The searches run on a worker thread: the executor (single threaded when
+    // the node is run as a component) only hands jobs over and applies results.
+    // Started last so that a throwing constructor never leaves a thread behind.
+    global_thread_ = std::thread(&SmallGicpRelocalizationNode::globalWorkerLoop, this);
+  }
 }
 
-void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
+SmallGicpRelocalizationNode::~SmallGicpRelocalizationNode()
 {
+  {
+    std::lock_guard<std::mutex> lock(global_mutex_);
+    global_stop_ = true;
+  }
+  global_cv_.notify_all();
+  if (global_thread_.joinable()) {
+    global_thread_.join();
+  }
+}
+
+std::unique_ptr<SmallGicpRelocalizationNode::GicpRegistration>
+SmallGicpRelocalizationNode::makeRegistration() const
+{
+  auto registration = std::make_unique<GicpRegistration>();
+  if (constrain_to_ground_) {
+    registration->general_factor.set_rotation_mask(Eigen::Array3d(0.0, 0.0, 1.0));
+    registration->general_factor.set_translation_mask(Eigen::Array3d(1.0, 1.0, 0.0));
+  }
+  return registration;
+}
+
+void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name_param)
+{
+  std::string file_name = file_name_param;
+  if (file_name.empty() && bundle_ && !bundle_->map_pcd_path.empty()) {
+    file_name = bundle_->map_pcd_path;
+    RCLCPP_INFO(
+      this->get_logger(), "prior_pcd_file is not set: registering against the bundle map %s",
+      file_name.c_str());
+  }
   if (file_name.empty()) {
     throw std::invalid_argument(
       "prior_pcd_file is empty: refusing to start without a prior map");
@@ -177,18 +335,22 @@ void SmallGicpRelocalizationNode::registeredPcdCallback(
 {
   pcl::PointCloud<pcl::PointXYZ>::Ptr scan(new pcl::PointCloud<pcl::PointXYZ>());
   pcl::fromROSMsg(*msg, *scan);
+  const double now_s = global_enabled_ ? this->now().seconds() : 0.0;
   std::lock_guard<std::mutex> lock(state_mutex_);
   last_scan_time_ = msg->header.stamp;
   *accumulated_cloud_ += *scan;
+  if (global_enabled_ && !scan->empty()) {
+    pushScan(scan, msg->header.stamp, now_s);
+  }
 }
 
 void SmallGicpRelocalizationNode::performRegistration()
 {
+  applySpawnPriorIfNeeded();
+
   pcl::PointCloud<pcl::PointXYZ>::Ptr registration_cloud(new pcl::PointCloud<pcl::PointXYZ>());
-  Eigen::Isometry3d initial_guess;
+  RegistrationPlan plan;
   rclcpp::Time registration_scan_time;
-  bool enforce_correction_limits = false;
-  bool initial_alignment_available = true;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (accumulated_cloud_->empty()) {
@@ -197,21 +359,32 @@ void SmallGicpRelocalizationNode::performRegistration()
     }
     registration_cloud.swap(accumulated_cloud_);
     accumulated_cloud_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-    const InitialGuess selected = selectInitialGuess(
-      has_accepted_result_, previous_result_t_, pending_seed_, init_pose_t_,
-      require_seed_for_initial_alignment_);
-    initial_guess = selected.guess;
-    enforce_correction_limits = selected.enforce_correction_limits;
-    initial_alignment_available = selected.available;
+    // The LIO motion since the previous cycle grows the estimator covariance,
+    // whether or not this cycle ends up running GICP.
+    const LioMotion motion = lio_health_.consumeMotion();
+    estimator_.predict(motion.distance_m, motion.dyaw_rad, motion.dt_s);
+    plan = planRegistration();
     registration_scan_time = last_scan_time_;
-    pending_seed_.reset();
-    pending_seed_stamp_ns_ = 0;
+    // The pending seed is deliberately NOT cleared here: it is consumed only
+    // after a registration attempt was actually run with it (see below), so
+    // cycles that bail out early (no TF, ...) cannot lose it.
   }
   if (registration_cloud->empty()) {
     RCLCPP_WARN(this->get_logger(), "No accumulated points to process.");
     return;
   }
-  if (!initial_alignment_available) {
+  if (plan.kind == GuessKind::kNone) {
+    // LOST without a seed: the pose is unknown and there is nothing to align
+    // from. The scan is dropped (the global search, if a map_bundle is loaded,
+    // works from its own scan buffer).
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 5000,
+      "LOST: waiting for a seed (/initialpose or %s)%s before registering again",
+      seed_topic_.c_str(), global_enabled_ ? " or a global relocalization" : "");
+    publish_status(false);
+    return;
+  }
+  if (!plan.available) {
     RCLCPP_WARN_THROTTLE(
       this->get_logger(), *this->get_clock(), 5000,
       "Skipping GICP until an initial seed is available");
@@ -226,13 +399,17 @@ void SmallGicpRelocalizationNode::performRegistration()
         tf_buffer_->lookupTransform(odom_frame_, robot_base_frame_, registration_scan_time);
       odom_to_base = tf2::transformToEigen(transform.transform);
     } catch (const tf2::TransformException & ex) {
-      RCLCPP_WARN(
-        this->get_logger(), "Skipping grounded GICP: no %s -> %s transform at scan time %.9f: %s",
+      // The scan taken above is dropped (a fresh one arrives next cycle; keeping
+      // it would grow without bound if the TF never shows up). The pending seed
+      // and its retry budget are untouched, and the failure is reported.
+      RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 2000,
+        "Skipping grounded GICP: no %s -> %s transform at scan time %.9f: %s",
         odom_frame_.c_str(), robot_base_frame_.c_str(), registration_scan_time.seconds(),
         ex.what());
+      publish_status(false);
       return;
     }
-    initial_guess = constrainMapToOdomToGround(initial_guess, odom_to_base, map_ground_z_);
   }
 
   source_ = small_gicp::voxelgrid_sampling_omp<
@@ -248,76 +425,415 @@ void SmallGicpRelocalizationNode::performRegistration()
     return;
   }
 
-  register_->reduction.num_threads = num_threads_;
-  register_->rejector.max_dist_sq = max_dist_sq_;
-  register_->optimizer.max_iterations = max_iterations_;
+  const GicpRun run = runGicp(*register_, *source_, plan.guess, odom_to_base, num_threads_);
+  const RegistrationEval & eval = run.eval;
+  const double mean_error = run.mean_error;
 
-  auto result = register_->align(*target_, *source_, *target_tree_, initial_guess);
-
-  const double mean_error = result.num_inliers == 0U
-                              ? std::numeric_limits<double>::infinity()
-                              : result.error / static_cast<double>(result.num_inliers);
-  const bool finite_transform = result.T_target_source.matrix().allFinite();
-  double ground_height_error = 0.0;
-  double tilt_angle = 0.0;
-  bool planar = true;
-  if (constrain_to_ground_ && finite_transform) {
-    const Eigen::Isometry3d map_to_base = result.T_target_source * odom_to_base;
-    ground_height_error = std::abs(map_to_base.translation().z() - map_ground_z_);
-    tilt_angle = std::acos(std::clamp(map_to_base.rotation()(2, 2), -1.0, 1.0));
-    constexpr double max_ground_height_error = 0.05;
-    constexpr double max_tilt_angle = 0.08726646259971647;
-    planar = ground_height_error <= max_ground_height_error && tilt_angle <= max_tilt_angle;
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (state_machine_.state() != plan.state || lio_epoch_ != plan.lio_epoch) {
+    // The LIO faulted or restarted while GICP ran: the result belongs to a
+    // situation that no longer exists. The seed and its budget are untouched.
+    RCLCPP_WARN(
+      this->get_logger(),
+      "Discarding registration result: LIO or localization state changed during GICP");
+    publish_status(false);
+    return;
   }
-  const bool continuous = !enforce_correction_limits || correctionWithinPlanarLimits(
-    initial_guess, result.T_target_source, max_registration_translation_correction_,
-    max_registration_yaw_correction_);
-  const bool accepted = result.num_inliers >= static_cast<std::size_t>(min_registration_inliers_) &&
-                         std::isfinite(mean_error) && mean_error <= max_registration_mean_error_ &&
-                         finite_transform && planar && continuous;
+  const bool accepted = applyRegistration(plan, eval);
   if (accepted) {
-    const Eigen::Isometry3d accepted_transform =
-      constrain_to_ground_
-        ? constrainMapToOdomToGround(result.T_target_source, odom_to_base, map_ground_z_)
-        : result.T_target_source;
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    result_t_ = previous_result_t_ = accepted_transform;
-    has_accepted_result_ = true;
-    publish_status(true);
     RCLCPP_INFO(
-      this->get_logger(), "GICP accepted: converged=%d inliers=%zu mean_error=%.6f",
-      result.converged, result.num_inliers, mean_error);
+      this->get_logger(),
+      "GICP accepted (%s): converged=%d inliers=%zu mean_error=%.6f rank=%d",
+      toString(plan.state), run.converged, run.inliers, mean_error, eval.obs.rank);
   } else {
     RCLCPP_WARN(
       this->get_logger(),
-      "GICP rejected: converged=%d inliers=%zu mean_error=%.6f finite=%d planar=%d continuous=%d "
-      "ground_error=%.6f tilt=%.6f thresholds=(%d, %.6f)",
-      result.converged, result.num_inliers, mean_error, finite_transform, planar, continuous,
-      ground_height_error, tilt_angle, min_registration_inliers_, max_registration_mean_error_);
-    publish_status(false);
+      "GICP rejected (%s): converged=%d inliers=%zu mean_error=%.6f finite=%d planar=%d "
+      "continuous=%d rank=%d ground_error=%.6f tilt=%.6f thresholds=(%d, %.6f)",
+      toString(plan.state), run.converged, run.inliers, mean_error, eval.finite, run.planar,
+      eval.continuous, eval.obs.rank, run.ground.height_error, run.ground.tilt,
+      min_registration_inliers_, max_registration_mean_error_);
+  }
+  publish_status(accepted);
+}
+
+SmallGicpRelocalizationNode::GicpRun SmallGicpRelocalizationNode::runGicp(
+  GicpRegistration & reg, const CovarianceCloud & source, const Eigen::Isometry3d & guess,
+  const Eigen::Isometry3d & odom_to_base, int num_threads) const
+{
+  Eigen::Isometry3d initial_guess = guess;
+  if (constrain_to_ground_) {
+    initial_guess = constrainMapToOdomToGround(initial_guess, odom_to_base, map_ground_z_);
+  }
+
+  reg.reduction.num_threads = num_threads;
+  reg.rejector.max_dist_sq = max_dist_sq_;
+  reg.optimizer.max_iterations = max_iterations_;
+
+  // target_ and target_tree_ are only read: safe to share between threads.
+  auto result = reg.align(*target_, source, *target_tree_, initial_guess);
+
+  GicpRun run;
+  run.converged = result.converged;
+  run.inliers = result.num_inliers;
+  run.mean_error = result.num_inliers == 0U
+                     ? std::numeric_limits<double>::infinity()
+                     : result.error / static_cast<double>(result.num_inliers);
+  const bool finite_transform = result.T_target_source.matrix().allFinite();
+  if (constrain_to_ground_ && finite_transform) {
+    run.ground = evaluateGroundPlanarity(
+      result.T_target_source * odom_to_base, map_ground_z_, max_ground_height_error_,
+      max_ground_tilt_rad_);
+  }
+  run.planar = run.ground.within_limits;
+
+  RegistrationEval & eval = run.eval;
+  eval.mean_error = run.mean_error;
+  eval.quality_ok =result.num_inliers >= static_cast<std::size_t>(min_registration_inliers_) &&
+                    std::isfinite(run.mean_error) && run.mean_error <= max_registration_mean_error_ &&
+                    finite_transform && run.planar;
+  // Gross mismatch: plenty of support but a bad residual. Too few inliers,
+  // non-finite results and non-planar poses stay merely weak.
+  eval.mismatch = !eval.quality_ok && finite_transform && run.planar &&
+                  result.num_inliers >= static_cast<std::size_t>(min_registration_inliers_) &&
+                  run.mean_error > max_registration_mean_error_;
+  // initial_guess is the seed when the seed was selected, so the continuity
+  // check is measured against the seed, not against the old pose.
+  eval.continuous = finite_transform && correctionWithinPlanarLimits(
+    initial_guess, result.T_target_source, max_registration_translation_correction_,
+    max_registration_yaw_correction_);
+  eval.finite = finite_transform;
+  if (finite_transform) {
+    eval.obs = computeObservability(result.H, result.T_target_source, observability_params_);
+    eval.z = fromIsometry(result.T_target_source);
+    eval.grounded =
+      constrain_to_ground_
+        ? constrainMapToOdomToGround(result.T_target_source, odom_to_base, map_ground_z_)
+        : result.T_target_source;
+  }
+  return run;
+}
+
+SmallGicpRelocalizationNode::RegistrationPlan SmallGicpRelocalizationNode::planRegistration() const
+{
+  RegistrationPlan plan;
+  plan.state = state_machine_.state();
+  plan.lio_epoch = lio_epoch_;
+  plan.seed_generation = pending_seed_.generation();
+  plan.seed_internal = pending_seed_.pending() && pending_seed_internal_;
+
+  // A pending seed outranks everything: it is an explicit statement about
+  // where the robot is. INITIALIZING without a seed falls back to init_pose.
+  if (pending_seed_.pending() || plan.state == LocalizationState::INITIALIZING) {
+    const InitialGuess selected = selectInitialGuess(
+      false, result_t_, pending_seed_.pose(), init_pose_t_, require_seed_for_initial_alignment_);
+    plan.guess = selected.guess;
+    plan.available = selected.available;
+    plan.kind = selected.from_seed ? GuessKind::kSeed : GuessKind::kInitPose;
+    return plan;
+  }
+  switch (plan.state) {
+    case LocalizationState::NORMAL:
+    case LocalizationState::OBS_DEGRADED:
+      plan.guess = result_t_;
+      plan.kind = GuessKind::kTracking;
+      break;
+    case LocalizationState::SUSPECT:
+      plan.guess = last_trusted_map_odom_;
+      plan.kind = GuessKind::kRecovery;
+      break;
+    case LocalizationState::LOST:
+    case LocalizationState::INITIALIZING:
+      plan.kind = GuessKind::kNone;
+      break;
+  }
+  return plan;
+}
+
+bool SmallGicpRelocalizationNode::applyRegistration(
+  const RegistrationPlan & plan, const RegistrationEval & eval)
+{
+  state_machine_.advanceTime(this->now().seconds());
+  const bool full_rank = eval.finite && eval.obs.valid && eval.obs.full_rank;
+  // Used for every attempt that (re)initializes the estimator: seeds, the
+  // init_pose alignment and recoveries.
+  const bool alignment_ok = eval.quality_ok && full_rank && eval.continuous;
+  bool accepted = false;
+  bool changed = false;
+
+  switch (plan.kind) {
+    case GuessKind::kSeed: {
+        // The LIO restart recovery seed adopts a pose nobody confirmed (the
+        // robot may have been moved while the LIO restarted), like a global
+        // search: it gets the stricter acceptance limit. Operator seeds keep
+        // the tracking gate.
+        const bool seed_ok = alignment_ok &&
+          (!plan.seed_internal || eval.mean_error <= internalSeedMaxMeanError());
+        if (alignment_ok && !seed_ok) {
+          RCLCPP_WARN(
+            this->get_logger(),
+            "LIO restart recovery seed rejected: mean_error %.4f above the acceptance limit %.4f",
+            eval.mean_error, internalSeedMaxMeanError());
+        }
+        if (seed_ok) {
+          adoptResult(eval);
+          changed = state_machine_.onSeedAccepted();
+          accepted = true;
+        }
+        // A rejected seed attempt is retried with the next scan until
+        // seed_max_attempts_ is used up, then the seed is dropped.
+        if (!pending_seed_.recordAttempt(plan.seed_generation, seed_ok, seed_max_attempts_) &&
+          !seed_ok)
+        {
+          pending_seed_stamp_ns_ = 0;
+          RCLCPP_WARN(
+            this->get_logger(), "Dropping seed after %d rejected registration attempts",
+            seed_max_attempts_);
+        }
+        break;
+      }
+
+    case GuessKind::kInitPose: {
+        Observation obs;
+        obs.ran = true;
+        obs.quality_ok = eval.quality_ok;
+        obs.full_rank = full_rank;
+        obs.innovation_passed = eval.continuous;
+        obs.informative = eval.finite && eval.obs.rank > 0;
+        if (alignment_ok) {
+          adoptResult(eval);
+          accepted = true;
+        }
+        changed = state_machine_.onObservation(obs);
+        break;
+      }
+
+    case GuessKind::kRecovery:
+      if (alignment_ok) {
+        adoptResult(eval);
+        accepted = true;
+      }
+      changed = state_machine_.onRecoveryAttempt(alignment_ok);
+      break;
+
+    case GuessKind::kTracking: {
+        Innovation innovation;
+        if (eval.finite && eval.obs.valid) {
+          innovation = estimator_.evaluate(eval.z, eval.obs.covariance, eval.obs.basis);
+        }
+        Observation obs;
+        obs.ran = true;
+        obs.quality_ok = eval.quality_ok;
+        obs.full_rank = full_rank;
+        obs.innovation_passed = innovation.valid && innovation.passed;
+        obs.informative = eval.obs.rank > 0 && innovation.valid;
+        obs.mismatch = eval.mismatch && obs.informative;
+        if (eval.quality_ok && obs.informative && obs.innovation_passed) {
+          if (estimator_.update(eval.z, eval.obs.covariance, eval.obs.basis)) {
+            result_t_ = applyPlanarPose(estimator_.pose(), eval.grounded);
+            accepted = true;
+          } else {
+            obs.innovation_passed = false;
+          }
+        }
+        if (!accepted && innovation.valid) {
+          RCLCPP_DEBUG(
+            this->get_logger(),
+            "Observation not applied: nis=%.2f/%.2f dof=%d correction=(%.3f m, %.3f rad)",
+            innovation.nis, innovation.chi2_threshold, innovation.dof,
+            innovation.correction_translation, innovation.correction_yaw);
+        }
+        changed = state_machine_.onObservation(obs);
+        break;
+      }
+
+    case GuessKind::kNone:
+      break;
+  }
+  handleStateChange(changed);
+  return accepted;
+}
+
+void SmallGicpRelocalizationNode::adoptResult(const RegistrationEval & eval)
+{
+  result_t_ = eval.grounded;
+  estimator_.initialize(eval.z, eval.obs.covariance);
+  anchorTrusted();
+  ++adopt_generation_;
+}
+
+void SmallGicpRelocalizationNode::anchorTrusted()
+{
+  last_trusted_map_odom_ = result_t_;
+  last_trusted_map_base_ = result_t_ * latest_odom_to_base_;
+  trusted_base_candidates_.clear();
+  has_last_trusted_ = true;
+}
+
+void SmallGicpRelocalizationNode::handleStateChange(
+  bool changed, const std::string & reason_override)
+{
+  if (!changed) {
+    if (!reason_override.empty()) {
+      state_reason_ = reason_override;
+      publishState();
+    }
+    return;
+  }
+  const StateTransition & transition = state_machine_.lastTransition();
+  state_reason_ = reason_override.empty() ? transition.reason : reason_override;
+  RCLCPP_INFO(
+    this->get_logger(), "Localization state %s -> %s: %s", toString(transition.from),
+    toString(transition.to), state_reason_.c_str());
+  if (state_machine_.trusted()) {
+    global_status_.clear();
+  }
+  publishPoseTrusted(false);
+  publishState();
+}
+
+void SmallGicpRelocalizationNode::queueInternalSeed(const Eigen::Isometry3d & map_to_odom)
+{
+  if (pending_seed_.pending() && !pending_seed_internal_) {
+    RCLCPP_INFO(
+      this->get_logger(), "Keeping the pending operator seed over the LIO restart recovery seed");
+    return;
+  }
+  pending_seed_.set(map_to_odom);
+  pending_seed_internal_ = true;
+  RCLCPP_INFO(this->get_logger(), "Queued LIO restart recovery seed (last trusted map->base)");
+}
+
+double SmallGicpRelocalizationNode::internalSeedMaxMeanError() const
+{
+  return std::min(global_params_.max_accept_mean_error, max_registration_mean_error_);
+}
+
+double SmallGicpRelocalizationNode::lioClockSeconds()
+{
+  // LioHealth reports time going backwards as a LIO restart. The system clock
+  // is stepped by NTP/chrony (seen: -0.8 s), which would fake a restart and
+  // drop to LOST, so real-time runs use a monotonic clock. Simulated time
+  // going backwards is a simulation reset and stays a restart.
+  const auto clock = this->get_clock();
+  if (clock->get_clock_type() == RCL_ROS_TIME && clock->ros_time_is_active()) {
+    return clock->now().seconds();
+  }
+  return std::chrono::duration<double>(
+    std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void SmallGicpRelocalizationNode::pollLioHealth()
+{
+  if (!lio_health_enabled_) {
+    return;
+  }
+  std::optional<Eigen::Isometry3d> sample;
+  std::int64_t stamp_ns = 0;
+  try {
+    const auto transform =
+      tf_buffer_->lookupTransform(odom_frame_, robot_base_frame_, tf2::TimePointZero);
+    sample = tf2::transformToEigen(transform.transform);
+    stamp_ns = rclcpp::Time(transform.header.stamp).nanoseconds();
+  } catch (const tf2::TransformException &) {
+    // No odom->base yet; staleness is reported below.
+  }
+
+  const double now_s = lioClockSeconds();
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  state_machine_.advanceTime(this->now().seconds());
+  // The timer runs faster than the LIO: the same stamp is the same sample seen
+  // again and must not refresh the staleness. A static transform has no
+  // usable stamp (0) and counts as a new sample every tick.
+  if (sample && (stamp_ns == 0 || stamp_ns != last_lio_stamp_ns_)) {
+    last_lio_stamp_ns_ = stamp_ns;
+    bool changed = false;
+    switch (lio_health_.addSample(now_s, *sample)) {
+      case LioEvent::kNone:
+        latest_odom_to_base_ = *sample;
+        has_odom_to_base_ = true;
+        if (state_machine_.trusted()) {
+          last_trusted_map_odom_ = result_t_;
+          has_last_trusted_ = true;
+          trusted_base_candidates_.push_back(result_t_ * *sample);
+          while (trusted_base_candidates_.size() > trusted_base_lag_) {
+            last_trusted_map_base_ = trusted_base_candidates_.front();
+            trusted_base_candidates_.pop_front();
+          }
+        }
+        break;
+      case LioEvent::kVelocityFault:
+        // The samples of an unconfirmed fault must not become "trusted".
+        bumpLioEpoch();
+        trusted_base_candidates_.clear();
+        latest_odom_to_base_ = *sample;
+        changed = state_machine_.onLioFault(LioFault::kVelocity);
+        break;
+      case LioEvent::kDivergence:
+        // The sample is dropped by LioHealth; keep the last good odom->base.
+        bumpLioEpoch();
+        trusted_base_candidates_.clear();
+        changed = state_machine_.onLioFault(LioFault::kDivergence);
+        break;
+      case LioEvent::kRestart:
+        // Samples before a restart are good, so the newest one is the last
+        // trusted map->base.
+        bumpLioEpoch();
+        if (!trusted_base_candidates_.empty()) {
+          last_trusted_map_base_ = trusted_base_candidates_.back();
+        }
+        trusted_base_candidates_.clear();
+        latest_odom_to_base_ = *sample;
+        has_odom_to_base_ = true;
+        changed = state_machine_.onLioRestart();
+        if (state_machine_.hasRecoverySeedHint() && has_last_trusted_) {
+          queueInternalSeed(restartRecoverySeed(last_trusted_map_base_, *sample));
+        }
+        break;
+    }
+    handleStateChange(changed);
+  }
+
+  const bool stale = lio_health_.isStale(now_s);
+  if (stale != lio_stale_) {
+    lio_stale_ = stale;
+    if (stale) {
+      RCLCPP_WARN(
+        this->get_logger(), "LIO odom->base (%s -> %s) is stale", odom_frame_.c_str(),
+        robot_base_frame_.c_str());
+    } else {
+      RCLCPP_DEBUG(this->get_logger(), "LIO odom->base is live again");
+    }
+    publishState();
   }
 }
 
 void SmallGicpRelocalizationNode::publishTransform()
 {
-  Eigen::Isometry3d accepted_result;
-  rclcpp::Time scan_time;
+  // Piggybacks on the 20 Hz timer: watch the LIO before choosing the output.
+  pollLioHealth();
+
+  Eigen::Isometry3d map_to_odom;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (!has_accepted_result_) {
+    if (state_machine_.outputPolicy() == MapOdomSource::kNone) {
       return;
     }
-    accepted_result = result_t_;
-    scan_time = last_scan_time_;
+    map_to_odom = selectMapToOdom(
+      state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+      latest_odom_to_base_);
   }
 
   geometry_msgs::msg::TransformStamped transform_stamped;
-  transform_stamped.header.stamp = scan_time;
+  // Stamp with the node clock (sim time aware), not the last scan time: the
+  // scan time freezes when the cloud stops, which would make tf consumers see
+  // an ever older map->odom.
+  transform_stamped.header.stamp = this->now();
   transform_stamped.header.frame_id = map_frame_;
   transform_stamped.child_frame_id = odom_frame_;
 
-  const Eigen::Vector3d translation = accepted_result.translation();
-  const Eigen::Quaterniond rotation(accepted_result.rotation());
+  const Eigen::Vector3d translation = map_to_odom.translation();
+  const Eigen::Quaterniond rotation(map_to_odom.rotation());
 
   transform_stamped.transform.translation.x = translation.x();
   transform_stamped.transform.translation.y = translation.y();
@@ -352,20 +868,87 @@ void SmallGicpRelocalizationNode::initialPoseCallback(
     return;
   }
 
-  try {
-    auto transform =
-      tf_buffer_->lookupTransform(robot_base_frame_, odom_frame_, tf2::TimePointZero);
-    Eigen::Isometry3d robot_base_to_odom = tf2::transformToEigen(transform.transform);
-    Eigen::Isometry3d map_to_odom = map_to_robot_base * robot_base_to_odom;
-
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    pending_seed_ = map_to_odom;
-    pending_seed_stamp_ns_ = this->now().nanoseconds();
-  } catch (tf2::TransformException & ex) {
-    RCLCPP_WARN(
-      this->get_logger(), "Could not transform initial pose from %s to %s: %s",
-      robot_base_frame_.c_str(), odom_frame_.c_str(), ex.what());
+  const auto map_to_odom = mapPoseToMapToOdom(map_to_robot_base);
+  if (!map_to_odom) {
+    return;
   }
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  pending_seed_.set(*map_to_odom);
+  pending_seed_internal_ = false;
+  pending_seed_stamp_ns_ = this->now().nanoseconds();
+}
+
+std::optional<Eigen::Isometry3d> SmallGicpRelocalizationNode::mapPoseToMapToOdom(
+  const Eigen::Isometry3d & map_to_base)
+{
+  try {
+    const auto transform =
+      tf_buffer_->lookupTransform(robot_base_frame_, odom_frame_, tf2::TimePointZero);
+    return mapToOdomFromBasePose(map_to_base, tf2::transformToEigen(transform.transform));
+  } catch (const tf2::TransformException & ex) {
+    RCLCPP_WARN(
+      this->get_logger(), "Could not transform pose from %s to %s: %s",
+      robot_base_frame_.c_str(), odom_frame_.c_str(), ex.what());
+    return std::nullopt;
+  }
+}
+
+void SmallGicpRelocalizationNode::applySpawnPriorIfNeeded()
+{
+  if (!spawn_prior_enabled_ || spawn_prior_applied_) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (estimator_.initialized() || pending_seed_.pending() || accumulated_cloud_->empty()) {
+      return;
+    }
+  }
+  const auto map_to_odom = mapPoseToMapToOdom(spawn_prior_map_to_base_);
+  if (!map_to_odom) {
+    return;  // odom->base not up yet; retry next cycle
+  }
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (estimator_.initialized() || pending_seed_.pending()) {
+    return;  // a real seed arrived meanwhile; it wins
+  }
+  pending_seed_.set(*map_to_odom);
+  pending_seed_internal_ = false;
+  pending_seed_stamp_ns_ = this->now().nanoseconds();
+  spawn_prior_applied_ = true;
+  RCLCPP_INFO(this->get_logger(), "Queued spawn prior as the initial map->odom seed");
+}
+
+void SmallGicpRelocalizationNode::publishPoseTrusted(bool force)
+{
+  const bool trusted_now = state_machine_.trusted();
+  if (!force && published_trusted_ && *published_trusted_ == trusted_now) {
+    return;
+  }
+  published_trusted_ = trusted_now;
+  std_msgs::msg::Bool message;
+  message.data = trusted_now;
+  pose_trusted_pub_->publish(message);
+}
+
+void SmallGicpRelocalizationNode::publishState()
+{
+  std_msgs::msg::String message;
+  message.data = std::string(toString(state_machine_.state())) + ": " + state_reason_;
+  if (lio_health_enabled_ && lio_stale_) {
+    message.data += " [lio stale]";
+  }
+  if (!global_status_.empty()) {
+    message.data += " [global: " + global_status_ + "]";
+  }
+  state_pub_->publish(message);
+}
+
+void SmallGicpRelocalizationNode::publishStatusTopics()
+{
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  publishPoseTrusted(true);
+  publishState();
 }
 
 void SmallGicpRelocalizationNode::publish_status(bool accepted)
@@ -376,6 +959,618 @@ void SmallGicpRelocalizationNode::publish_status(bool accepted)
   std_msgs::msg::Bool message;
   message.data = accepted;
   status_pub_->publish(message);
+}
+
+// ---------------------------------------------------------------------------
+// Global relocalization
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+constexpr double kRadToDeg = 57.29577951308232;
+
+}  // namespace
+
+const char * SmallGicpRelocalizationNode::modeName(GlobalMode mode)
+{
+  switch (mode) {
+    case GlobalMode::kGlobal:
+      return "global";
+    case GlobalMode::kSpawnPrior:
+      return "spawn prior";
+    case GlobalMode::kSuspectLocal:
+      return "suspect, local then global";
+  }
+  return "?";
+}
+
+void SmallGicpRelocalizationNode::bumpLioEpoch()
+{
+  ++lio_epoch_;
+  // The scans in the buffer belong to the odom frame before the fault.
+  clearScanBuffer();
+}
+
+void SmallGicpRelocalizationNode::clearScanBuffer()
+{
+  scan_buffer_.clear();
+  scan_buffer_started_ = false;
+}
+
+void SmallGicpRelocalizationNode::pruneScanBuffer(double now_s)
+{
+  while (!scan_buffer_.empty() &&
+    scan_buffer_.front().received_s < now_s - global_params_.query_accumulation_s)
+  {
+    scan_buffer_.pop_front();
+  }
+}
+
+void SmallGicpRelocalizationNode::pushScan(
+  const std::shared_ptr<const pcl::PointCloud<pcl::PointXYZ>> & cloud, const rclcpp::Time & stamp,
+  double now_s)
+{
+  pruneScanBuffer(now_s);
+  if (scan_buffer_.empty()) {
+    // First scan after a clear or a gap: the buffer has to fill up again.
+    scan_buffer_started_ = true;
+    scan_buffer_start_s_ = now_s;
+  }
+  scan_buffer_.push_back(BufferedScan{cloud, stamp, now_s});
+}
+
+bool SmallGicpRelocalizationNode::scanBufferWarm(double now_s) const
+{
+  return scan_buffer_started_ && !scan_buffer_.empty() &&
+         now_s - scan_buffer_start_s_ >= global_params_.query_accumulation_s - 1e-6 &&
+         now_s - scan_buffer_.back().received_s <=
+         std::max(1.0, global_params_.query_accumulation_s);
+}
+
+void SmallGicpRelocalizationNode::setGlobalStatus(const std::string & status)
+{
+  if (status == global_status_) {
+    return;
+  }
+  global_status_ = status;
+  publishState();
+}
+
+std::optional<SmallGicpRelocalizationNode::GlobalTrigger>
+SmallGicpRelocalizationNode::globalTrigger(double now_s)
+{
+  if (force_global_requested_) {
+    GlobalTrigger forced;
+    forced.forced = true;
+    return forced;
+  }
+  if (now_s < next_global_allowed_s_) {
+    return std::nullopt;
+  }
+  GlobalTrigger trigger;
+  switch (state_machine_.state()) {
+    case LocalizationState::INITIALIZING: {
+        // A pending seed (operator, topic or the queued spawn prior) is the
+        // cheap path and goes first.
+        if (pending_seed_.pending()) {
+          return std::nullopt;
+        }
+        if (spawn_prior_enabled_) {
+          // The spawn seed was dropped without an accepted alignment: search
+          // around the spawn point only. Without candidates in that radius the
+          // node stays INITIALIZING; ~/relocalize searches the whole map.
+          if (!spawn_prior_applied_) {
+            return std::nullopt;
+          }
+          PositionPrior prior;
+          prior.xy = spawn_prior_map_to_base_.translation().head<2>();
+          prior.radius = global_params_.spawn_prior_radius;
+          prior.yaw = yawOf(spawn_prior_map_to_base_);
+          prior.yaw_sigma = global_params_.spawn_prior_yaw_sigma;
+          trigger.mode = GlobalMode::kSpawnPrior;
+          trigger.prior = prior;
+          return trigger;
+        }
+        if (!require_seed_for_initial_alignment_ &&
+          (!init_wait_started_ || now_s - init_wait_start_s_ < global_params_.init_timeout_s))
+        {
+          return std::nullopt;  // the init_pose alignment gets init_timeout_s
+        }
+        return trigger;
+      }
+    case LocalizationState::LOST:
+      if (pending_seed_.pending()) {
+        return std::nullopt;
+      }
+      return trigger;
+    case LocalizationState::SUSPECT: {
+        // The cheap recovery from the last trusted map->odom goes first; the
+        // search starts once that failed.
+        if (pending_seed_.pending() || state_machine_.recoveryFailures() < 1) {
+          return std::nullopt;
+        }
+        if (has_last_trusted_) {
+          PositionPrior prior;
+          prior.xy = last_trusted_map_base_.translation().head<2>();
+          prior.radius = global_params_.suspect_radius;
+          prior.yaw = yawOf(last_trusted_map_base_);
+          prior.yaw_sigma = global_params_.suspect_yaw_sigma;
+          trigger.mode = GlobalMode::kSuspectLocal;
+          trigger.prior = prior;
+        }
+        return trigger;
+      }
+    case LocalizationState::NORMAL:
+    case LocalizationState::OBS_DEGRADED:
+      break;
+  }
+  return std::nullopt;
+}
+
+bool SmallGicpRelocalizationNode::launchGlobalSearch(const GlobalTrigger & trigger, double now_s)
+{
+  if (!scanBufferWarm(now_s)) {
+    return false;
+  }
+  // Pose of the base in odom at the newest scan: the reference of the query
+  // frame and of the candidate poses. The scans themselves are registered
+  // clouds in the odom frame, so no per-scan transform is needed to merge
+  // them; only a fall back to the latest TF can shift the reference by the
+  // motion since the scan.
+  const rclcpp::Time stamp = scan_buffer_.back().stamp;
+  Eigen::Isometry3d ref = Eigen::Isometry3d::Identity();
+  try {
+    ref = tf2::transformToEigen(
+      tf_buffer_->lookupTransform(odom_frame_, robot_base_frame_, stamp).transform);
+  } catch (const tf2::TransformException &) {
+    try {
+      ref = tf2::transformToEigen(
+        tf_buffer_->lookupTransform(odom_frame_, robot_base_frame_, tf2::TimePointZero).transform);
+    } catch (const tf2::TransformException & ex) {
+      RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 5000,
+        "Global search waits for %s -> %s: %s", odom_frame_.c_str(), robot_base_frame_.c_str(),
+        ex.what());
+      return false;
+    }
+  }
+
+  GlobalSearchJob job;
+  job.id = ++global_job_counter_;
+  job.mode = trigger.mode;
+  job.forced = trigger.forced;
+  job.prior = trigger.prior;
+  job.scans.reserve(scan_buffer_.size());
+  for (const BufferedScan & scan : scan_buffer_) {
+    job.scans.push_back(scan.cloud);
+  }
+  job.ref_odom_to_base = ref;
+  job.launch_state = state_machine_.state();
+  job.lio_epoch = lio_epoch_;
+  job.seed_generation = pending_seed_.generation();
+  job.adopt_generation = adopt_generation_;
+  const GlobalMode mode = job.mode;
+  const bool forced = job.forced;
+  const std::size_t scan_count = job.scans.size();
+  if (!submitGlobalJob(std::move(job))) {
+    return false;
+  }
+  force_global_requested_ = false;
+  setGlobalStatus(forced ? "searching (requested)" : "searching");
+  RCLCPP_INFO(
+    this->get_logger(), "Global relocalization search started (%s%s, state %s, %zu scans)",
+    modeName(mode), forced ? ", requested" : "",
+    toString(state_machine_.state()), scan_count);
+  return true;
+}
+
+bool SmallGicpRelocalizationNode::submitGlobalJob(GlobalSearchJob job)
+{
+  {
+    std::lock_guard<std::mutex> lock(global_mutex_);
+    if (global_busy_) {
+      return false;
+    }
+    global_job_ = std::move(job);
+    global_busy_ = true;
+  }
+  global_cv_.notify_one();
+  return true;
+}
+
+std::optional<SmallGicpRelocalizationNode::GlobalSearchResult>
+SmallGicpRelocalizationNode::takeGlobalResult()
+{
+  std::lock_guard<std::mutex> lock(global_mutex_);
+  if (!global_result_) {
+    return std::nullopt;
+  }
+  std::optional<GlobalSearchResult> out = std::move(global_result_);
+  global_result_.reset();
+  global_busy_ = false;
+  return out;
+}
+
+bool SmallGicpRelocalizationNode::globalBusy()
+{
+  std::lock_guard<std::mutex> lock(global_mutex_);
+  return global_busy_;
+}
+
+void SmallGicpRelocalizationNode::globalRelocTick()
+{
+  std::optional<GlobalSearchResult> finished = takeGlobalResult();
+  const double now_s = this->now().seconds();
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (finished) {
+    applyGlobalResult(*finished, now_s);
+  }
+  pruneScanBuffer(now_s);
+  if (globalBusy()) {
+    return;
+  }
+  if (state_machine_.state() == LocalizationState::INITIALIZING && !init_wait_started_ &&
+    scanBufferWarm(now_s))
+  {
+    init_wait_started_ = true;
+    init_wait_start_s_ = now_s;
+  }
+  if (const auto trigger = globalTrigger(now_s)) {
+    launchGlobalSearch(*trigger, now_s);
+  }
+}
+
+void SmallGicpRelocalizationNode::applyGlobalResult(const GlobalSearchResult & result, double now_s)
+{
+  state_machine_.advanceTime(now_s);
+  const GlobalSearchJob & job = result.job;
+  const LocalizationState current = state_machine_.state();
+  if (result.outcome == GlobalOutcome::kAborted) {
+    RCLCPP_WARN(this->get_logger(), "Global relocalization search was aborted");
+    setGlobalStatus("");
+    next_global_allowed_s_ = now_s + global_params_.retry_period_s;
+    return;
+  }
+
+  // The situation the search was started in has to still hold, else the
+  // answer is about something else (the LIO restarted, a seed or another
+  // result re-initialized the estimate, the state moved on). An automatic
+  // search from SUSPECT may legitimately end in LOST (failed recoveries).
+  bool state_ok = true;
+  if (!job.forced) {
+    state_ok = job.launch_state == LocalizationState::INITIALIZING ?
+      current == LocalizationState::INITIALIZING :
+      (current == LocalizationState::SUSPECT || current == LocalizationState::LOST);
+  }
+  if (
+    job.lio_epoch != lio_epoch_ || job.seed_generation != pending_seed_.generation() ||
+    job.adopt_generation != adopt_generation_ || !state_ok)
+  {
+    RCLCPP_INFO(
+      this->get_logger(),
+      "Discarding the global relocalization result (%s): the situation changed during the search",
+      result.outcome == GlobalOutcome::kAccepted ? "accepted" : "not accepted");
+    setGlobalStatus("");
+    next_global_allowed_s_ = now_s;
+    return;
+  }
+
+  char text[320];
+  if (result.outcome == GlobalOutcome::kAccepted) {
+    adoptResult(result.eval);
+    // A verified pose supersedes whatever seed was still being retried.
+    pending_seed_.clear();
+    pending_seed_stamp_ns_ = 0;
+    pending_seed_internal_ = false;
+    std::snprintf(
+      text, sizeof(text),
+      "global relocalization accepted: candidate kf=%d dist=%.3f yaw=%.1fdeg mean_error=%.4f "
+      "hypotheses=%d time=%.2fs pose=(%.2f, %.2f) candidates=%zu",
+      result.candidate.keyframe_id, result.candidate.distance,
+      result.map_to_base.yaw * kRadToDeg, result.mean_error, result.hypotheses,
+      result.elapsed_s, result.map_to_base.x, result.map_to_base.y, result.candidate_count);
+    RCLCPP_INFO(this->get_logger(), "%s", text);
+    global_status_.clear();
+    handleStateChange(state_machine_.onSeedAccepted(), text);
+    return;
+  }
+
+  switch (result.outcome) {
+    case GlobalOutcome::kAmbiguous:
+      std::snprintf(
+        text, sizeof(text),
+        "ambiguous: (%.2f, %.2f, %.1fdeg err %.4f) vs (%.2f, %.2f, %.1fdeg err %.4f)",
+        result.pose_a.x, result.pose_a.y, result.pose_a.yaw * kRadToDeg, result.error_a,
+        result.pose_b.x, result.pose_b.y, result.pose_b.yaw * kRadToDeg, result.error_b);
+      break;
+    case GlobalOutcome::kAboveMaxError:
+      std::snprintf(
+        text, sizeof(text),
+        "best pose (%.2f, %.2f, %.1fdeg) has mean error %.4f above max_accept_mean_error %.4f "
+        "(%zu candidates, %d hypotheses)",
+        result.pose_a.x, result.pose_a.y, result.pose_a.yaw * kRadToDeg, result.error_a,
+        std::min(global_params_.max_accept_mean_error, max_registration_mean_error_),
+        result.candidate_count, result.hypotheses);
+      break;
+    case GlobalOutcome::kNoCandidates:
+      if (job.mode == GlobalMode::kSpawnPrior && job.prior) {
+        std::snprintf(
+          text, sizeof(text), "no candidate within %.1f m of the spawn prior", job.prior->radius);
+      } else {
+        std::snprintf(text, sizeof(text), "no matching candidate");
+      }
+      break;
+    case GlobalOutcome::kInsufficientPoints:
+      std::snprintf(text, sizeof(text), "query scan too sparse (%zu points)", result.query_points);
+      break;
+    default:
+      std::snprintf(
+        text, sizeof(text), "no candidate verified (%zu candidates, %d hypotheses)",
+        result.candidate_count, result.hypotheses);
+      break;
+  }
+  RCLCPP_WARN(
+    this->get_logger(),
+    "Global relocalization failed (%s, state %s): %s [%.2fs]", modeName(job.mode),
+    toString(current), text, result.elapsed_s);
+  setGlobalStatus(text);
+  if (result.outcome == GlobalOutcome::kInsufficientPoints) {
+    next_global_allowed_s_ = now_s + 0.5;
+    return;
+  }
+  next_global_allowed_s_ = now_s + global_params_.retry_period_s;
+  if (job.launch_state == LocalizationState::SUSPECT && current == LocalizationState::SUSPECT) {
+    handleStateChange(state_machine_.onRecoveryAttempt(false));
+  }
+}
+
+void SmallGicpRelocalizationNode::relocalizeService(
+  const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
+  std::shared_ptr<std_srvs::srv::Trigger::Response> response)
+{
+  if (!global_enabled_) {
+    response->success = false;
+    response->message = "no map_bundle loaded: global relocalization is disabled";
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    force_global_requested_ = true;
+  }
+  RCLCPP_INFO(this->get_logger(), "Global relocalization requested via ~/relocalize");
+  response->success = true;
+  response->message = "global relocalization requested";
+}
+
+void SmallGicpRelocalizationNode::globalWorkerLoop()
+{
+  // The registration object is not shared with the registration timer.
+  std::unique_ptr<GicpRegistration> reg = makeRegistration();
+  while (true) {
+    GlobalSearchJob job;
+    {
+      std::unique_lock<std::mutex> lock(global_mutex_);
+      global_cv_.wait(lock, [this] {return global_stop_.load() || global_job_.has_value();});
+      if (global_stop_) {
+        return;
+      }
+      job = std::move(*global_job_);
+      global_job_.reset();
+    }
+    GlobalSearchResult result;
+    try {
+      result = runGlobalSearch(job, *reg);
+    } catch (const std::exception & ex) {
+      RCLCPP_ERROR(this->get_logger(), "Global relocalization search failed: %s", ex.what());
+      result = GlobalSearchResult();
+      result.job = job;
+      result.outcome = GlobalOutcome::kAborted;
+    }
+    result.job.scans.clear();
+    std::lock_guard<std::mutex> lock(global_mutex_);
+    global_result_ = std::move(result);
+  }
+}
+
+SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::runGlobalSearch(
+  const GlobalSearchJob & job, GicpRegistration & reg) const
+{
+  const auto start = std::chrono::steady_clock::now();
+  const auto elapsed = [&start]() {
+      return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+  GlobalSearchResult out;
+  out.job = job;
+  out.job.scans.clear();
+
+  // Registered clouds are in the odom frame: the union is exact.
+  pcl::PointCloud<pcl::PointXYZ> merged;
+  for (const auto & scan : job.scans) {
+    merged += *scan;
+  }
+  std::vector<Eigen::Vector3f> odom_points;
+  odom_points.reserve(merged.size());
+  for (const pcl::PointXYZ & p : merged.points) {
+    if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+      odom_points.emplace_back(p.x, p.y, p.z);
+    }
+  }
+
+  const std::vector<Eigen::Vector3f> query = buildQueryPoints(
+    odom_points, job.ref_odom_to_base, bundle_->params.max_radius,
+    global_params_.query_voxel_size);
+  out.query_points = query.size();
+  if (query.size() < static_cast<std::size_t>(global_params_.min_query_points)) {
+    out.outcome = GlobalOutcome::kInsufficientPoints;
+    out.elapsed_s = elapsed();
+    return out;
+  }
+
+  const Descriptor descriptor = makeScanContext(query, bundle_->params);
+  // Search a pool, then keep the best distinct places (see GlobalRelocParams).
+  SearchParams pool = global_params_.search;
+  pool.top_k *= kCandidatePoolFactor;
+  std::size_t max_candidates = static_cast<std::size_t>(global_params_.search.top_k);
+  std::vector<Candidate> candidates;
+  switch (job.mode) {
+    case GlobalMode::kGlobal:
+      candidates = searchCandidates(*bundle_, descriptor, pool, std::nullopt);
+      break;
+    case GlobalMode::kSpawnPrior:
+      candidates = searchCandidates(*bundle_, descriptor, pool, job.prior);
+      break;
+    case GlobalMode::kSuspectLocal:
+      candidates = searchLocalThenGlobal(
+        *bundle_, descriptor, pool, job.prior, global_params_.suspect_global_fallback_candidates);
+      max_candidates += static_cast<std::size_t>(global_params_.suspect_global_fallback_candidates);
+      break;
+  }
+  out.pool_count = candidates.size();
+  candidates = suppressNearbyCandidates(
+    candidates, global_params_.candidate_nms_radius, max_candidates);
+  out.candidate_count = candidates.size();
+  if (!candidates.empty()) {
+    out.candidate_distance_min = candidates.front().distance;
+    out.candidate_distance_max = candidates.front().distance;
+    for (const Candidate & c : candidates) {
+      out.candidate_distance_min = std::min(out.candidate_distance_min, c.distance);
+      out.candidate_distance_max = std::max(out.candidate_distance_max, c.distance);
+    }
+  }
+  // One line per search: shows whether the descriptor distance threshold or
+  // the yaw gate cut the list (a place whose distance is close to the
+  // threshold is the first to disappear).
+  RCLCPP_INFO(
+    this->get_logger(),
+    "Global candidates (%s): %zu in the pool, %zu distinct places, descriptor distance "
+    "%.3f..%.3f (distance_threshold %.2f, yaw gate %.1f sigma)",
+    modeName(job.mode), out.pool_count, out.candidate_count, out.candidate_distance_min,
+    out.candidate_distance_max, global_params_.search.distance_threshold,
+    global_params_.search.yaw_gate_sigmas);
+  if (candidates.empty()) {
+    out.outcome = GlobalOutcome::kNoCandidates;
+    out.elapsed_s = elapsed();
+    return out;
+  }
+
+  const int threads = global_params_.num_threads;
+  const auto source = small_gicp::voxelgrid_sampling_omp<
+    pcl::PointCloud<pcl::PointXYZ>, CovarianceCloud>(merged, registered_leaf_size_, threads);
+  small_gicp::estimate_covariances_omp(*source, num_neighbors_, threads);
+
+  // The evaluator keeps the full evaluation of every run (indexed like the
+  // verification records) for the winner.
+  std::vector<RegistrationEval> evals;
+  const Eigen::Isometry3d base_to_odom = job.ref_odom_to_base.inverse();
+  const HypothesisEvaluator evaluator = [&](const Candidate & candidate, double yaw) {
+      Eigen::Isometry3d map_to_base = Eigen::Isometry3d::Identity();
+      map_to_base.translation() << candidate.xy.x(), candidate.xy.y(), map_ground_z_;
+      map_to_base.linear() = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+      const GicpRun run = runGicp(
+        reg, *source, mapToOdomFromBasePose(map_to_base, base_to_odom), job.ref_odom_to_base,
+        threads);
+      const RegistrationEval & eval = run.eval;
+      HypothesisOutcome outcome;
+      outcome.plausible = eval.quality_ok && eval.continuous && eval.finite && eval.obs.valid &&
+        static_cast<double>(run.inliers) >=
+        global_params_.min_inlier_ratio * static_cast<double>(source->size());
+      outcome.acceptable = outcome.plausible && eval.obs.full_rank;
+      outcome.mean_error = run.mean_error;
+      outcome.inliers = run.inliers;
+      if (eval.finite) {
+        outcome.map_to_base = fromIsometry(eval.grounded * job.ref_odom_to_base);
+      }
+      evals.push_back(eval);
+      return outcome;
+    };
+
+  VerificationParams verification;
+  verification.sweep_count = global_params_.sweep_count;
+  verification.max_hypotheses = global_params_.max_hypotheses;
+  verification.max_time_s = global_params_.max_time_s;
+  verification.early_accept_mean_error =
+    global_params_.early_accept_mean_error > 0.0 ?
+    global_params_.early_accept_mean_error : 0.6 * max_registration_mean_error_;
+  // A winner above the acceptance limit is rejected anyway: the early exit
+  // never waits for more than that. The tracking gate already bounds every
+  // hypothesis (quality_ok), so the effective limit is the smaller of the two.
+  verification.max_accept_mean_error =
+    std::min(global_params_.max_accept_mean_error, max_registration_mean_error_);
+  verification.early_accept_mean_error =
+    std::min(verification.early_accept_mean_error, verification.max_accept_mean_error);
+  verification.early_accept_min_inliers =
+    2U * static_cast<std::size_t>(min_registration_inliers_);
+  verification.ambiguity_ratio = global_params_.ambiguity_ratio;
+  verification.ambiguity_distance_m = global_params_.ambiguity_distance_m;
+  verification.ambiguity_yaw_rad = global_params_.ambiguity_yaw_rad;
+  // A prior-restricted search must also end inside its prior: the candidate
+  // filter only gates the descriptor yaw seed, the sweep and GICP do not. Not
+  // applied when SUSPECT deliberately appends unrestricted candidates.
+  const bool local_only = job.mode == GlobalMode::kSpawnPrior ||
+    (job.mode == GlobalMode::kSuspectLocal &&
+    global_params_.suspect_global_fallback_candidates == 0);
+  if (job.prior && local_only) {
+    verification.pose_prior = job.prior;
+    verification.pose_prior_yaw_gate_sigmas = global_params_.search.yaw_gate_sigmas;
+    verification.pose_prior_min_yaw_gate = 2.0 * sectorWidth(bundle_->params.num_sectors);
+  }
+
+  const VerificationResult verdict = verifyCandidates(
+    candidates, verification, evaluator, [this] {return global_stop_.load();});
+  out.hypotheses = verdict.runs();
+  for (int i = 0; i < verdict.runs(); ++i) {
+    const HypothesisRecord & record = verdict.records[static_cast<std::size_t>(i)];
+    const Candidate & c = candidates[static_cast<std::size_t>(record.candidate_index)];
+    RCLCPP_DEBUG(
+      this->get_logger(),
+      "global hypothesis %d: kf=%d (%.2f, %.2f) yaw_guess=%.1fdeg -> acceptable=%d "
+      "mean_error=%.4f inliers=%zu/%zu pose=(%.2f, %.2f, %.1fdeg)",
+      i, c.keyframe_id, c.xy.x(), c.xy.y(), record.yaw_guess * kRadToDeg,
+      record.outcome.acceptable, record.outcome.mean_error, record.outcome.inliers,
+      source->size(), record.outcome.map_to_base.x, record.outcome.map_to_base.y,
+      record.outcome.map_to_base.yaw * kRadToDeg);
+  }
+  switch (verdict.verdict) {
+    case VerificationVerdict::kAccepted: {
+        const HypothesisRecord & best = verdict.records[static_cast<std::size_t>(verdict.best_index)];
+        out.outcome = GlobalOutcome::kAccepted;
+        out.candidate = candidates[static_cast<std::size_t>(best.candidate_index)];
+        out.map_to_base = best.outcome.map_to_base;
+        out.mean_error = best.outcome.mean_error;
+        out.eval = evals[static_cast<std::size_t>(verdict.best_index)];
+        break;
+      }
+    case VerificationVerdict::kAmbiguous: {
+        const HypothesisRecord & a = verdict.records[static_cast<std::size_t>(verdict.best_index)];
+        const HypothesisRecord & b = verdict.records[static_cast<std::size_t>(verdict.second_index)];
+        out.outcome = GlobalOutcome::kAmbiguous;
+        out.pose_a = a.outcome.map_to_base;
+        out.pose_b = b.outcome.map_to_base;
+        out.error_a = a.outcome.mean_error;
+        out.error_b = b.outcome.mean_error;
+        break;
+      }
+    case VerificationVerdict::kAboveMaxError: {
+        const HypothesisRecord & best = verdict.records[static_cast<std::size_t>(verdict.best_index)];
+        out.outcome = GlobalOutcome::kAboveMaxError;
+        out.pose_a = best.outcome.map_to_base;
+        out.error_a = best.outcome.mean_error;
+        out.candidate = candidates[static_cast<std::size_t>(best.candidate_index)];
+        break;
+      }
+    case VerificationVerdict::kNoValidHypothesis:
+      out.outcome = GlobalOutcome::kNoValidHypothesis;
+      break;
+    case VerificationVerdict::kNoCandidates:
+      out.outcome = GlobalOutcome::kNoCandidates;
+      break;
+    case VerificationVerdict::kAborted:
+      out.outcome = GlobalOutcome::kAborted;
+      break;
+  }
+  out.elapsed_s = elapsed();
+  return out;
 }
 
 }  // namespace small_gicp_relocalization

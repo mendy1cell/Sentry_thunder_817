@@ -55,7 +55,7 @@ ALLOWED_MODES = (
     'vision_standalone',
     'disabled',
 )
-ALLOWED_RELOCALIZATION = ('none', 'small_gicp', 'shinji', 'auto')
+ALLOWED_RELOCALIZATION = ('none', 'small_gicp')
 
 
 def validate_mode(context, *args, **kwargs):
@@ -74,8 +74,7 @@ def validate_mode(context, *args, **kwargs):
     if relocalization != 'none' and not prior_map:
         raise RuntimeError(
             "prior_map is required when relocalization != none: "
-            "pass prior_map:=/path/to/prior.pcd (small_gicp) or "
-            "/path/to/map_dir/ (shinji/auto)"
+            "pass prior_map:=/path/to/prior.pcd (small_gicp)"
         )
     if relocalization != 'none' and mode not in (
             'super_lio', 'small_point_lio', 'replay', 'hardware_smoke'):
@@ -126,6 +125,7 @@ def generate_launch_description():
 
     relocalization = LaunchConfiguration('relocalization')
     prior_map = LaunchConfiguration('prior_map')
+    map_bundle = LaunchConfiguration('map_bundle')
     lio_modes = PythonExpression([
         "'", mode, "' in ['super_lio', 'small_point_lio', "
         "'replay', 'hardware_smoke']"
@@ -303,20 +303,6 @@ def generate_launch_description():
         ),
     )
 
-    small_gicp_status = PythonExpression([
-        "'", relocalization, "' == 'auto'"
-    ])
-    small_gicp_require_seed = PythonExpression([
-        "'", relocalization, "' == 'auto'"
-    ])
-    shinji_publish_tf = PythonExpression([
-        "'", relocalization, "' != 'auto'"
-    ])
-    shinji_teaser_enabled = LaunchConfiguration('shinji_teaser_enabled')
-    small_gicp_prior = PythonExpression([
-        "'", prior_map, "/globalmap_filtered.pcd' if '", relocalization,
-        "' == 'auto' else '", prior_map, "'"
-    ])
     small_gicp_reloc = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution([
@@ -325,41 +311,11 @@ def generate_launch_description():
                 'hero_small_gicp.launch.py',
             ])
         ),
-        launch_arguments={'prior_pcd': small_gicp_prior,
-                          'use_sim_time': use_sim_time,
-                          'publish_status': small_gicp_status,
-                          'require_seed': small_gicp_require_seed}.items(),
+        launch_arguments={'prior_pcd': prior_map,
+                          'map_bundle': map_bundle,
+                          'use_sim_time': use_sim_time}.items(),
         condition=IfCondition(
-            PythonExpression(["'", relocalization,
-                              "' in ['small_gicp', 'auto']"])
-        ),
-    )
-
-    shinji_reloc = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution([
-                FindPackageShare('shinji'),
-                'launch',
-                'hero_shinji.launch.py',
-            ])
-        ),
-        launch_arguments={'globalmap_directory': prior_map,
-                           'use_sim_time': use_sim_time,
-                           'publish_tf': shinji_publish_tf,
-                           'teaser_enabled': shinji_teaser_enabled}.items(),
-        condition=IfCondition(
-            PythonExpression(["'", relocalization,
-                              "' in ['shinji', 'auto']"])
-        ),
-    )
-
-    supervisor = Node(
-        package='relocalization_supervisor',
-        executable='relocalization_supervisor',
-        name='relocalization_supervisor',
-        output='screen',
-        condition=IfCondition(
-            PythonExpression(["'", relocalization, "' == 'auto'"])
+            PythonExpression(["'", relocalization, "' == 'small_gicp'"])
         ),
     )
 
@@ -484,7 +440,6 @@ def generate_launch_description():
             'mode', default_value='disabled',
             description=' | '.join(ALLOWED_MODES)),
         DeclareLaunchArgument('backend', default_value='small_point_lio'),
-        DeclareLaunchArgument('shinji_teaser_enabled', default_value='true'),
         DeclareLaunchArgument(
             'profile_path',
             default_value=os.path.join(
@@ -504,8 +459,13 @@ def generate_launch_description():
             description=' | '.join(ALLOWED_RELOCALIZATION)),
         DeclareLaunchArgument(
             'prior_map', default_value='',
-            description='prior PCD file (small_gicp) or map directory '
-                        '(shinji/auto); required when relocalization != none'),
+            description='prior PCD file path (small_gicp); required when '
+                        'relocalization != none'),
+        DeclareLaunchArgument(
+            'map_bundle', default_value='',
+            description='build_map_bundle directory enabling global '
+                        'relocalization (small_gicp); same map frame as '
+                        'prior_map; empty disables it'),
         DeclareLaunchArgument(
             'vision_targets', default_value='false',
             description='compose target_adapter + nav_cv_bridge '
@@ -554,8 +514,6 @@ def generate_launch_description():
         map_odom_identity,
         robot_state_publisher,
         small_gicp_reloc,
-        shinji_reloc,
-        supervisor,
         vision_targets_include,
         decision_include,
         navigation_include,

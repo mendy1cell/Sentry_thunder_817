@@ -41,7 +41,7 @@ transforms:
   map_to_odom:
     parent: map
     child: odom
-    owners: [map_odom_identity, small_gicp_relocalization, shinji]
+    owners: [map_odom_identity, small_gicp_relocalization]
   static:
     parent: base_link
     child: profile.frames.lidar

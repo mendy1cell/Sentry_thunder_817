@@ -12,10 +12,11 @@ from scripts.ws_paths import repo_root
 PKG = IMPORT_ROOT
 SMOKE_SCRIPT = repo_root() / "scripts" / "smoke_relocalization.py"
 CORE = PKG / "src" / "small_gicp_relocalization.cpp"
+# src/seed_input.cpp is seed handling, not registration math; the relocalization
+# redesign (docs/CHANGELOG.md, Phase 0/1) changes how seeds are stored.
 MATH_FILES = (
     "src/ground_constraint.cpp",
     "src/prior_map_transform.cpp",
-    "src/seed_input.cpp",
     "include/small_gicp_relocalization/ground_constraint.hpp",
     "include/small_gicp_relocalization/prior_map_transform.hpp",
     "test/test_ground_constraint.cpp",
@@ -23,9 +24,6 @@ MATH_FILES = (
 )
 HERO_CONFIG = PKG / "config" / "hero_normalized.yaml"
 HERO_LAUNCH = PKG / "launch" / "hero_small_gicp.launch.py"
-SUPERVISOR = (
-    PKG.parent / "relocalization_supervisor" / "src" / "relocalization_supervisor.cpp"
-)
 
 
 class SmallGicpNormalizationTests(unittest.TestCase):
@@ -70,25 +68,12 @@ class SmallGicpNormalizationTests(unittest.TestCase):
         self.assertIn("Skipping GICP until an initial seed is available", source)
         self.assertIn("publish_status(false);", source)
 
-    def test_supervisor_queries_shinji_before_publishing_seed(self) -> None:
-        source = SUPERVISOR.read_text()
-        self.assertIn('"/localization/relocalize"', source)
-        self.assertIn("latest_result_.has_value()", source)
-        self.assertIn("seed_pub_->publish(*latest_result_)", source)
-        self.assertNotIn('"/shinji/query"', source)
-
-    def test_auto_smoke_uses_production_teaser_features(self) -> None:
+    def test_smoke_covers_only_none_and_small_gicp(self) -> None:
         smoke = SMOKE_SCRIPT.read_text()
-        self.assertIn("shinji_fpfh_fixture", smoke)
-        self.assertNotIn("shinji_teaser_enabled:=false", smoke)
-
-    def test_auto_smoke_arms_all_ordered_topic_observers(self) -> None:
-        smoke = SMOKE_SCRIPT.read_text()
-        self.assertIn("def await_topics_in_order", smoke)
-        self.assertIn("/localization/map_to_odom_seed", smoke)
-        self.assertIn("rclpy.create_node", smoke)
-        self.assertIn("query.call_async(Empty.Request())", smoke)
-        self.assertIn("SMOKE_RELOCALIZATION_ROS_ENV", smoke)
+        self.assertIn("none | small_gicp", smoke)
+        self.assertIn('run_case("small_gicp"', smoke)
+        for removed in ("shinji", "auto", "supervisor"):
+            self.assertNotIn(removed, smoke.lower())
 
     def test_no_fetchcontent_network_build(self) -> None:
         cmake = (PKG / "CMakeLists.txt").read_text()

@@ -2,7 +2,7 @@ schema_version: 1
 contract_version: "1.0.0"
 contract_set: "sentry27-runtime-v1"
 contract_digests:
-  localization: {version: "1.0.0", sha256: "1f0e1fcf6b34932fd4f49867779376882686419370afac17725da8969095ae2e"}
+  localization: {version: "1.0.0", sha256: "fb3bc771fbdc173f9606a33cb263ef09bb66c3fe853d0262a52a7dae8c2fe513"}
   control: {version: "1.0.0", sha256: "6d9d54e4443010edb1cabf3fa5c58a053c3bfc1f751dcd483407605202e89817"}
   referee: {version: "1.0.0", sha256: "c5d7df3c1abc1634c17e7ce160deaecace29b4822ca48b0fdf4571836d332e49"}
 
@@ -104,15 +104,11 @@ modes:
 # and publishes odom->base_link; exactly one node owns map->odom - the
 # relocalization node, or the bringup identity publisher under none.
 relocalization:
-  allowed: [none, small_gicp, shinji, auto]
+  allowed: [none, small_gicp]
   default: none
   backend_world_frame: odom
   prior_map_required: true
   map_to_odom_owners:
     none: [map_odom_identity]
     small_gicp: [small_gicp_relocalization]
-    shinji: [shinji]
-    auto: [small_gicp_relocalization]
-  seed_providers:
-    auto: [shinji]
 

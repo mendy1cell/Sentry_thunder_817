@@ -41,10 +41,13 @@ void SmallGicpRelocalizationNode::seedCallback(
   seed.linear() = rotation.toRotationMatrix();
   const std::int64_t stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
   std::lock_guard<std::mutex> lock(state_mutex_);
-  if (pending_seed_ && stamp_ns < pending_seed_stamp_ns_) {
+  // An older stamp never replaces a newer external seed; an internal restart
+  // seed carries no external stamp and is always replaced.
+  if (pending_seed_.pending() && !pending_seed_internal_ && stamp_ns < pending_seed_stamp_ns_) {
     return;
   }
-  pending_seed_ = seed;
+  pending_seed_.set(seed);
+  pending_seed_internal_ = false;
   pending_seed_stamp_ns_ = stamp_ns;
 }
 

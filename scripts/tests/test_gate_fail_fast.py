@@ -31,7 +31,6 @@ SMOKE_SCRIPTS = (
     "smoke_super_lio_backend.py",
     "smoke_small_point_lio.py",
     "smoke_lio_selector.py",
-    "smoke_shinji.py",
     "smoke_modes.py",
     "smoke_relocalization.py",
     "smoke_sentry_bringup.py",
@@ -99,9 +98,6 @@ class GateFailFastTests(unittest.TestCase):
         self.assert_rejected(
             "smoke_lio_selector.py", {"SENTRY_SMALL_POINT_LIO_INSTALL": INVALID_INSTALL}
         )
-
-    def test_shinji_install_probe_rejected(self) -> None:
-        self.assert_rejected("smoke_shinji.py", {"SENTRY_SHINJI_INSTALL": INVALID_INSTALL})
 
     def test_launch_dir_probes_rejected(self) -> None:
         for script in ("smoke_modes.py", "smoke_lio_selector.py", "smoke_relocalization.py", "smoke_sentry_bringup.py"):

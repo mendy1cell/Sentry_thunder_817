@@ -225,24 +225,19 @@ ros2 launch hero2025_nav_bringup modes_launch.py mode:=hardware_smoke
 补齐并通过 profile 验证之前，本模式在开串口前拒绝启动。有界实车冒烟
 流程（60 s 上限、物理 E-stop 先行）见 `docs/deployment/sentry27-bringup.md`。
 
-### 2.5 冷启动重定位（任意位姿开机，三选一）
+### 2.5 冷启动重定位（`none` / `small_gicp` 二选一）
 
 ```bash
-# 第一梯队：small_gicp 重定位（需初值；PCD 文件）
+# small_gicp 重定位（需初值；prior_map 为单个 PCD 文件）
 ros2 launch hero2025_nav_bringup modes_launch.py \
   mode:=hardware_smoke relocalization:=small_gicp \
   prior_map:=/data/maps/prior.pcd
-
-# 第二梯队：shinji 全局重定位（零初值；地图目录）
-ros2 launch hero2025_nav_bringup modes_launch.py \
-  mode:=hardware_smoke relocalization:=shinji \
-  prior_map:=/data/maps/field_map/
-
-# 梯度升级：先 small_gicp，连续失败自动唤起 shinji 喂回种子
-ros2 launch hero2025_nav_bringup modes_launch.py \
-  mode:=hardware_smoke relocalization:=auto \
-  prior_map:=/data/maps/field_map/
 ```
+
+当前 `relocalization` 只支持 `none` 与 `small_gicp`。**全局重定位（零初值）
+暂时不可用**：旧的 shinji 全局重定位与 auto 梯度升级已移除，计划改用基于
+Scan Context 的全局重定位。在此之前初值来自 `init_pose`/出生点先验，或 RViz
+`/initialpose` 手动给定。
 
 **含义**：所有模式下后端 odometry 都在 `odom` 帧（统一链路
 `map→odom→base_link`，task 6）；`relocalization:=none`（默认）时由
@@ -259,7 +254,7 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | `mode` | integrated / vision_standalone / sim | 空 | 空 = 零节点安全态 |
 | `backend` | super_lio / small_point_lio | small_point_lio | integrated 定位与 sim 后端 |
 | `device_path` | /dev/pts/N 或 /dev/ttyUSB0 | 空 | integrated→台架环回；vision_standalone 必需；sim 禁止 |
-| `relocalization` | none / small_gicp / shinji / auto | none | integrated 实车路径 |
+| `relocalization` | none / small_gicp | none | integrated 实车路径 |
 | `prior_map` | 路径 | 空 | 重定位必需 |
 | `nav2` | true / false | false | integrated 实车全导航（nav2 栈 + map_server + dog_map）；默认关保 fail-closed |
 | `lidar_driver` | true / false | false | integrated 实车雷达驱动（livox + /sensors remap）；默认关保 fail-closed |
@@ -274,8 +269,8 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 |---|---|---|---|
 | `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / vision_standalone / disabled | disabled | 启动模式 |
 | `backend` | super_lio / small_point_lio | small_point_lio | hardware_smoke/replay 用的后端 |
-| `relocalization` | none / small_gicp / shinji / auto | none | 冷启动重定位选择 |
-| `prior_map` | 路径 | 空 | 重定位必需（PCD 文件或目录） |
+| `relocalization` | none / small_gicp | none | 冷启动重定位选择 |
+| `prior_map` | 路径 | 空 | 重定位必需（单个 PCD 文件） |
 | `device_path` | /dev/pts/N | 空 | bench_loopback / vision_standalone；无回退 |
 | `vision_targets` | true/false | false | 定位模式可选；组合 target_adapter + autoaim_tracker |
 | `decision` | true/false | false | bench_loopback / hardware_smoke 可选；组合决策层 |
@@ -308,13 +303,12 @@ python3 scripts/audit_plan_evidence.py
 python3 scripts/runtime_contract_validation.py
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
-# 七个运行时门禁（全过 = 可以提交）
+# 六个运行时门禁（全过 = 可以提交；task-10 基线的 7 个含已移除的 smoke_shinji）
 python3 scripts/validate_runtime_contracts.py \
   navigation/hero2025_nav_bringup/config/contracts
 python3 scripts/smoke_super_lio_backend.py
 python3 scripts/smoke_small_point_lio.py
 python3 scripts/smoke_lio_selector.py
-python3 scripts/smoke_shinji.py
 python3 scripts/smoke_modes.py
 python3 scripts/smoke_relocalization.py
 python3 scripts/smoke_sentry_bringup.py

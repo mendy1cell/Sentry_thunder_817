@@ -18,7 +18,6 @@ from runtime_contract_spec import (
     REFEREE_TOPICS,
     RELOCALIZATION_ALLOWED,
     RELOCALIZATION_OWNERS,
-    RELOCALIZATION_SEED_PROVIDERS,
     TOP_LEVEL_DEFAULT_SELECTION,
     TOP_LEVEL_ENTRYPOINT,
     TOP_LEVEL_MODE_NAMES,
@@ -199,7 +198,7 @@ def validate_localization(root: JsonMap) -> tuple[str, ...]:
     _keys(root, "transforms", frozenset(("dynamic", "map_to_odom", "static", "backend_static_tf_allowed", "identity_backend_static_tf_allowed")), errors)
     for name, expected in (
         ("dynamic", ("odom", "base_link", ["selected_backend"])),
-        ("map_to_odom", ("map", "odom", ["map_odom_identity", "small_gicp_relocalization", "shinji"])),
+        ("map_to_odom", ("map", "odom", ["map_odom_identity", "small_gicp_relocalization"])),
         ("static", ("base_link", "profile.frames.lidar", ["robot_state_publisher"])),
     ):
         _keys(root, f"transforms.{name}", frozenset(("parent", "child", "owners")), errors)
@@ -315,7 +314,7 @@ def validate_referee(root: JsonMap) -> tuple[str, ...]:
 
 def _validate_relocalization(root: JsonMap, errors: list[str]) -> None:
     base = "relocalization"
-    _keys(root, base, frozenset(("allowed", "default", "backend_world_frame", "prior_map_required", "map_to_odom_owners", "seed_providers")), errors)
+    _keys(root, base, frozenset(("allowed", "default", "backend_world_frame", "prior_map_required", "map_to_odom_owners")), errors)
     _expect(root, f"{base}.allowed", list(RELOCALIZATION_ALLOWED), errors)
     _expect(root, f"{base}.default", "none", errors)
     _expect(root, f"{base}.backend_world_frame", "odom", errors)
@@ -324,10 +323,6 @@ def _validate_relocalization(root: JsonMap, errors: list[str]) -> None:
     for name, owners in RELOCALIZATION_OWNERS.items():
         _expect(root, f"{base}.map_to_odom_owners.{name}", list(owners), errors)
         _unique(root, f"{base}.map_to_odom_owners.{name}", errors)
-    _keys(root, f"{base}.seed_providers", frozenset(RELOCALIZATION_SEED_PROVIDERS), errors)
-    for name, providers in RELOCALIZATION_SEED_PROVIDERS.items():
-        _expect(root, f"{base}.seed_providers.{name}", list(providers), errors)
-        _unique(root, f"{base}.seed_providers.{name}", errors)
 
 
 def validate_launch_modes(root: JsonMap, contracts: RuntimeContractSet) -> tuple[str, ...]:

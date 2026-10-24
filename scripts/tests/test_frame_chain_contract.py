@@ -6,8 +6,6 @@ Canonical chain: every localization-running mode publishes
 ``map -> odom``:
     relocalization:=none       -> bringup identity publisher (map_odom_identity)
     relocalization:=small_gicp -> small_gicp_relocalization
-    relocalization:=shinji     -> shinji
-    relocalization:=auto       -> small_gicp_relocalization (shinji seeds)
 
 fake_vel_transform keeps its explicit odometry_frame/map_frame split: the
 odometry frame is now constant ``odom`` (the backend output frame) and the
@@ -90,7 +88,7 @@ class LocalizationFrameChainTests(unittest.TestCase):
         self.assertEqual(map_to_odom["child"], "odom")
         self.assertEqual(
             set(map_to_odom["owners"]),
-            {"map_odom_identity", "small_gicp_relocalization", "shinji"},
+            {"map_odom_identity", "small_gicp_relocalization"},
         )
 
     def test_every_mode_pins_odom_to_base_owner(self) -> None:
@@ -118,7 +116,7 @@ class LocalizationFrameChainTests(unittest.TestCase):
             ["small_gicp_relocalization"],
         )
         self.assertEqual(
-            relocalization["map_to_odom_owners"]["shinji"], ["shinji"])
+            set(relocalization["map_to_odom_owners"]), {"none", "small_gicp"})
 
 
 class ModesLaunchFrameChainTests(unittest.TestCase):

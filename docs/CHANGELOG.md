@@ -1,0 +1,272 @@
+# 修改日志
+
+重定位重构计划见 `docs/deployment/relocalization.md`。每批改动追加一条，最新在上。
+
+## 待办（已记录，暂不实施）
+
+- **LOST 下用大半径先验消除对称歧义**（2026-10-24 记录）
+  - 背景：RMUL 场地是点对称的。在 LOST 状态下无先验做全图搜索时，真值和对称位姿的误差几乎一样（仿真里是 0.2402 对 0.2412），搜索会被拒为歧义，节点会一直停在 LOST，直到有人手动给 `/initialpose`。
+  - 方案：全图搜索被判为歧义后，以最后可信的 map→base 为中心、半个场地为半径建一个 `PositionPrior`，重新验证一次，选离它更近的那个对称位姿。只要机器人被搬动的距离小于它到对称点的距离，就能选对。
+  - 触发条件：实测或比赛中遇到描述子歧义导致无法恢复时再做。UWB 的 `gate` 模式接入后也能解决这个问题，届时可以二选一。
+
+## 2026-10-24 重定位：全局搜索接受更严，并修复两个偶发问题
+
+上一条记录里仿真暴露的两个问题，分别是"接受了错误位姿"和"rank 不满的通过清零计数"，本批已修复。负责这件事的子代理没有跑完，剩下的部分由主会话补完。
+
+### 改动（`small_gicp_relocalization`）
+- **全局搜索接受门限**：新增 `global_reloc.max_accept_mean_error`，默认 0.35。所有搜索的胜者都要满足它，包括全局搜索、SUSPECT 局部搜索、出生点先验搜索和 `~/relocalize`。跟踪门限仍是 0.5，全局搜索比它更严。依据是 RMUL 真实扫描稳态误差约 0.23~0.25，而错误位姿是 0.481。这个值需要按地图标定，建议取稳态误差的约 1.4 倍。若它大于 `max_registration_mean_error`，启动时会告警。（子代理完成）
+- **rank 不满的通过不再清零冲突计数**：只有满秩的通过才清零冲突计数，也只有满秩的通过才能从 OBS_DEGRADED 回到 NORMAL。rank 不满的通过仍会在可观子空间里更新估计器，但状态机把它当作"弱"处理。（子代理完成）
+- **位姿先验门控**（主会话）：带先验的搜索（出生点先验，以及 `suspect_global_fallback_candidates=0` 时的 SUSPECT 局部搜索）现在要求每个假设经 GICP 精配准后的位姿也落在先验内：距离不超过半径，yaw 偏差不超过 max(3σ, 2 扇区)。
+  - 根因：原先 yaw 门限只检查描述子给出的 yaw 种子。6 等分的 yaw 扫描假设和 GICP 收敛后的位姿完全不受约束。仿真里被接受的 (0.35, -3.03, -110.7°) 就是这样漏过去的，当时先验是 0°±86°。
+  - 落在先验外的假设既不能胜出，也不算歧义对手。
+  - 无先验的全局搜索（LOST、`~/relocalize`）不受这个门控影响。
+- **LIO 重启恢复种子用严格门限**（主会话）：LIO 重启后，节点内部用"最后可信 map→base"生成的恢复种子，现在也按 `max_accept_mean_error` 验收。操作员给的种子仍按 0.5 验收。
+  - 原因：重启期间机器人可能被挪动，这个种子没有任何外部确认。
+  - 节点测试 `KidnapAfterLioRestartIsRelocalizedGlobally` 偶发失败，就是因为恢复种子以 mean_error 0.429 被接受到错误位姿，随后再也没有触发全局搜索。修复后被拒，转为全局搜索。
+- **LIO 健康检测改用单调时钟**（主会话）：`LioHealth` 把"时间倒退"判定为 LIO 重启。这里原来用的是节点时钟，即系统时钟，NTP 校时会让它回拨。节点测试 `SteadyStateDoesNotFlap` 曾在机器人静止时误判 LIO 重启，日志时间戳回退约 0.8 s。现在：
+  - 激活 sim time 时，仍用 ROS 时间，仿真重置依然算重启。
+  - 实时运行时，改用 `steady_clock`。
+
+### 测试
+- 新增 `PoseWithinPrior.RadiusAndYawGate`、`VerifyCandidates.PosePriorRejectsRefinedPosesOutsideThePrior`（用的就是仿真里的错误位姿数据）和 `VerifyCandidates.PosePriorWithEverythingOutsideFindsNothing`。
+- 子代理新增了状态机、全局验证和节点用例，覆盖接受门限和 rank 不满的通过。
+
+### 验证
+- `colcon test small_gicp_relocalization`：256 个测试，0 失败。完整节点测试（32 个用例）修复后连跑 5 次，全部通过。
+- `validate_relocalization_imports.py`：PASS。受保护的数学文件未改动。
+- `pytest scripts/tests`：389 通过，3 个失败均为已有问题，2 个跳过。
+- 仿真复测：rmul_2027 场地，加载地图包，把机器人在 Gazebo 中平移 2.5 m，LIO 的 odom 不动。
+  - 0 s：平移。
+  - 约 0.5 s：NORMAL → OBS_DEGRADED（persistent registration mismatch）。
+  - 约 3.5 s：→ SUSPECT（连续 7 次冲突）。
+  - 约 4 s：SUSPECT 局部搜索只用 6 个假设、0.03 s，就接受了 (2.53, 0.03, 0.1°)，mean_error 0.246。
+  - 结束时 map→base 为 (2.524, 0.030, 0.07°)，与真实位移一致。
+  - 全程没有接受任何错误位姿。上一次复测时，这里先接受了 (0.35, -3.03, -110.7°)，并在可信状态下停留了约 10 s。
+- 没有覆盖：LIO 重启和速度故障的仿真注入、无先验 LOST 下的全局搜索（RMUL 场地会被判为歧义）、实车运行。
+
+## 2026-10-23 重定位：持续不匹配升级为 SUSPECT，并做了仿真复测
+
+### 起因（Phase 2 仿真）
+- 场景：在 Gazebo 里把机器人平移 2.5 m，LIO 的 odom 没有跟着动。
+- 现象：之后每个周期 GICP 都被拒，内点约 1000、mean_error 约 1.4，但状态机把这些拒绝都算成"观测弱"。节点在 OBS_DEGRADED 停了 45 s 以上，期间 `pose_trusted` 一直是 true，发布的 map→odom 实际错了 2.5 m。
+- 同一次测试中，在 RMUL 场地无先验地调用 `~/relocalize`，两次都因点对称被拒为歧义。这是设计内的行为。
+
+### 改动（`small_gicp_relocalization`）
+- `Observation` 新增 `mismatch` 字段，判定条件是以下几项同时成立：
+  - 本次未通过质量门限；
+  - 结果有限且平面；
+  - 内点数 ≥ `min_registration_inliers`；
+  - mean_error > `max_registration_mean_error`。
+
+  内点不足、非有限、非平面或 rank 0 的情况仍然算"弱"，不会升级（例如洞内这类稀疏场景）。
+- 状态机在 NORMAL 和 OBS_DEGRADED 下把 mismatch 按冲突计数，连续 7 次进入 SUSPECT，原因文本为 "persistent registration mismatch"。mismatch 不会更新估计器。
+- `global_reloc.suspect_global_fallback_candidates` 的默认值从 5 改为 0（验收时由主会话修改）。在点对称场地上，不受半径限制的全局候选会把对称位姿重新带进来，SUSPECT 的局部先验就失去了消歧作用。现在 SUSPECT 只在最后可信位姿附近搜索，全图搜索只在 LOST 时做。
+- 测试：新增状态机用例 7 个、节点用例 3 个，覆盖三个场景：
+  - kidnap：NORMAL → SUSPECT 约 3.5 s，随后局部搜索恢复；
+  - 点对称场地：局部先验能选对半场；
+  - 稀疏扫描：持续"弱"14 s，不会升级。
+- 验证结果：`colcon test` 241 个测试 0 失败；pytest 389 通过、3 个既有失败；import 校验 PASS。
+
+### 仿真复测（同一场景，真实 LIO 扫描）
+- 平移后约 3 s 进入 SUSPECT，升级路径符合预期。
+- 发现新问题一：第一次 SUSPECT 局部搜索接受了一个错误位姿，(0.35, -3.03, -110.7°)，mean_error 0.481，刚好压在跟踪门限 0.5 以下。真值 (2.53, 0.03, 0°) 后来的 mean_error 是 0.233。
+- 发现新问题二：接受错误位姿后，节点保持可信状态约 10 s。原因是 rank=1 的观测偶尔能通过门限，每次通过都把冲突计数清零。
+- 之后连续 7 次 mismatch，再次进入 SUSPECT，第二次搜索找回真值：map→base 为 (2.526, 0.031)，与真实位移一致。
+- 这两个问题正在修复中：全局搜索采用比跟踪更严的接受门限（计划 0.35），rank 不满的通过不再清零冲突计数。修复内容见下一条记录。
+
+## 2026-10-23 重定位 Phase 2B：全局重定位接入节点
+
+### 行为（仅在设置 `map_bundle` 时生效；为空时与之前完全一致）
+- 触发条件（都要求没有待用种子，种子路径便宜，优先走）：
+  - `LOST`：无种子时全图搜索，每 `retry_period_s`（2 s）重试。
+  - `INITIALIZING`：无种子且 `init_pose` 对齐 3 s 内没成功，或者 `require_seed_for_initial_alignment` 且无种子（立即）。启用出生点先验时，出生点种子被丢弃后只在出生点 3 m 内搜索（yaw σ 0.3），不回退到全图。
+  - `SUSPECT`：先让原有的"从最后可信位姿恢复"GICP 失败一次，再以最后可信 `map->base` 为中心（5 m，yaw σ 0.5）做局部搜索，并补 5 个全局候选；搜索失败计一次恢复失败。
+  - 服务 `~/relocalize`（`std_srvs/Trigger`）：任意状态强制全图搜索，不理会待用种子。
+- 查询扫描：最近 `query_accumulation_s`（1 s）的已配准点云，转到重力对齐的 base 系：`p_q = Rz(-yaw_ob)(p_odom - t_ob)`，`z = p_odom.z - t_ob.z`（base_link 在地面，即离地高度）。注册点云本来就在 odom 系，直接合并，只用最新一帧的 `odom->base_link` 作参考。LIO 重启或故障时清空缓冲。
+- 验证：每个候选先试描述子 yaw，再做 6 等分 yaw 扫描；`map->base` 放在 `map_ground_z`，转成 `map->odom` 后跑与跟踪相同的 3-DoF GICP（相同质量门限、可观性、修正量限制，另加 `min_inlier_ratio` 0.7）。取满秩且平均误差最低者。上限 60 次 GICP / 3 s。
+- 歧义：另一个位姿相差 >1 m 或 >20°，且平均误差在最优的 1.1 倍以内，则整个搜索被拒绝并记录两个位姿。接受时调用 `estimator.initialize`（可观性协方差）、`onSeedAccepted`，日志 `global relocalization accepted: candidate kf=.. dist=.. yaw=.. mean_error=.. hypotheses=.. time=..`；状态话题的原因文本带 `[global: ...]`。
+- 出生点先验错误时不会跳到别处：保持 `INITIALIZING`，状态里显示 `[global: no candidate verified ...]`，用 `~/relocalize` 可以搜全图。
+
+### 线程
+- 节点由单线程 executor 运行（组件容器），所以搜索放在专用 worker 线程，任务队列长度 1。20 Hz TF、LIO 采样和 2 Hz 配准不会被它阻塞。executor 线程只用 10 Hz 定时器交接任务和应用结果。
+- worker 只读不可变数据（bundle、目标点云和 KD 树、参数），有自己的 GICP 对象，不拿节点任何锁。
+- 结果带 LIO epoch、种子 generation、`adopt_generation`（任何重新初始化都会加一）和启动时的状态；不一致就丢弃。自动触发的 `SUSPECT` 搜索允许在 `LOST` 下应用。
+- GICP 调用重构为 `runGicp`，供配准定时器和 worker 共用。
+
+### 新增接口
+- 参数：`map_bundle`；`global_reloc.*`（query_accumulation_s、query_voxel_size、min_query_points、retry_period_s、init_timeout_s、spawn_prior_radius、spawn_prior_yaw_sigma、suspect_radius、suspect_yaw_sigma、suspect_global_fallback_candidates、top_k、distance_threshold、yaw_gate_sigmas、candidate_nms_radius、min_inlier_ratio、sweep_count、max_hypotheses、max_time_s、early_accept_mean_error、ambiguity_ratio、num_threads），在 `component_params` 中声明和校验，写入 `hero_normalized.yaml`。
+- 服务：`~/relocalize`。`package.xml` 增加 `std_srvs`。
+- 启动参数 `map_bundle`：`hero_small_gicp.launch.py`、`modes_launch.py`、`sim_launch.py`，默认空；`prior_map` 不变。`prior_pcd` 为空且 bundle 里有 `map.pcd` 时用它。`sentry_bringup.launch.py` 没有透传。
+- 新文件 `global_reloc.{hpp,cpp}`（查询坐标变换、候选去重、验证逻辑，评估器可注入，纯 C++）。
+
+### 与任务描述的偏差（有意）
+- 候选去重（`candidate_nms_radius` 1.5 m）：检索 8×top_k 个，再取互不相邻的 top_k 个。否则同一位置的邻近关键帧会占满 top-15，把镜像对称的另一半挤出去，歧义检查就看不到它。
+- 提前退出只跳过 yaw 扫描；每个候选的描述子 yaw 仍会跑（≤ top_k 次），因为歧义检查需要其他位置的结果。
+- 歧义对手包含"质量通过但不满秩"的假设（它们自己不能胜出）。真实地图实验中，真实位置因 Hessian 偏弱不满秩，而错误位置满秩且误差只高 60%，不这样做会直接接受错误位置。
+- 增加 `min_inlier_ratio`（0.7）：合成房间里错误出生点先验曾经通过验证（平均误差 0.023，内点 60%），正确位置是 0.003 / 100%。
+
+### 验证
+- `colcon test small_gicp_relocalization`：新增 `test_global_reloc`（20 个，纯逻辑：坐标变换、去重、提前退出、歧义、上限、中止）和节点测试 11 个。
+- 节点测试（合成房间 + 假 LIO，扫描按遮挡裁剪）：
+  - kidnap（LIO 重启后传送）：LOST 后约 1.2 s 回到 NORMAL，位置误差 < 0.15 m，yaw < 3°；搜索本身 0.03 s。
+  - `require_seed` 无种子；`init_pose` 失败后超时；SUSPECT 恢复失败后的局部搜索；错误出生点先验不跳变，`~/relocalize` 修复；对称场地无先验被拒绝为歧义，有出生点先验时选中正确的一半。
+  - 慢搜索（600 次 GICP，1.3 s）期间 map->odom 约 25 Hz 不断更新，最大间隔 0.054 s（要求 < 0.3 s）。
+  - 无 bundle 时服务返回 `success: false`，原有 17 个节点测试不变。
+  - 节点测试连跑 3 次全部通过；限制到 2 个 CPU 核也通过。
+- 真实 RMUL 先验图（`rmul_2027_prior.pcd`）：用 README 流程生成 bundle，launch 文件加载 yaml 和 bundle 正常，服务可调用。用虚拟扫描做 12 次随机位姿的全图搜索（临时实验，已删除）：6 次接受且位置误差 ≤ 0.035 m；1 次因镜像对称被拒绝为歧义（日志里两个位姿正是对称点）；5 次因扫描太稀（约 230~500 个源点，Hessian 不满秩）没有验证通过；没有接受错误位置。
+- `pytest scripts/tests`：389 通过，3 失败（既有 LIO 导入问题），2 跳过，契约测试无需改动。`validate_relocalization_imports.py`：PASS。
+
+### 已知限制
+- 所有阈值（`min_inlier_ratio`、`ambiguity_ratio`、`distance_threshold`、可观性阈值）只在合成数据和虚拟扫描上试过，没有用真实 LIO 扫描或 bag 验证；扫描稀疏时满秩判据会让搜索一直失败（保守，不会给出错误位置）。
+- 歧义检查比较的是平均误差，不反映未解释点的比例。
+- 配准定时器自己的 GICP 仍在 executor 线程上，点云很大时仍会阻塞 20 Hz TF（原有问题；组件容器是单线程，拆 callback group 无效）。
+- bundle 不应用 `map_to_prior_pcd`（非单位变换时节点会告警）；`sentry_bringup.launch.py` 未透传 `map_bundle`。
+- 未验证：仿真和实车运行。
+
+### 主会话验收
+- 重新构建 `small_gicp_relocalization` 和 `hero2025_nav_bringup`：231 个测试，0 失败。受保护的数学文件未改动；`validate_relocalization_imports.py` PASS。
+- `pytest scripts/tests` 连跑 3 次：第 1 次出现 4 个失败，第 4 个没有记录下是哪一项；第 2、3 次都恢复为基线（389 通过，3 个既有失败）。可能有一个偶发用例，后续需要留意。
+- bringup 改动只有 `map_bundle` 参数的透传和声明。`sim_launch.py` 里 static_map 相关的那几处是用户原有的未提交改动，没有动过。
+
+## 2026-10-23 重定位 Phase 2A：Scan Context、地图包和离线工具（尚未接入节点）
+
+### 新增（`small_gicp_relocalization` 包内，纯 C++）
+- `scan_context`：极坐标描述子，默认 40 环 × 90 扇区，半径 40 m，高度带 0.15~3.0 m，地面点不计入。
+  - 距离计算：先用 sector key 做粗对齐，再在 ±10% 范围内细搜，用按列余弦距离。新增 `ring_blur=0.25` 做环向模糊，合成场地上 top-1 命中率从 85% 提高到 98%。
+  - yaw 约定：`yawFromShift(shift)` 返回机器人在 map 系的 yaw，前提是候选描述子来自 yaw=0 的 map 系虚拟扫描。已有测试覆盖 ±π 附近。
+- `map_bundle`：地图包目录，包含 `bundle.yaml`、`keyframes.txt`、`descriptors.bin`（魔数 `SCDB`）和 `map.pcd`。每个关键帧存 3 个增广描述子，横向偏移 2 m。读取时做严格校验。
+- `descriptor_search`：
+  - 用 `PositionPrior` 统一表示位置先验，出生点、`/initialpose`、最后可信位姿以及以后的 UWB 都走这个接口。
+  - 暴力检索取 top-15，阈值 0.8。
+  - 检索顺序是先局部、再补 5 个全局候选；`yawHypotheses` 先用 yaw 种子，再做 6 等分扫描。
+  - 带 yaw 的先验作为硬门限使用。
+- `bundle_builder` + `tools/build_map_bundle`：输入一张整图 PCD，生成地图包。
+  - 地面高度自动估计。
+  - 按网格选可站立的位置，要求有地面支撑，并且 0.4 m 内没有障碍。
+  - 虚拟扫描用"地平线法"做遮挡剔除，会用到传感器高度。
+  - 输入要求已经重力对齐，工具不做调平。
+
+### 验证
+- `colcon test small_gicp_relocalization`：199 个测试，0 失败，其中新增 46 个。受保护的 `ground_constraint`、`prior_map_transform` 未改动。
+- `validate_relocalization_imports.py`：PASS。`pytest scripts/tests`：389 通过，3 个失败（既有问题），2 个跳过。
+- 合成场地 28×15 m，300 个随机离格位姿，查询加 10% 丢点和 2 cm 噪声：
+  - top-1 位置在 2 m 内：98.7%；位置和 yaw 都正确（yaw 误差 ≤ 2 扇区）：97.7%。
+  - top-15 含正确项：99.0%；只看位置：100%。
+- 镜像对称场景：无先验时 40/40 同时出现两个半场；有先验时 40/40 只剩真实那一半。
+- 真实先验图 `rmul_2027_prior.pcd`（约 12.5×8.6 m）：
+  - 默认参数（step 1.5，半径 40）偏粗，自洽检验 top-15 命中率只有 59%。
+  - 改用 `--step 0.5 --clearance-radius 0.3 --max-radius 15 --num-rings 30`，得到 176 个关键帧，top-1 为 82%，top-15 为 100%。
+  - 这两组数字都是"用虚拟扫描查询虚拟扫描"的自洽结果，还没有用真实 LIO 扫描测过。
+
+### 已知限制
+- yaw 种子的分辨率是 1 个扇区（4°）。贴墙且离最近关键帧较远时，误差可能超过 3 个扇区，后续要靠 GICP 验证来收敛。
+- 虚拟扫描没有建模雷达盲区、最小距离和动态物体。
+
+## 2026-10-23 重定位 Phase 0/1：仿真验证（无代码改动）
+
+- 场景：`sim_launch.py mode:=navigation world:=rmul_2027 relocalization:=small_gicp headless:=true`，先验图用 `/home/ben/VSG/maps/rmul_2027_prior.pcd`（65944 点），`spawn_prior` 保持关闭，初值走 `init_pose` 全零。
+- 启动：第一个周期就从 INITIALIZING 进入 NORMAL，之后一直是 NORMAL，没有任何状态转移。`/localization/pose_trusted` 为 true，`/localization/state` 为 `NORMAL: initial alignment accepted`。map→odom 约为 (0.00, 0.01, 0.045)，旋转接近单位。
+- 导航：发 `/goal_pose` 到 (2.5, 1.0)，机器人到达目标。行驶期间 GICP 每个周期都被接受，rank=3，没有拒绝，map→odom 没有跳变。
+- `/initialpose` 偏 0.8 m：配准一个周期内收敛回真值，map→odom 保持不变。
+- `/initialpose` 偏 1.8 m：种子被使用了 5 次，每次都因 mean_error 为 0.71 到 0.90（超过 0.5）被拒绝，然后日志出现 `Dropping seed after 5 rejected registration attempts`，随后恢复为跟踪并重新被接受。整个过程中状态保持 NORMAL，`pose_trusted` 保持 true。Phase 0 之前，这类种子在首次成功后会被直接忽略。
+- 结束后用 `kill_sim.sh` 清理了仿真进程。
+- 没有覆盖：LIO 重启和速度故障（只有节点单元测试覆盖）、LOST/SUSPECT 的真实状态转移、出生点先验在仿真里的启用。
+- 观察：稳态 mean_error 约为 0.23 到 0.25，拒绝门限为 0.5，余量不到一倍。先验图和这次运行是不同的 LIO 会话建出来的，后面标定门限时要参考这个数。
+
+## 2026-10-23 重定位 Phase 1B：估计器和状态机接入节点
+
+### 各状态下的行为（`small_gicp_relocalization`）
+
+| 状态 | 配准初值 | 发布的 map→odom |
+|---|---|---|
+| INITIALIZING | 种子，没有则用 `init_pose` | 不发布 |
+| NORMAL / OBS_DEGRADED | 种子优先，否则用估计器位姿 | 估计器位姿 |
+| SUSPECT | 种子优先，否则用最后可信的 map→odom | 保持最后可信的 map→odom |
+| LOST | 只用种子；没有种子就跳过配准，等 Phase 2 的全局搜索 | 冻结 map→base |
+
+- 初值优先级：任何状态下种子都优先。操作员给的种子和出生点先验，可以替换 LIO 重启时内部生成的恢复种子；反过来不行。
+- 跟踪阶段的门控：
+  - 不再使用 2 m/45° 的连续性检查，改用 NIS 检验加物理上限（1.5 m/15°）。
+  - 连续性检查只在三种情况下使用：种子、`init_pose`、SUSPECT 恢复。
+  - 这三种情况进入可信状态前，都要求可观性满秩。
+- LIO 监控：20 Hz 读取 odom→base_link。
+  - 速度故障时进入 SUSPECT。
+  - 发散时进入 LOST。
+  - 检测到重启时进入 LOST，并以最后可信的 map→base 作为恢复种子排队。
+  - 数据中断时只在状态字符串里标注 `[lio stale]`。
+- 线程安全：GICP 在锁外运行。每个 LIO 事件都会推进一个 epoch；GICP 运行期间如果 LIO 状态变了，这次配准结果直接丢弃。
+
+### 新增接口
+- 话题：`/localization/pose_trusted`（Bool，transient_local）和 `/localization/state`（String，格式为 `STATE: reason`）。两者在变化时立即发布，另外每秒发布一次。
+- 状态转移会打 INFO 日志。原有的 `reloc_status` 保持不变。
+- 参数分组：`observability.*`、`estimator.*`、`state_machine.*`、`lio_health.*`。这些参数已写入 `hero_normalized.yaml`，README 中补充了状态机说明和参数表。
+- `package.xml` 补上了 `std_msgs` 依赖。这个依赖原来就在使用，但一直没有声明。
+
+### 验收时的修正
+- `evaluateGroundPlanarity` 从受保护的 `ground_constraint.*` 中移出，放到新文件 `ground_planarity.{hpp,cpp}`，测试放在 `test_ground_planarity.cpp`。`ground_constraint.*` 三个文件已恢复为 HEAD 版本。
+- 将 `seed_input.cpp` 从合约测试的 `MATH_FILES` 列表中移除。它负责种子处理，不属于配准数学，修复种子 bug 必须改它。
+- 刷新了 `import_manifest.json` 的 adaptation 摘要和新文件列表。`validate_relocalization_imports.py` 现在会跳过 `__pycache__`。Phase 0 以来这个脚本一直失败，原因是摘要过期，而且它不在 pytest 里，所以之前没有被发现。
+
+### 验证
+- `colcon test small_gicp_relocalization`：153 个测试，0 失败。节点测试覆盖以下场景：出生点启动、5 m 的 `/initialpose`、稳态 20 个周期不抖动、LIO 重启后从 LOST 恢复、机器人被搬走时 map→base 冻结、速度故障后从 SUSPECT 恢复、走廊退化（rank=2）。
+- `validate_relocalization_imports.py`：PASS。
+- `pytest scripts/tests`：389 通过，3 失败，2 跳过。3 个失败是既有的 LIO 导入清单问题。
+
+### 已知限制
+- 节点使用单线程 executor，GICP 运行时会阻塞 20 Hz 的 TF 发布和 LIO 采样。这个问题原来就存在，后续可以拆分 callback group 解决。
+- LOST 状态下如果没有种子，只能等 `/initialpose`。LIO 重启后的恢复种子被拒绝 `seed_max_attempts` 次后会被丢弃，不会重新排队。
+- 因为使用节点时钟，"时间倒退"这条重启判据实际上观察不到。"跳回原点"和"恒等重置"两条判据仍然有效。
+- `information_scale`、可观性阈值和过程噪声都还没有用 bag 标定。
+- 未验证：仿真和实车运行。
+
+## 2026-10-23 重定位 Phase 1A：估计器与状态机组件（尚未接入节点）
+
+### 新增（`small_gicp_relocalization` 包内的纯 C++ 组件，不依赖 rclcpp）
+- `pose2`：Pose2 {x, y, yaw}，提供角度包裹以及和 Isometry3d 之间的互转。
+- `observability`：
+  - 从 small_gicp 的 6×6 Hessian 中取出 (tx, ty, rz)，旋转到 map 系。
+  - 先乘以 `information_scale`（默认 0.1），再加噪声下限（2 cm、0.005 rad）。
+  - 用 Schur 补分别判断平移和 yaw 的可观性，阈值都是 100，输出可观子空间的基。
+- `map_odom_estimator`：map→odom 的 3 维卡尔曼滤波器。
+  - 预测：协方差随行驶距离、转角和时间增长。
+  - 门控：只在可观子空间内做 NIS 卡方检验，尾概率 0.001；物理上限为 1.5 m、15°。
+  - 更新：在子空间内更新，采用 Joseph 形式，不可观方向严格保持不变。
+- `localization_state_machine`：
+  - 状态：INITIALIZING、NORMAL、OBS_DEGRADED、SUSPECT、LOST。
+  - 区分"观测弱"（不计入冲突）和"观测冲突"。
+  - 连续 7 次冲突进入 SUSPECT，SUSPECT 下连续 3 次恢复失败进入 LOST。
+  - 输出策略：SUSPECT 保持最后可信的 map→odom，LOST 冻结 map→base。
+- `lio_health`：检测 LIO 的速度/角速度异常（6 m/s、20 rad/s，需连续确认）、重启（odom 跳回原点或时间倒退）和数据中断，累计运动量供估计器预测使用。
+- 与计划的偏差：INITIALIZING 状态下 LIO 发散或重启时不转入 LOST，因为此时还没有可信位姿需要保护。
+
+### 验证
+- `colcon test small_gicp_relocalization`：143 个测试，0 失败（新增 103 个）。
+- 未验证：参数默认值都是保守的起点，没有用真实 bag 标定过。GICP 的 H 随点数线性增长，所以阈值 100 偏宽松，上机后需要按实际数值重新调。
+
+## 2026-10-23 重定位 Phase 0：清理与修 bug
+
+### 删除
+- `navigation/global_localization/`（shinji，TEASER++ + FPFH 全局重定位，含 thirdparty/teaserpp）。
+- `navigation/relocalization/relocalization_supervisor/`。
+- `scripts/smoke_shinji.py`、`scripts/validate_shinji_imports.py`、`scripts/tests/test_shinji_contract.py`。
+- 原因：对称场地上 FPFH 无法区分半场；多帧合并的坐标系只在静止时正确；未调用服务前会以 10 Hz 发布恒等 map->odom；维护成本高。后续由 Scan Context 方案（Phase 2）替代。
+
+### 启动与契约
+- `relocalization` 只保留 `none | small_gicp`，`prior_map` 只接受单个 PCD 文件（`modes_launch.py`、`sentry_bringup.launch.py`）。
+- 契约 `launch_modes.yaml`、`localization.yaml`（含 sha256），以及 `package_matrix.yaml`、`runtime_contract_*.py`、`ws_paths.py`、`smoke_relocalization.py` 同步修改。
+- 文档同步：`relocalization.md`、`STARTUP.md`、`readme.md`、`sentry27-bringup.md`、`nav_field_test_guide.md`、`porting-new-vehicle.md`。
+- 在 Phase 2 完成前，零初值全局重定位不可用，初值只能来自 `init_pose`、出生点先验或 RViz `/initialpose`。
+
+### small_gicp_relocalization 修复
+- **种子优先级**：原逻辑在首次接受结果后，永久忽略 `/initialpose` 和种子话题，机器人被搬动或撞飞后无法恢复。现在优先级改为：待用种子、上次结果、`init_pose`。连续性检查以种子为基准。新增 `PendingSeed`：种子被接受即消耗；被拒则重试，达到 `seed_max_attempts` 次后丢弃；带 generation，可防止过期结果误消耗新种子。
+- **TF 查找失败**：不再吞掉种子，发布失败状态，警告做了节流。
+- **平面性阈值参数化**：新增 `max_ground_height_error`（0.05 m）和 `max_ground_tilt_rad`（5°）。
+- **map->odom 时间戳**：改用 `now()`，点云中断时时间戳不再冻结。
+- **出生点先验占位**：新增 `spawn_prior.enabled`（默认 false）、`spawn_prior.side`、`spawn_prior.red`、`spawn_prior.blue`，坐标格式为 [x, y, yaw]，默认值全为 0，待实测后填入。它和 `/initialpose` 共用同一段 map->odom 转换代码。
+- **测试**：改写 `test_initial_guess`，新增 `test_spawn_prior`，以及节点级测试 `test_relocalization_node`（合成地图 + 假 LIO）。
+
+### 验证
+- `colcon build`（small_gicp、hero2025_nav_bringup、small_gicp_relocalization）通过。
+- `colcon test small_gicp_relocalization`：35 个测试，0 失败。
+- `pytest scripts/tests`：389 通过，3 失败，2 跳过。3 个失败在 `test_lio_imports` 和 `test_small_point_lio_imports`，原因是 LIO 目录中的 `__pycache__`、构建产物和摘要不一致，本次没有修改这些目录，属于已有问题。
+- 未验证：仿真或实车运行，以及 `smoke_relocalization.py` 实跑。

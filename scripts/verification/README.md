@@ -19,9 +19,8 @@ scripts/verification/verify_acceptance.sh <bag> \
 python3 scripts/smoke_super_lio_backend.py    # Super-LIO 归一契约
 python3 scripts/smoke_small_point_lio.py      # Small Point LIO 归一契约
 python3 scripts/smoke_lio_selector.py         # 后端互斥选择器
-python3 scripts/smoke_shinji.py               # 全局重定位节点
 python3 scripts/smoke_modes.py                # 六模式图
-python3 scripts/smoke_relocalization.py       # 冷启动四值 + QoS/TF 所有权
+python3 scripts/smoke_relocalization.py       # 冷启动两值(none/small_gicp) + QoS
 ```
 
 ## 静态契约
@@ -31,7 +30,6 @@ python3 scripts/runtime_contract_validation.py
 python3 scripts/validate_mcu_protocol.py --check-doc
 python3 scripts/validate_lio_imports.py --live
 python3 scripts/validate_small_point_lio_imports.py --live
-python3 scripts/validate_shinji_imports.py --live
 python3 scripts/validate_relocalization_imports.py --live
 python3 scripts/audit_plan_evidence.py
 ```

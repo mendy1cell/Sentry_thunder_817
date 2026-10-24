@@ -36,15 +36,10 @@ MODE_NAMES: Final = (
     "disabled",
 )
 BACKENDS: Final = frozenset(("super_lio", "small_point_lio", "disabled"))
-RELOCALIZATION_ALLOWED: Final = ("none", "small_gicp", "shinji", "auto")
+RELOCALIZATION_ALLOWED: Final = ("none", "small_gicp")
 RELOCALIZATION_OWNERS: Final = {
     "none": ("map_odom_identity",),
     "small_gicp": ("small_gicp_relocalization",),
-    "shinji": ("shinji",),
-    "auto": ("small_gicp_relocalization",),
-}
-RELOCALIZATION_SEED_PROVIDERS: Final = {
-    "auto": ("shinji",),
 }
 
 # Legacy 526 command names exist only as launch remap targets: remapping is
@@ -124,7 +119,6 @@ TRUSTED_OWNERS: Final = frozenset(
         "hardware_bridge",
         "rm_serial_driver",
         "small_gicp_relocalization",
-        "shinji",
         "map_odom_identity",
         "target_adapter",
         "autoaim_tracker",

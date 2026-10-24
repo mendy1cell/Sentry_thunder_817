@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Runtime gate for the relocalization composition values.
 
-none | small_gicp | shinji | auto over the replay mode. Asserts the frame
-chain (backend odom->base_link when relocalization is active), the selected
-node set, and the fail-closed prior_map requirement. Convergence quality
-requires real scans and is NOT asserted.
+none | small_gicp over the replay mode. Asserts the frame chain (backend
+odom->base_link when relocalization is active), the selected node set, and
+the fail-closed prior_map requirement. Convergence quality requires real
+scans and is NOT asserted.
 
 Workspace locations resolve through scripts/ws_paths.py: install tree via
 SENTRY_MATRIX_INSTALL (or SENTRY_WS_INSTALL, default <SENTRY_WS_ROOT or the
@@ -22,20 +22,6 @@ import subprocess
 import sys
 import tempfile
 import time
-
-try:
-    import rclpy
-    from geometry_msgs.msg import TransformStamped
-    from std_msgs.msg import Bool
-    from std_srvs.srv import Empty
-except ModuleNotFoundError:
-    if os.environ.get("SMOKE_RELOCALIZATION_ROS_ENV") == "1":
-        raise
-    os.environ["SMOKE_RELOCALIZATION_ROS_ENV"] = "1"
-    os.execv(
-        "/bin/bash",
-        ["bash", "-c", "source /opt/ros/jazzy/setup.bash && exec python3 \"$0\" \"$@\"", *sys.argv],
-    )
 
 from ws_paths import WorkspacePathError, hero_launch_file, install_root
 
@@ -100,9 +86,9 @@ def _xyz_pcd(path: str, points: list[tuple[float, float, float]]) -> None:
         stream.write(header + "".join(f"{x} {y} {z} 1.0\n" for x, y, z in points))
 
 
-def synthetic_maps() -> tuple[str, str]:
+def synthetic_prior_map() -> tuple[str, str]:
     directory = tempfile.mkdtemp(prefix="reloc_map_")
-    pcd = os.path.join(directory, "globalmap_filtered.pcd")
+    pcd = os.path.join(directory, "prior.pcd")
     points = [
         ((5.0 + 0.25 * math.sin(3.0 * 2.0 * math.pi * (i % 64) / 64.0)
           + 0.13 * math.cos(7.0 * 2.0 * math.pi * (i % 64) / 64.0))
@@ -116,91 +102,7 @@ def synthetic_maps() -> tuple[str, str]:
         for i in range(1024)
     ]
     _xyz_pcd(pcd, points)
-    _xyz_pcd(os.path.join(directory, "globalmap_origin.pcd"), points)
-    features = os.path.join(directory, "globalmap_features.pcd")
-    code, output = sh(f"ros2 run shinji shinji_fpfh_fixture {pcd} {features}")
-    if code != 0:
-        raise RuntimeError(f"failed to generate Shinji FPFH fixture: {output}")
     return directory, pcd
-
-
-def _node_publishes_tf(node: str) -> bool | None:
-    code, info = sh(f"ros2 node info {node}")
-    if code != 0:
-        return None
-    publishers = info.split("Publishers:", 1)[-1].split("Service Servers:", 1)[0]
-    return "/tf:" in publishers.replace(" ", "")
-
-
-def auto_tf_single_owner() -> list[str]:
-    """auto: small_gicp owns map->odom TF; shinji result stays a topic."""
-    problems: list[str] = []
-    sg = _node_publishes_tf("/small_gicp_relocalization")
-    shinji = _node_publishes_tf("/shinji")
-    if sg is False:
-        problems.append("auto: small_gicp lacks /tf publisher")
-    if shinji is True:
-        problems.append("auto: shinji still broadcasts /tf (must be "
-                        "publish_tf=false in auto)")
-    return problems
-
-
-def await_topics_in_order() -> list[str]:
-    os.environ["ROS_DOMAIN_ID"] = SMOKE_DOMAIN_ID
-    rclpy.init()
-    node = rclpy.create_node(f"relocalization_smoke_observer_{os.getpid()}")
-    observations: list[str] = []
-
-    def result_callback(_: TransformStamped) -> None:
-        if not observations:
-            observations.append("/shinji/result")
-
-    def status_callback(_: Bool) -> None:
-        if observations == ["/shinji/result"]:
-            observations.append("/localization/reloc_status")
-
-    def seed_callback(_: TransformStamped) -> None:
-        if observations == ["/shinji/result", "/localization/reloc_status"]:
-            observations.append("/localization/map_to_odom_seed")
-
-    node.create_subscription(TransformStamped, "/shinji/result", result_callback, 10)
-    node.create_subscription(Bool, "/localization/reloc_status", status_callback, 10)
-    node.create_subscription(
-        TransformStamped, "/localization/map_to_odom_seed", seed_callback, 10)
-    query = node.create_client(Empty, "/localization/relocalize")
-    deadline = time.monotonic() + 80.0
-    try:
-        while not query.service_is_ready() and time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=0.1)
-        if not query.service_is_ready():
-            return ["auto: shinji query service is unavailable"]
-        query.call_async(Empty.Request())
-        while len(observations) < 3 and time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=0.1)
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
-
-    expected = [
-        "/shinji/result",
-        "/localization/reloc_status",
-        "/localization/map_to_odom_seed",
-    ]
-    if observations == expected:
-        return []
-    return [f"auto: bootstrap order was {observations}, expected {expected}"]
-
-
-def auto_bootstrap_flow() -> list[str]:
-    code, services = sh("ros2 service list")
-    if code != 0 or "/localization/relocalize" not in services:
-        return ["auto: shinji query service is unavailable"]
-    code, _ = sh(
-        "timeout 10 ros2 topic echo /localization/cloud_registered --once", 15
-    )
-    if code != 0:
-        return ["auto: super_lio did not publish a registered cloud"]
-    return await_topics_in_order()
 
 
 def cloud_qos_compatible() -> list[str]:
@@ -250,9 +152,6 @@ def run_case(reloc: str, prior: str, expect: tuple[str, ...],
             if absent in nodes:
                 problems.append(f"{reloc}: forbidden node {absent}")
         problems += cloud_qos_compatible()
-        if reloc == "auto":
-            problems += auto_tf_single_owner()
-            problems += auto_bootstrap_flow()
     finally:
         try:
             os.killpg(os.getpgid(launch.pid), 15)
@@ -277,18 +176,10 @@ def run_case(reloc: str, prior: str, expect: tuple[str, ...],
 
 def main() -> int:
     problems: list[str] = []
-    map_dir, pcd = synthetic_maps()
+    map_dir, pcd = synthetic_prior_map()
     try:
         problems += run_case("small_gicp", pcd,
                              ("/super_lio", "/small_gicp_relocalization"),
-                             ("/shinji", "/relocalization_supervisor"))
-        problems += run_case("shinji", map_dir,
-                             ("/super_lio", "/shinji"),
-                             ("/small_gicp_relocalization",
-                              "/relocalization_supervisor"))
-        problems += run_case("auto", map_dir,
-                             ("/super_lio", "/small_gicp_relocalization",
-                              "/shinji", "/relocalization_supervisor"),
                              ())
     finally:
         shutil.rmtree(map_dir, ignore_errors=True)
@@ -308,7 +199,7 @@ def main() -> int:
     result = subprocess.run(
         ["bash", "-c", " ".join(SOURCE) + " "
          f"timeout 25 ros2 launch {LAUNCH} mode:=bench_loopback "
-         "relocalization:=shinji prior_map:=/nonexistent"],
+         "relocalization:=small_gicp prior_map:=/nonexistent"],
         capture_output=True, text=True, timeout=60, env=env(),
     )
     combined = result.stdout + result.stderr

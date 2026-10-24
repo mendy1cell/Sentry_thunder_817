@@ -13,8 +13,8 @@ Checks (all must pass for exit 0):
   * Cross-check: every matrix package appears in `colcon list` output of the
     workspace root, except entries explicitly annotated with
     `colcon_discovery:` and a matching on-disk package.xml (packages hidden
-    from colcon by a COLCON_IGNORE marker or nested below another package
-    root). Conversely, every colcon-discovered package must be in the matrix.
+    from colcon by a COLCON_IGNORE marker). Conversely, every
+    colcon-discovered package must be in the matrix.
   * Query mode: `--check-package NAME` exits 0 naming its modes for a
     required package, exits 1 with the recorded defer_reason for a deferred
     package, exits 1 for an unknown name.
@@ -37,7 +37,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # The repo root IS the colcon workspace root (flat unified layout, task 3).
 WORKSPACE_ROOT = REPO_ROOT
 COLCON_IGNORE = "colcon-ignore"
-NESTED = "nested-under-shinji"
 VALID_MODES = {"integrated", "vision_standalone", "sim"}
 VALID_STATUS = {"required", "deferred"}
 VALID_OWNERS = {
@@ -151,7 +150,7 @@ def validate_cross_check(packages: list[dict], colcon_names: set[str]) -> list[s
             continue
         discovery = pkg.get("colcon_discovery")
         src = REPO_ROOT / pkg.get("source_path", "")
-        if discovery in (COLCON_IGNORE, NESTED):
+        if discovery == COLCON_IGNORE:
             if not (src / "package.xml").is_file():
                 errors.append(
                     f"{name}: colcon_discovery={discovery} but no package.xml at {src}"

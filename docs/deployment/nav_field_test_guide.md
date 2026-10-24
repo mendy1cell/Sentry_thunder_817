@@ -90,7 +90,7 @@ ros2 service call /localization/save_map std_srvs/srv/Trigger {}
 **目的**:任意位姿开机,能把 map 帧拉回真实位置。
 
 命令与操作细节见 `docs/deployment/relocalization.md`(small_gicp 需
-RViz 2D Pose Estimate 给初值;shinji 零初值;auto 梯度升级),这里
+RViz 2D Pose Estimate 或 init_pose 给初值;全局重定位暂不可用),这里
 只列实车判读:
 
 1. `GICP accepted` 后,推车走动,RViz 里机器人位姿与真实位置贴合、

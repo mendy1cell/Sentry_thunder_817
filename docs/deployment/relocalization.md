@@ -2,19 +2,16 @@
 
 ## Choosing the path at boot
 
+`relocalization` supports only `none` and `small_gicp`.
+
 ```bash
 ros2 launch hero2025_nav_bringup modes_launch.py \
   mode:=hardware_smoke relocalization:=small_gicp \
   prior_map:=/data/maps/prior.pcd
-
-ros2 launch hero2025_nav_bringup modes_launch.py \
-  mode:=hardware_smoke relocalization:=shinji \
-  prior_map:=/data/maps/field_map/
-
-ros2 launch hero2025_nav_bringup modes_launch.py \
-  mode:=hardware_smoke relocalization:=auto \
-  prior_map:=/data/maps/field_map/
 ```
+
+`prior_map` is a single `.pcd` file path. Any other value (including a
+directory) fails the launch before any node starts.
 
 Default (`none`) keeps pure odometry with the backend in `odom` frame and a
 bringup-level identity `map -> odom` publisher (canonical chain
@@ -22,35 +19,30 @@ bringup-level identity `map -> odom` publisher (canonical chain
 
 ## Small_gicp path
 
-1. Boot with `init_pose` at the approximate field position, or publish
-   `PoseWithCovarianceStamped` to `/initialpose` (RViz 2D Pose Estimate).
-2. Watch the node log: `GICP accepted` broadcasts `map -> odom`; `GICP
-   rejected` keeps the previous transform.
+1. Boot with `init_pose` at the approximate field position (spawn-point
+   prior), or publish `PoseWithCovarianceStamped` to `/initialpose` (RViz 2D
+   Pose Estimate).
+2. Watch the node log and `/localization/state` (`<STATE>: <reason>`):
+   `INITIALIZING` publishes no `map -> odom`; after the first accepted
+   alignment the state is `NORMAL` and `/localization/pose_trusted` is
+   `true`. Every state transition is logged at INFO with its reason.
 3. Correction jump limits (`max_registration_translation_correction`,
-   `max_registration_yaw_correction`) prevent runaway updates.
+   `max_registration_yaw_correction`) prevent runaway updates; tracking
+   observations also pass a statistical gate (see the package README).
+4. `SUSPECT` holds the last trusted `map -> odom` while recoveries run;
+   `LOST` (LIO restart, divergence, failed recoveries) freezes `map -> base`
+   at the last trusted pose and `/localization/pose_trusted` turns `false`.
+   After a LIO restart the node seeds itself from the last trusted
+   `map -> base`; if that fails, re-publish `/initialpose`.
 
-## Shinji path
+## Global relocalization (temporarily unavailable)
 
-1. Prepare the three prior maps with `thirdparty/preprocess` (see
-   `navigation/global_localization/shinji/thirdparty/preprocess/`).
-2. Boot anywhere; TEASER++ solves without an initial guess and publishes
-   `map -> odom` on `/shinji/result`. In `relocalization:=shinji` the Shinji
-   node also broadcasts TF; in `relocalization:=auto` it leaves TF ownership
-   to small_gicp and publishes only the result topic.
-3. Trigger `/localization/relocalize` (Empty service) to re-query.
-
-## Auto escalation
-
-`relocalization_supervisor` counts consecutive `small_gicp` rejections
-(status on `/localization/reloc_status`). After `max_rejects` (default 5)
-it republishes the freshest shinji result (within `result_timeout_s`,
-default 5 s) to `/localization/map_to_odom_seed`; small_gicp resumes cheap
-tracking from that seed. Escalation never fires on stale global results.
-When no fresh result exists, the supervisor asynchronously calls
-`/localization/relocalize`; the same `escalation_cooldown_s` rate-limits
-these service calls. The state machine is pure logic and independently
-testable. The supervisor is launched only by the top-level `modes_launch.py`
-under `relocalization:=auto`.
+The former zero-initial-guess global localizer and the `auto` escalation
+mode have been removed. Until their replacement lands there is no automatic
+global relocalization: the initial pose must come from `init_pose` / the
+spawn-point prior or from RViz `/initialpose`, and a lost lock is recovered
+by re-publishing `/initialpose`. A Scan Context based global relocalization
+is planned.
 
 ## Failure modes
 
@@ -63,8 +55,9 @@ under `relocalization:=auto`.
 
 ### Failure-mode checklist
 
-- No prior map / empty directory: launch fails closed before node start.
-- Shinji convergence fails on feature-poor scenes: supervisor blocks
-  escalation and keeps counting; manual `/initialpose` remains available.
+- No prior map / missing file: launch fails closed before node start.
+- small_gicp keeps rejecting (e.g. wrong initial pose): the state goes
+  `SUSPECT` and then `LOST` (`/localization/pose_trusted` = `false`) with
+  `map -> base` frozen; re-publish `/initialpose` to re-seed manually.
 - After relocation, keep the robot stationary for the first accepted
   update; verify `map -> odom` stability before arming motion.

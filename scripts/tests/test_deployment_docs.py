@@ -56,11 +56,13 @@ class DeploymentDocsContractTests(unittest.TestCase):
         self.assertIn("Never force-push", self.rollback)
         self.assertIn("read-only `origin`", self.rollback)
 
-    def test_relocalization_document_covers_both_paths(self) -> None:
+    def test_relocalization_document_covers_supported_paths(self) -> None:
         doc = (DEPLOY / "relocalization.md").read_text()
-        for needle in ("small_gicp", "shinji", "auto", "none",
-                       "prior_map", "map_to_odom_seed", "fail"):
+        for needle in ("small_gicp", "none", "prior_map", "/initialpose",
+                       "Scan Context", "temporarily unavailable", "fail"):
             self.assertIn(needle, doc)
+        for removed in ("shinji", "relocalization:=auto", "supervisor"):
+            self.assertNotIn(removed, doc.lower())
 
 
 if __name__ == "__main__":

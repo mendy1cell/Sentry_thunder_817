@@ -105,6 +105,7 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time')
     relocalization = LaunchConfiguration('relocalization')
     prior_map = LaunchConfiguration('prior_map')
+    map_bundle = LaunchConfiguration('map_bundle')
     auto_drive = LaunchConfiguration('auto_drive')
 
     navigation_condition = PythonExpression(
@@ -265,6 +266,7 @@ def generate_launch_description():
                 ])
             ),
             launch_arguments={'prior_pcd': prior_map,
+                              'map_bundle': map_bundle,
                               'use_sim_time': use_sim_time,
                               'publish_status': 'false',
                               'require_seed': 'false'}.items(),
@@ -343,6 +345,11 @@ def generate_launch_description():
             'prior_map', default_value='',
             description='prior PCD for small_gicp; required when '
             'relocalization:=small_gicp'),
+        DeclareLaunchArgument(
+            'map_bundle', default_value='',
+            description='build_map_bundle directory enabling global '
+            'relocalization for small_gicp (same map frame as prior_map); '
+            'empty disables it'),
         DeclareLaunchArgument(
             'acados_lib_dir',
             default_value=os.path.join(

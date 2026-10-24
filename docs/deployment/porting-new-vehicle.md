@@ -34,7 +34,7 @@ source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install --cmake-args -DACADOS_INSTALL_DIR=<目标机acados路径>
 ```
 
-清理掉的编译产物（livox SDK lib、obstacle 插件 .so、teaserpp build、顶层 build/install/log）**全部随 colcon build 自动再生**，无需手工处理。
+清理掉的编译产物（livox SDK lib、obstacle 插件 .so、顶层 build/install/log）**全部随 colcon build 自动再生**，无需手工处理。
 
 ## 4. 换车必改清单
 
@@ -58,7 +58,6 @@ colcon build --symlink-install --cmake-args -DACADOS_INSTALL_DIR=<目标机acado
 | 位置 | 内容 | 性质 |
 |---|---|---|
 | `navigation/hero_mpc_controller/model/c_generated_code/Makefile` | `/home/liu/miniconda3` python3.13 路径 | acados 代码生成产物（他人机器）；若构建触发报错，重新 codegen 或修路径 |
-| `navigation/global_localization/shinji/config/config.json` | `globalmap_directory: /share/mapping_ws/...` | 上游机器路径，启用 shinji 时按实际改 |
 | `scripts/` 多个验证脚本 | 默认 `SENTRY_PLAN_SOURCE_ROOT`、`/home/ben/VSG/参考/...`、`sentry_526night (superlio)` | 仅开发验证用，可用环境变量覆盖，不影响运行 |
 | `STARTUP.md` 示例 | `/home/ben/acados`、`/data/maps/` | 示例路径，按目标机实际替换 |
 

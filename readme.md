@@ -19,7 +19,7 @@
   NavOutput 导航输出、TrackerOutput 等)、`serial_interfaces`
   (Refree/Radar/Tojudge 等裁判系统消息)。
 - 语言与数值底座:C++20/C++17,`Eigen3`、`PCL`、`TBB`、`OpenMP`,
-  日志用 `glog`(Super-LIO)/`spdlog`(shinji)。
+  日志用 `glog`(Super-LIO)。
 
 ### 1.2 感知与定位(perception)
 
@@ -34,11 +34,6 @@
     带点时间戳的批处理更新;
   - **iVox/SmallOctVox 增量体素地图**(ankerl::unordered_dense);
   - 纯 Eigen+TBB,**零 PCL 依赖**。
-
-- **shinji** — 全局重定位(GPL-3.0)
-  - **TEASER++**(GNC-TLS + FPFH 特征,零初值)粗配准 →
-    **small_gicp**(GICPFactor)精配准;
-  - 时间体素过滤剔除动态物体;PCL CropBox;spdlog。
 
 - **small_gicp_relocalization** — 第一梯队重定位(Apache-2.0)
   - **koide3 small_gicp 库**(vendored @8a2d373):GICP + OpenMP 并行
@@ -103,7 +98,7 @@
   (validate_*_imports.py,钉死上游 commit)。
 - **MCU 协议验证**:golden frame + CRC-16 逐字节比对
   (validate_mcu_protocol.py,uv 脚本)。
-- **运行时冒烟门禁**:七个 smoke 脚本通过 ROS 2 CLI 探活
+- **运行时冒烟门禁**:六个 smoke 脚本通过 ROS 2 CLI 探活
   (`ros2 node/topic/service list` + QoS 校验)验证真实图与契约一致。
 - **回放验收**:`rosbag2_py`(mcap/sqlite3)离线分析录制包 +
   rclpy 反序列化,JSON 用 `python3 -m json.tool` 校验(无 jq)。
@@ -131,19 +126,19 @@
   范围)+ `import_manifest.json`(**逐文件 SHA-256**,portable + live
   双源核验,CRLF 字节保真)。
 
-### 2.3 两级冷启动重定位 + 梯度升级
+### 2.3 冷启动重定位
 
-- **第一梯队 small_gicp**(实车同款):需初值,**三重接受门槛 + 防跳变
-  限制**,被拒保持上次结果。
-- **第二梯队 shinji**:TEASER++ 全局特征匹配,**零初值**。
-- **auto 梯度升级**:监督节点统计连续拒绝,**冷却期内把最新全局解作为
-  种子喂回第一梯队;过期结果绝不升级**;auto 下 shinji 不发 TF。
-- 启动时 `relocalization:=none|small_gicp|shinji|auto` 一键选择。
+- **small_gicp**(实车同款):需初值,**三重接受门槛 + 防跳变限制**,
+  被拒保持上次结果;`prior_map` 为单个 PCD 文件。
+- 启动时 `relocalization:=none|small_gicp` 一键选择。
+- **全局重定位(零初值)暂时不可用**:旧 shinji 全局重定位与 auto 梯度升级
+  已移除,初值来自 `init_pose`/出生点先验或 RViz `/initialpose`;
+  计划改用基于 Scan Context 的全局重定位。
 
 ### 2.4 契约驱动的六模式系统 + fail-closed 全链路
 
 - `config/contracts/*.yaml` 数据化描述每个模式的节点允许集、话题所有权、
-  串口策略、运动策略;**七个运行时冒烟门禁 + 契约校验器**验证真实 ROS 图
+  串口策略、运动策略;**六个运行时冒烟门禁 + 契约校验器**验证真实 ROS 图
   与契约一致。
 - 默认 `disabled` 模式零节点零动作——**安全是默认值,不是选项**。
 - **profile 门禁**:实车事实未填齐则 `hardware_smoke` 在开串口前拒绝。
@@ -201,10 +196,8 @@ vision/                       自瞄域(原 rm_vision_ws/src 六包,task 12 归�
 navigation/                   导航域(原 perception/ + planning/ 合并,task 12 归入)
   super_lio/                   Super-LIO 后端(字节级导入 + 归一适配)(我的)
   small_point_lio/             Small Point LIO 后端(最小提取 + 归一适配)(我的)
-  global_localization/shinji/  第二梯队全局重定位(TEASER++ + GICP)(我的)
   relocalization/
-    small_gicp_relocalization/ 第一梯队重定位(实车同款)(我的)
-    relocalization_supervisor/ 梯度升级监督节点(我的)
+    small_gicp_relocalization/ small_gicp 重定位(实车同款)(我的)
   nav_cv_bridge/               视觉目标桥接(上游原样)
   lidar_merge/ hero_lidar_scan/ 历史双雷达节点(上游原样,matrix 记录为 deferred,
                                目录内有 COLCON_IGNORE,不参与统一构建)
@@ -287,7 +280,7 @@ ros2 launch hero2025_nav_bringup modes_launch.py mode:=replay    # 合成回放
   `docs/deployment/sentry27-bringup.md`)。task-10 失败矩阵逐字段验证:
   缺任何一项、或仅翻转 `configured`,profile 验证都按缺失字段逐条点名
   拒绝(fail-closed)。
-- **重定位收敛质量未验证**:TEASER++/GICP 在场地的实际精度需现场
+- **重定位收敛质量未验证**:GICP 在场地的实际精度需现场
   先验地图与真扫描。
 - **实车 nav2 组装具备、默认关闭**:`nav2:=false` 为默认(fail-closed
   哲学,与串口/profile 门禁一致)。`nav2:=true` 时组装完整 nav2
@@ -298,9 +291,6 @@ ros2 launch hero2025_nav_bringup modes_launch.py mode:=replay    # 合成回放
   仅在 hardware_smoke 模式启动 livox_ros_driver2 并 remap
   `/livox/lidar/pointcloud→/sensors/lidar`、`/livox/imu→/sensors/imu`;
   同样只完成组装与 remap 验证,**未接真雷达验证**。
-- **shinji centered 粗对齐数学疑点(latent)**:coarse_align 的 centered
-  分支疑点未修复;hero 配置 `centered:false` 未激活该路径,导入纪律下
-  保持原样,激活前需数学审计。
 - **`/tracker/target` 在 integrated 模式无生产者**(已知开放项):
   target_adapter 的上游视觉目标话题在 integrated 组装里没有生产者,
   归属 vision bringup 任务,**不在导航修复计划范围内**(未实现、只登记)。
@@ -336,7 +326,7 @@ ros2 launch hero2025_nav_bringup modes_launch.py mode:=replay    # 合成回放
 4. 浙江大学 — GCOPTER、DDR-Opt
 5. 喻衡 — 北京理工大学
 6. 香港大学 SUPER 团队 — ROG-Map + 局部 MINCO 优化思路
-7. Super-LIO(华东理工大学)/ Point-LIO(香港大学)/ TEASER++(MIT-SPARK)
+7. Super-LIO(华东理工大学)/ Point-LIO(香港大学)
    / small_gicp(Kenji Koide)/ GCOPTER / ACADOS / BehaviorTree.CPP
 
 ---

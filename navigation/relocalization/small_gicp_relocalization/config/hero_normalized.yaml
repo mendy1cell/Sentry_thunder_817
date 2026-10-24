@@ -23,5 +23,98 @@
     max_registration_translation_correction: 2.0
     max_registration_yaw_correction: 0.7853981633974483
     require_seed_for_initial_alignment: false
+    # A pending seed (/initialpose, seed_topic, spawn prior) outranks the last
+    # accepted result; it is retried for up to seed_max_attempts rejected
+    # registrations (accepted ends it at once), then dropped.
+    seed_max_attempts: 5
+    # Planarity gates on the registered map->base pose (constrain_to_ground).
+    max_ground_height_error: 0.05
+    max_ground_tilt_rad: 0.08726646259971647
+    # Spawn point prior as [x, y, yaw] in the map frame. When enabled and no
+    # result has been accepted yet it is queued once as the initial seed
+    # (converted with the current odom->base_link, like /initialpose).
+    # TODO: fill measured coordinates (placeholders are zeros).
+    spawn_prior:
+      enabled: false
+      side: red  # red | blue
+      red: [0.0, 0.0, 0.0]
+      blue: [0.0, 0.0, 0.0]
+    # State outputs (std_msgs only): Bool pose_trusted (transient_local, true in
+    # NORMAL / OBS_DEGRADED) and String "<STATE>: <reason>"; on change and 1 Hz.
+    pose_trusted_topic: /localization/pose_trusted
+    state_topic: /localization/state
+    # Observability of the GICP result (3-DoF information from the Hessian).
+    observability:
+      information_scale: 0.1  # GICP is overconfident; < 1 shrinks information (calibrate on a bag)
+      min_sigma_xy: 0.02  # [m] noise floor of the observation covariance
+      min_sigma_yaw: 0.005  # [rad]
+      max_sigma_xy: 50.0  # [m] weak prior for unobserved directions
+      max_sigma_yaw: 3.14  # [rad]
+      translation_information_threshold: 100.0  # [1/m^2] observable above this
+      yaw_information_threshold: 100.0  # [1/rad^2]
+      restrict_dof_weight: 1.0e9  # RestrictDoFFactor weight undone on masked DoFs
+    # Kalman filter on map->odom (x, y, yaw); gate on every tracking observation.
+    estimator:
+      q_xy_per_m: 1.0e-4  # [m^2/m] covariance growth by LIO distance
+      q_xy_per_s: 1.0e-6  # [m^2/s]
+      q_yaw_per_rad: 1.0e-4  # [rad^2/rad]
+      q_yaw_per_m: 1.0e-6  # [rad^2/m]
+      q_yaw_per_s: 1.0e-8  # [rad^2/s]
+      nis_tail_probability: 1.0e-3  # false rejection rate of the NIS gate
+      max_correction_translation_m: 1.5  # physical limit of one correction
+      max_correction_yaw_rad: 0.2617993877991494  # 15 deg
+    # Localization state machine (events are 2 Hz registration cycles).
+    state_machine:
+      conflicts_before_suspect: 7  # consecutive innovation conflicts -> SUSPECT
+      suspect_failures_before_lost: 3  # failed recoveries in SUSPECT -> LOST
+    # Watchdog on odom->base_link (sampled at 20 Hz).
+    lio_health:
+      max_linear_speed: 6.0  # [m/s] velocity fault -> SUSPECT
+      max_yaw_rate: 20.0  # [rad/s]
+      velocity_window_s: 0.3
+      velocity_min_span_s: 0.05
+      velocity_confirm_samples: 2
+      restart_origin_radius: 0.3  # [m] restart: odom->base lands this near the origin ...
+      restart_min_prev_distance: 1.0  # [m] ... after being at least this far away
+      time_backwards_tolerance_s: 0.001
+      identity_epsilon: 1.0e-9
+      identity_reset_min_prev: 0.01
+      stale_timeout_s: 1.0  # no new odom->base sample for this long: reported as stale
+    # Global relocalization (Scan Context candidates + GICP verification). Active
+    # only with a map bundle: map_bundle is provided by the launch argument
+    # (build_map_bundle output directory, same map frame as prior_pcd_file; an
+    # empty prior_pcd_file uses the bundle's map.pcd). Without it none of this
+    # runs and ~/relocalize (std_srvs/Trigger) answers that it is disabled.
+    # The search runs on a worker thread; results are dropped when the LIO
+    # restarted, a seed arrived or another result was adopted meanwhile.
+    global_reloc:
+      query_accumulation_s: 1.0  # [s] rolling buffer of registered clouds = query scan
+      query_voxel_size: 0.2  # [m] highest point per voxel of the query cloud
+      min_query_points: 200  # fewer points after the voxel filter: no search
+      retry_period_s: 2.0  # [s] between automatic searches (LOST, SUSPECT, INITIALIZING)
+      init_timeout_s: 3.0  # [s] INITIALIZING: init_pose alignment gets this long, then search
+      spawn_prior_radius: 3.0  # [m] INITIALIZING with spawn_prior: search only this close to it
+      spawn_prior_yaw_sigma: 0.3  # [rad]
+      suspect_radius: 5.0  # [m] SUSPECT: local candidates around the last trusted map->base
+      suspect_yaw_sigma: 0.5  # [rad]
+      suspect_global_fallback_candidates: 0  # unrestricted candidates added in SUSPECT; >0 breaks symmetry rejection on RMUL
+      # Candidate search (SearchParams).
+      top_k: 15  # distinct places to verify
+      distance_threshold: 0.8  # Scan Context distance above which candidates are dropped
+      yaw_gate_sigmas: 3.0  # with a prior yaw: drop candidates off by more than this many sigmas (<= 0: off)
+      candidate_nms_radius: 1.5  # [m] one candidate per place (<= 0: off)
+      # Verification: GICP from every candidate x yaw hypothesis.
+      min_inlier_ratio: 0.7  # share of the query points that must find a correspondence
+      sweep_count: 6  # yaw sweep around the descriptor yaw
+      max_hypotheses: 60  # cap on GICP runs
+      max_time_s: 3.0  # [s] cap on the verification wall time
+      early_accept_mean_error: 0.0  # <= 0: 0.6 * max_registration_mean_error; stops the yaw sweep
+      # Mean error limit of the winning hypothesis of every search (stricter than tracking:
+      # 0.35 is clearly below max_registration_mean_error 0.5 and above the ~0.25 steady state
+      # error of the RMUL prior map). Map and sensor dependent: calibrate per map, about 1.4x the
+      # mean error logged by "GICP accepted" on the true pose, below max_registration_mean_error.
+      max_accept_mean_error: 0.35
+      ambiguity_ratio: 1.1  # a distinct pose within this factor of the best mean error: reject
+      num_threads: 2  # GICP threads of the worker
     init_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     map_to_prior_pcd: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]

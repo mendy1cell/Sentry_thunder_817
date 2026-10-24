@@ -174,8 +174,9 @@ class ModesLaunchContractTests(unittest.TestCase):
 
     def test_relocalization_values_and_default(self) -> None:
         self.assertIn("ALLOWED_RELOCALIZATION", self.source)
-        for value in ("none", "small_gicp", "shinji", "auto"):
-            self.assertIn(value, self.source)
+        self.assertIn("ALLOWED_RELOCALIZATION = ('none', 'small_gicp')", self.source)
+        for value in ("shinji", "'auto'", "relocalization_supervisor"):
+            self.assertNotIn(value, self.source)
         self.assertIn("default_value='none'", self.source)
 
     def test_relocalization_requires_prior_map(self) -> None:
@@ -192,8 +193,8 @@ class ModesLaunchContractTests(unittest.TestCase):
 
     def test_relocalization_nodes_composed(self) -> None:
         self.assertIn("small_gicp_relocalization", self.source)
-        self.assertIn("shinji", self.source)
-        self.assertIn("relocalization_supervisor", self.source)
+        self.assertNotIn("shinji", self.source)
+        self.assertNotIn("relocalization_supervisor", self.source)
 
     # --- bench fixture topology (task 4) ------------------------------------
 

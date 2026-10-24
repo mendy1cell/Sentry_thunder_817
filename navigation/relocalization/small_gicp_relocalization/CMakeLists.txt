@@ -43,6 +43,14 @@ rclcpp_components_register_node(${PROJECT_NAME}
   EXECUTABLE ${PROJECT_NAME}_node
 )
 
+# Offline map bundle generator (global relocalization building block). It has
+# a main(), so it lives in tools/ (src/*.cpp is globbed into the library).
+add_executable(build_map_bundle tools/build_map_bundle.cpp)
+target_include_directories(build_map_bundle PRIVATE include)
+target_link_libraries(build_map_bundle ${PROJECT_NAME})
+ament_target_dependencies(build_map_bundle Eigen3 PCL)
+install(TARGETS build_map_bundle DESTINATION lib/${PROJECT_NAME})
+
 #############
 ## Testing ##
 #############
@@ -55,6 +63,12 @@ if(BUILD_TESTING)
   )
   target_include_directories(test_ground_constraint PRIVATE include)
   ament_target_dependencies(test_ground_constraint Eigen3)
+  ament_add_gtest(test_ground_planarity
+    test/test_ground_planarity.cpp
+    src/ground_planarity.cpp
+  )
+  target_include_directories(test_ground_planarity PRIVATE include)
+  ament_target_dependencies(test_ground_planarity Eigen3)
   ament_add_gtest(test_initial_guess
     test/test_initial_guess.cpp
     src/initial_guess.cpp
@@ -68,6 +82,108 @@ if(BUILD_TESTING)
   )
   target_include_directories(test_prior_map_transform PRIVATE include)
   ament_target_dependencies(test_prior_map_transform Eigen3 PCL)
+  ament_add_gtest(test_spawn_prior
+    test/test_spawn_prior.cpp
+    src/spawn_prior.cpp
+  )
+  target_include_directories(test_spawn_prior PRIVATE include)
+  ament_target_dependencies(test_spawn_prior Eigen3)
+  ament_add_gtest(test_pose2
+    test/test_pose2.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_pose2 PRIVATE include)
+  ament_target_dependencies(test_pose2 Eigen3)
+  ament_add_gtest(test_observability
+    test/test_observability.cpp
+    src/observability.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_observability PRIVATE include)
+  ament_target_dependencies(test_observability Eigen3)
+  ament_add_gtest(test_map_odom_estimator
+    test/test_map_odom_estimator.cpp
+    src/map_odom_estimator.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_map_odom_estimator PRIVATE include)
+  ament_target_dependencies(test_map_odom_estimator Eigen3)
+  ament_add_gtest(test_localization_state_machine
+    test/test_localization_state_machine.cpp
+    src/localization_state_machine.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_localization_state_machine PRIVATE include)
+  ament_target_dependencies(test_localization_state_machine Eigen3)
+  ament_add_gtest(test_lio_health
+    test/test_lio_health.cpp
+    src/lio_health.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_lio_health PRIVATE include)
+  ament_target_dependencies(test_lio_health Eigen3)
+  # Global relocalization building blocks (Scan Context descriptors, map
+  # bundle, candidate search, offline bundle generation). Pure code, no rclcpp.
+  ament_add_gtest(test_scan_context
+    test/test_scan_context.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_scan_context PRIVATE include)
+  ament_target_dependencies(test_scan_context Eigen3)
+  ament_add_gtest(test_map_bundle
+    test/test_map_bundle.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_map_bundle PRIVATE include)
+  ament_target_dependencies(test_map_bundle Eigen3)
+  ament_add_gtest(test_descriptor_search
+    test/test_descriptor_search.cpp
+    src/descriptor_search.cpp
+    src/bundle_builder.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+    TIMEOUT 300
+  )
+  target_include_directories(test_descriptor_search PRIVATE include)
+  target_link_libraries(test_descriptor_search OpenMP::OpenMP_CXX)
+  ament_target_dependencies(test_descriptor_search Eigen3)
+  ament_add_gtest(test_global_reloc
+    test/test_global_reloc.cpp
+    src/global_reloc.cpp
+    src/descriptor_search.cpp
+    src/bundle_builder.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_global_reloc PRIVATE include)
+  target_link_libraries(test_global_reloc OpenMP::OpenMP_CXX)
+  ament_target_dependencies(test_global_reloc Eigen3)
+  # Runs the installed-layout executable on a synthetic PCD.
+  ament_add_gtest(test_build_map_bundle_tool
+    test/test_build_map_bundle_tool.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+  )
+  target_include_directories(test_build_map_bundle_tool PRIVATE include)
+  target_compile_definitions(test_build_map_bundle_tool PRIVATE
+    BUILD_MAP_BUNDLE_EXE="$<TARGET_FILE:build_map_bundle>")
+  add_dependencies(test_build_map_bundle_tool build_map_bundle)
+  ament_target_dependencies(test_build_map_bundle_tool Eigen3 PCL)
+  # Node-level regression tests: run the real node against a synthetic map.
+  ament_add_gtest(test_relocalization_node
+    test/test_relocalization_node.cpp
+    TIMEOUT 180
+  )
+  target_include_directories(test_relocalization_node PRIVATE include)
+  target_link_libraries(test_relocalization_node ${PROJECT_NAME})
+  ament_target_dependencies(test_relocalization_node
+    rclcpp sensor_msgs geometry_msgs std_msgs std_srvs tf2_eigen tf2_ros pcl_conversions)
   # Upstream repo style (copyright headers differ, no repo clang configs):
   # keep the verbatim import un-linted; the gtests above remain the gate.
   list(APPEND AMENT_LINT_AUTO_EXCLUDE

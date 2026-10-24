@@ -88,25 +88,17 @@ the moment the profile validates; nothing here claims the smoke has run.
 
 ## Cold-start relocalization (arbitrary pose boot)
 
-The bringup accepts `relocalization:=none|small_gicp|shinji|auto`
+The bringup accepts `relocalization:=none|small_gicp`
 (default `none` = pure odometry, map origin at the boot pose).
 
-- `relocalization:=small_gicp` — first-tier GICP relocalization. Requires
-  `prior_map:=/path/to/prior.pcd` and an initial guess (`init_pose`
-  parameter, RViz `/initialpose`, or the one-shot seed topic
-  `/localization/map_to_odom_seed`). The node publishes `map -> odom` only
-  after GICP acceptance gates pass (inliers/mean error/ground plane/jump
-  limits); rejected attempts keep the last accepted transform.
-- `relocalization:=shinji` — second-tier global localization (TEASER++
-  feature matching + GICP refinement, zero initial guess).
-  `prior_map` must be a DIRECTORY containing globalmap_origin.pcd,
-  globalmap_filtered.pcd, and globalmap_features.pcd (preprocess with
-  `thirdparty/preprocess` after recording the field map). Publishes
-  `map -> odom` and offers `/localization/relocalize`.
-- `relocalization:=auto` — gradient escalation: small_gicp runs normally
-  and publishes accept/reject status; after 5 consecutive rejections the
-  `relocalization_supervisor` takes the freshest shinji result and feeds
-  it back as a seed to small_gicp, which then resumes cheap tracking.
+- `relocalization:=small_gicp` — GICP relocalization. Requires
+  `prior_map:=/path/to/prior.pcd` (a single PCD file) and an initial guess
+  (`init_pose` parameter or RViz `/initialpose`). The node publishes
+  `map -> odom` only after GICP acceptance gates pass (inliers/mean
+  error/ground plane/jump limits); rejected attempts keep the last accepted
+  transform.
+- Global (zero initial guess) relocalization is temporarily unavailable; a
+  Scan Context based replacement is planned.
 
 In every mode the backend runs `world_frame:=odom` (publishes
 `odom -> base_link`), keeping the canonical `map -> odom -> base_link`

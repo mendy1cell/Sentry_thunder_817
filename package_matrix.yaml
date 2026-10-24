@@ -234,37 +234,6 @@ packages:
     notes: >-
       Sole physical MCU reader/writer for integrated mode (plan A1/A2/A4).
 
-  - name: shinji
-    source_path: navigation/global_localization/shinji
-    build_tool: ament_cmake
-    modes: [integrated]
-    status: required
-    owner: navigation-and-tf
-    build_probe: {result: success, wall_time_seconds: 0.74}
-    notes: >-
-      Global relocalization backend (relocalization:=shinji/auto). Fresh probe
-      finished fast because an earlier aborted round had compiled most
-      objects (see evidence file).
-
-  - name: teaserpp
-    source_path: navigation/global_localization/shinji/thirdparty/teaserpp
-    build_tool: ament_cmake
-    colcon_discovery: nested-under-shinji
-    modes: []
-    status: deferred
-    defer_reason: >-
-      Nested below the shinji package root, invisible to colcon package
-      discovery and not selectable by name in a unified colcon build; shinji
-      consumes it through its own CMake thirdparty linkage
-      (shinji/CMakeLists.txt TEASER_CACHE_DIR), not as a colcon package.
-    owner: navigation-and-tf
-    build_probe:
-      result: skipped
-      error_ref: "not probed this task: not colcon-discoverable (nested under shinji)"
-    notes: >-
-      A stale local teaserpp/build directory exists inside the source tree
-      (pre-dates this task; left untouched).
-
   - name: hero_lidar_scan
     source_path: navigation/hero_lidar_scan
     build_tool: ament_cmake
@@ -334,14 +303,6 @@ packages:
       base_link) via TF2 with fail-closed suppression; composed by
       modes_launch vision_targets:=true (default false).
 
-  - name: relocalization_supervisor
-    source_path: navigation/relocalization/relocalization_supervisor
-    build_tool: ament_cmake
-    modes: [integrated]
-    status: required
-    owner: navigation-and-tf
-    build_probe: {result: success, wall_time_seconds: 0.94}
-
   - name: small_gicp
     source_path: navigation/relocalization/thirdparty/small_gicp
     build_tool: cmake
@@ -351,8 +312,8 @@ packages:
     build_probe: {result: success, wall_time_seconds: 0.43}
     notes: >-
       Plain-cmake thirdparty package; dependency of small_gicp_relocalization.
-      Unlike teaserpp it sits beside (not below) a package root, so colcon
-      discovers it normally.
+      It sits beside (not below) a package root, so colcon discovers it
+      normally.
 
   - name: small_gicp_relocalization
     source_path: navigation/relocalization/small_gicp_relocalization

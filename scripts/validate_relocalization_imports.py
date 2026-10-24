@@ -53,7 +53,7 @@ def errors(manifest: dict, root: Path = IMPORT_ROOT) -> list[str]:
     adaptation = manifest.get("adaptation", {}) or {}
     actual: dict[str, str] = {}
     for path in sorted(root.rglob("*")):
-        if not path.is_file():
+        if not path.is_file() or "__pycache__" in path.parts:
             continue
         relative = path.relative_to(root).as_posix()
         if relative in MANAGED_FILES:

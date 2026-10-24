@@ -129,7 +129,7 @@ class RuntimeContractCliTests(unittest.TestCase):
             ("transforms.dynamic.child", "odom"),
             ("transforms.map_to_odom.parent", "odom"),
             ("transforms.map_to_odom.child", "base_link"),
-            ("transforms.map_to_odom.owners", ["map_odom_identity", "shinji"]),
+            ("transforms.map_to_odom.owners", ["map_odom_identity", "bogus_owner"]),
         )
         for path, value in cases:
             with self.subTest(path=path):
@@ -141,7 +141,7 @@ class RuntimeContractCliTests(unittest.TestCase):
     def test_rejects_unknown_map_to_odom_owner_for_none(self) -> None:
         self.assert_rejected(
             ("launch_modes.yaml", "relocalization.map_to_odom_owners.none",
-             ["shinji"]),
+             ["small_gicp_relocalization"]),
             ("launch_modes.relocalization.map_to_odom_owners.none",),
         )
 

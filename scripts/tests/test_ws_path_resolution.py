@@ -80,22 +80,22 @@ class InstallRootTests(unittest.TestCase):
             with mock.patch.dict(
                 os.environ,
                 scrubbed_environment(
-                    **{"SENTRY_SHINJI_INSTALL": directory, ENV_WS_INSTALL: INVALID_INSTALL}
+                    **{"SENTRY_BRINGUP_INSTALL": directory, ENV_WS_INSTALL: INVALID_INSTALL}
                 ),
                 clear=True,
             ):
-                self.assertEqual(install_root("SENTRY_SHINJI_INSTALL"), Path(directory))
+                self.assertEqual(install_root("SENTRY_BRINGUP_INSTALL"), Path(directory))
 
     def test_slot_override_missing_install_rejected(self) -> None:
         with mock.patch.dict(
             os.environ,
-            scrubbed_environment(**{"SENTRY_SHINJI_INSTALL": INVALID_INSTALL}),
+            scrubbed_environment(**{"SENTRY_BRINGUP_INSTALL": INVALID_INSTALL}),
             clear=True,
         ):
             with self.assertRaises(WorkspacePathError) as raised:
-                install_root("SENTRY_SHINJI_INSTALL")
+                install_root("SENTRY_BRINGUP_INSTALL")
             message = str(raised.exception)
-            self.assertIn("SENTRY_SHINJI_INSTALL", message)
+            self.assertIn("SENTRY_BRINGUP_INSTALL", message)
             self.assertIn(INVALID_INSTALL, message)
             self.assertIn("setup.bash", message)
 

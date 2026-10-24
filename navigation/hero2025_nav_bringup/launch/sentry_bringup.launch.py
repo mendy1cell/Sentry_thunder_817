@@ -184,8 +184,7 @@ def generate_launch_description():
                 bringup_pkg, 'config', 'robot_profiles', 'sentry27.yaml')),
         DeclareLaunchArgument(
             'relocalization', default_value='none',
-            description='integrated/hardware path only: none | small_gicp | '
-                        'shinji | auto'),
+            description='integrated/hardware path only: none | small_gicp'),
         DeclareLaunchArgument(
             'prior_map', default_value='',
             description='required when relocalization != none'),
