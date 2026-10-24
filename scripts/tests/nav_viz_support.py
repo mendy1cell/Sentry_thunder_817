@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -11,6 +12,9 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from nav_viz.model import (  # noqa: E402
+    apply_ground_truth,
+    compose_se2,
+    wrap_angle,
     Event,
     Goal,
     PathSample,
@@ -87,6 +91,50 @@ def synthetic_run(duration: float = 60.0, hz: float = 20.0, title: str = "Synthe
 
 
 # ---------------------------------------------------------------------------
+# synthetic run with simulator ground truth
+# ---------------------------------------------------------------------------
+
+# pose of the map frame in the Gazebo world used by the synthetic truth (rotation + translation)
+GT_MAP_IN_WORLD = (3.0, -2.0, 0.7)
+
+
+def arena_loop(t: float, period: float = 40.0) -> tuple[float, float, float]:
+    """Smooth figure-eight in the map frame: (x, y, yaw)."""
+    a = 2 * math.pi * t / period
+    x, y = 2.5 * math.sin(a) - 1.0, 1.5 * math.sin(2 * a) - 2.0
+    dx, dy = 2.5 * math.cos(a), 3.0 * math.cos(2 * a)
+    return x, y, math.atan2(dy, dx)
+
+
+def gt_run(duration: float = 60.0, hz: float = 20.0, *, diverge_at: float = 20.0, diverge_m: float = 6.0,
+           noise: float = 0.01, seed: int = 7, map_in_world=GT_MAP_IN_WORLD) -> RunData:
+    """The estimate follows ``arena_loop``; the truth (Gazebo world frame, rigid transform of the
+    map frame plus ``noise`` m of jitter) matches it until ``diverge_at`` seconds, then moves
+    ``diverge_m`` metres away within one second (the 'point-symmetric twin') while pose_trusted
+    stays true from t = 1 s to the end."""
+    rng = random.Random(seed)
+    run = RunData(title="Ground truth run", bag_path="/tmp/gt_bag", t0=T0, t1=T0 + duration)
+    for i in range(int(duration * hz) + 1):
+        t = i / hz
+        x, y, yaw = arena_loop(t)
+        speed = 0.6
+        run.path.append(PathSample(T0 + t, x, y, yaw, x, y, speed))
+        run.speed_actual.append((T0 + t, speed))
+        d = diverge_m * min(1.0, max(0.0, (t - diverge_at) / 1.0))
+        truth_map = (x + d * math.cos(math.radians(30)), y + d * math.sin(math.radians(30)), yaw)
+        wx, wy, wyaw = compose_se2(map_in_world, truth_map)
+        run.ground_truth.append((T0 + t, wx + rng.gauss(0, noise), wy + rng.gauss(0, noise), wrap_angle(wyaw)))
+        run.map_odom.append((T0 + t, 0.0, 0.0, 0.0))
+    run.states = [StateChange(T0, "INITIALIZING", "waiting for first odom"), StateChange(T0 + 1.0, "NORMAL", "ok")]
+    run.trusted = [(T0, False), (T0 + 1.0, True)]
+    run.gt_info = {"topic": "/sim/ground_truth", "entity": "sentry_robot", "messages": len(run.ground_truth),
+                   "used": len(run.ground_truth), "unmatched": 0, "names_seen": [], "match": "name"}
+    run.sources = {t: 10 for t in EXPECTED_SOURCES if t in ("/tf", "/localization/state", "/localization/pose_trusted")}
+    apply_ground_truth(run)
+    return run
+
+
+# ---------------------------------------------------------------------------
 # synthetic rosbag2 (needs rosbag2_py/rclpy; callers skip when unavailable)
 # ---------------------------------------------------------------------------
 
@@ -115,7 +163,7 @@ def ros_available() -> bool:
 
 
 def write_synthetic_bag(path: Path, duration: float = 20.0, *, goal_pose: bool = True,
-                        feedback: bool = False) -> dict[str, float]:
+                        feedback: bool = False, ground_truth: str | None = None) -> dict[str, float]:
     """20 s drive along +x at 0.5 m/s in odom; map->odom jumps by 0.5 m at t=10.
 
     ``goal_pose=False`` mimics a real run: the goal only exists as a NavigateToPose
@@ -146,6 +194,8 @@ def write_synthetic_bag(path: Path, duration: float = 20.0, *, goal_pose: bool =
     }
     if feedback:
         types["/navigate_to_pose/_action/feedback"] = "nav2_msgs/action/NavigateToPose_FeedbackMessage"
+    if ground_truth:
+        types["/sim/ground_truth"] = "tf2_msgs/msg/TFMessage"
     writer = rosbag2_py.SequentialWriter()
     writer.open(rosbag2_py.StorageOptions(uri=str(path), storage_id="sqlite3"),
                 rosbag2_py.ConverterOptions("", ""))
@@ -169,9 +219,34 @@ def write_synthetic_bag(path: Path, duration: float = 20.0, *, goal_pose: bool =
         m.transform.rotation.w = 1.0
         return m
 
+    def truth_message(t: float) -> TFMessage:
+        """Gazebo world poses: a static box, the robot (x = 0.5 t in the map frame, seen through
+        GT_MAP_IN_WORLD) and the robot's link at the same x, y. ``ground_truth`` is 'named'
+        (child_frame_id = entity names, other entities around) or 'unnamed' (the Jazzy
+        ros_gz_bridge leaves child_frame_id empty)."""
+        cx, cy, cyaw = GT_MAP_IN_WORLD
+        wx = cx + math.cos(cyaw) * 0.5 * t
+        wy = cy + math.sin(cyaw) * 0.5 * t
+        names = (["other_box", "default/sentry_robot", "sentry_robot_clone", "sentry_robot/base_link"]
+                 if ground_truth == "named" else ["", "", "", ""])
+        poses = [(9.0, 9.0, 0.0), (wx, wy, cyaw), (-5.0 + 0.1 * t, 4.0, 0.0), (wx, wy, cyaw)]
+        if ground_truth == "unnamed":
+            poses = [poses[0], poses[1], poses[3]]
+            names = names[:3]
+        msg = TFMessage()
+        for name, (px, py, pyaw) in zip(names, poses):
+            tr = TransformStamped()
+            tr.child_frame_id = name
+            tr.transform.translation.x, tr.transform.translation.y = px, py
+            tr.transform.rotation.z, tr.transform.rotation.w = math.sin(pyaw / 2), math.cos(pyaw / 2)
+            msg.transforms.append(tr)
+        return msg
+
     steps = int(duration * 10)
     for i in range(steps + 1):
         t = i / 10.0
+        if ground_truth:
+            write("/sim/ground_truth", truth_message(t), t)
         m = TFMessage()
         m.transforms = [tf("map", "odom", 0.0 if t < 10.0 else 0.5), tf("odom", "base_link", 0.5 * t)]
         write("/tf", m, t)

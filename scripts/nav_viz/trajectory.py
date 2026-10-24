@@ -27,8 +27,11 @@ from .charts import (
 )
 from .map_layers import MapLayer
 from .model import (
+    GT_EVENT_KIND,
     RunData,
     event_position,
+    ground_truth_map_path,
+    position_errors,
     state_at,
     stride_sample,
 )
@@ -64,10 +67,15 @@ def _tip_attr(tip: tuple[str, list[tuple[str, str]]], moved: bool) -> str:
 
 
 def build_trajectory(
-    run: RunData, layers: list[MapLayer], max_points: int
+    run: RunData, layers: list[MapLayer], max_points: int,
+    gt_errors: list[tuple[float, float, float]] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     goals_xy = [g for g in run.goals if g.x is not None and g.y is not None]
-    if not run.path and not goals_xy and not layers:
+    gt_full = ground_truth_map_path(run)
+    gt_pts = stride_sample(gt_full, max(2, max_points)) if gt_full else []
+    gt_errors = position_errors(run) if gt_errors is None and gt_full else (gt_errors or [])
+    err_by_t = {t: e for t, e, _ in gt_errors}
+    if not run.path and not goals_xy and not layers and not gt_pts:
         return empty_panel(
             "trajectory", "Trajectory",
             "Needs /tf (odom->base_link, optionally map->odom) or /localization/odometry."), None
@@ -77,7 +85,7 @@ def build_trajectory(
     # events that get a marker on the map
     ev_marks = []
     for ev in run.events:
-        if ev.kind in ("global_reloc", "lio_restart") or (
+        if ev.kind in ("global_reloc", "lio_restart", GT_EVENT_KIND) or (
             ev.kind == "state" and event_style(ev.kind, ev.text)[2].split(" ", 1)[1] in MAP_STATES_ON_MAP
         ):
             pos = event_position(run, ev)
@@ -99,6 +107,9 @@ def build_trajectory(
     for _, (x, y) in ev_marks:
         xs.append(x)
         ys.append(y)
+    for row in gt_pts:
+        xs.append(row[1])
+        ys.append(row[2])
     for layer in layers:
         xs.extend((layer.x_min, layer.x_max))
         ys.extend((layer.y_min, layer.y_max))
@@ -151,6 +162,8 @@ def build_trajectory(
     for k, segs in enumerate(buckets):
         if segs:
             world.append(f'<path class="pth sp{k}" d="{"".join(segs)}"/>')
+    if len(gt_pts) >= 2:  # dashed, drawn over the estimate so a hidden stretch is still visible
+        world.append('<path class="gt-path" d="M' + "L".join(f"{n1(bx(r[1]))} {n1(by(r[2]))}" for r in gt_pts) + '"/>')
     if len(pts) == 1:
         world.append(f'<path class="pth sp{min(SPEED_BUCKETS - 1, 0)}" d="M{n1(bx(pts[0].x))} {n1(by(pts[0].y))}h0.01"/>')
 
@@ -190,6 +203,15 @@ def build_trajectory(
                '<rect class="mk-end" x="-5" y="-5" width="10" height="10"/>', "end")
         table_rows.append(("start", f"{first.t - run.t0:.3f}", fmt_val(first.x, 3), fmt_val(first.y, 3), ""))
         table_rows.append(("end", f"{last.t - run.t0:.3f}", fmt_val(last.x, 3), fmt_val(last.y, 3), ""))
+    if gt_pts:
+        gend = gt_pts[-1]
+        rows = [("t", f"{gend[0] - run.t0:.1f} s"), ("x, y", f"{gend[1]:.2f}, {gend[2]:.2f} m (map frame, aligned)")]
+        if gt_errors:
+            rows.append(("position error of the estimate at the end", f"{gt_errors[-1][1]:.2f} m"))
+        marker("gt_end", gend[1], gend[2], _tip("Ground truth end (sim)", rows),
+               '<path class="mk-gt-end" d="M0 -8L8 0L0 8L-8 0Z"/>', "truth end")
+        table_rows.append(("truth end", f"{gend[0] - run.t0:.3f}", fmt_val(gend[1], 3), fmt_val(gend[2], 3),
+                           f"error at end {gt_errors[-1][1]:.2f} m" if gt_errors else ""))
 
     for ev, (x, y) in ev_marks:
         cls, ic, label = event_style(ev.kind, ev.text)
@@ -224,8 +246,12 @@ def build_trajectory(
         name = st.state if st else ""
         if name not in state_names:
             state_names.append(name)
-        samples.append([round(bx(s.x), 1), round(by(s.y), 1), round(s.t - run.t0, 3),
-                        round(s.speed, 3), round(s.x, 3), round(s.y, 3), state_names.index(name)])
+        row = [round(bx(s.x), 1), round(by(s.y), 1), round(s.t - run.t0, 3),
+               round(s.speed, 3), round(s.x, 3), round(s.y, 3), state_names.index(name)]
+        if err_by_t:
+            err = err_by_t.get(s.t)
+            row.append(None if err is None else round(err, 3))
+        samples.append(row)
 
     # legend
     ramp = "".join(f'<span class="sw sp{k}"></span>' for k in range(SPEED_BUCKETS))
@@ -242,12 +268,16 @@ def build_trajectory(
         seen.setdefault(label, (cls, ic))
     for label, (cls, ic) in seen.items():
         legend.append(f'<li>{chip_svg(cls, ic, 16)}<span>{esc(label)}</span></li>')
+    if len(gt_pts) >= 2:
+        legend.append('<li><svg class="key" width="22" height="12" aria-hidden="true">'
+                      '<line class="gt-path" x1="2" x2="20" y1="6" y2="6"/></svg><span>ground truth (sim)</span></li>')
     if any(len(g.plan) >= 2 for g in goals_xy):
         legend.append('<li><svg class="key" width="22" height="12" aria-hidden="true">'
                       '<line class="plan" x1="2" x2="20" y1="6" y2="6"/></svg><span>first plan after goal</span></li>')
     for layer in layers:
         legend.append(f'<li><span class="note">{esc(layer.description)}</span></li>')
 
+    gt_dot = '<circle id="tdot2" class="hover-dot gt" r="5" visibility="hidden"/>' if len(gt_pts) >= 2 else ""
     svg = (
         f'<svg id="traj" class="traj-svg" viewBox="0 0 {VIEW_W} {n1(view_h)}" role="group" '
         f'aria-labelledby="h-trajectory" data-plot="{MARGIN_L},{MARGIN_T},{n1(plot_w)},{n1(plot_h)}">'
@@ -255,7 +285,7 @@ def build_trajectory(
         f'height="{n1(plot_h)}"/></clipPath></defs>'
         f'<rect class="plot-bg" x="{MARGIN_L}" y="{MARGIN_T}" width="{n1(plot_w)}" height="{n1(plot_h)}"/>'
         f'<g clip-path="url(#tclip)"><g id="tgrid"></g><g id="tworld">{"".join(world)}</g>'
-        f'<g id="tmarks">{"".join(marks)}</g><circle id="tdot" class="hover-dot" r="5" visibility="hidden"/></g>'
+        f'<g id="tmarks">{"".join(marks)}</g>{gt_dot}<circle id="tdot" class="hover-dot" r="5" visibility="hidden"/></g>'
         f'<g id="tlabels"></g>'
         f'<text class="axis-title" x="{VIEW_W - MARGIN_R}" y="{n1(view_h - 3)}" text-anchor="end">x [m]</text>'
         f'<text class="axis-title" x="4" y="{MARGIN_T + 10}">y [m]</text></svg>'
@@ -274,6 +304,12 @@ def build_trajectory(
         table_html(cap, ["time (s)", "x (m)", "y (m)", "speed (m/s)", "state"], path_rows),
         table_html("Markers", ["marker", "time (s)", "x (m)", "y (m)", "detail"], table_rows),
     ]
+    if gt_pts:
+        tables.append(table_html(
+            "Ground truth path (sim, map frame)" + ("" if len(gt_pts) == len(gt_full) else
+                                                    f" (decimated {len(gt_full)} -> {len(gt_pts)} points)"),
+            ["time (s)", "x (m)", "y (m)"],
+            [(f"{r[0] - run.t0:.3f}", fmt_val(r[1], 3), fmt_val(r[2], 3)) for r in gt_pts]))
     note = "Map frame, equal aspect, meters. Wheel to zoom, drag to pan, double-click to fit."
     n_pose = sum(1 for g in goals_xy if g.pos_source == "goal_pose")
     n_plan = sum(1 for g in goals_xy if g.pos_source == "plan")
@@ -286,4 +322,6 @@ def build_trajectory(
            f'<div class="traj-wrap">{svg}{buttons}</div>{table_view("trajectory", tables)}</figure>')
     spec = {"proj": proj, "plot": [MARGIN_L, MARGIN_T, plot_w, plot_h], "samples": samples,
             "states": state_names, "vmax": vmax}
+    if gt_pts:
+        spec["gt"] = [[round(bx(r[1]), 1), round(by(r[2]), 1), round(r[0] - run.t0, 3)] for r in gt_pts]
     return out, spec

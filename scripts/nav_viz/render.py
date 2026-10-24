@@ -9,6 +9,7 @@ writes it with ``textContent``.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from typing import Any, Final
 
@@ -20,6 +21,7 @@ from .charts import (
     RESULT_STYLE,
     band_panel,
     chip_svg,
+    error_panel,
     esc,
     event_style,
     line_panel,
@@ -33,14 +35,18 @@ from .charts import (
 from .map_layers import MapLayer
 from .model import (
     EXPECTED_SOURCES,
+    GT_EVENT_M,
+    GT_WRONG_M,
     RunData,
     distance_travelled,
     goal_counts,
     goal_distance_series,
     goal_end_time,
+    ground_truth_stats,
     largest_map_odom_jump_at,
     map_odom_offsets,
     map_odom_steps,
+    position_errors,
     state_transitions,
     trusted_percent,
 )
@@ -104,7 +110,44 @@ def _tiles(run: RunData) -> str:
               title=(f"Largest step between consecutive map->odom samples: {jump:.3f} m, "
                      f"completed at t = {jump_at[1] - run.t0:.3f} s (bag time {jump_at[1]:.3f})") if jump_at else ""),
     ]
+    tiles += _gt_tiles(run)
     return f'<div class="tiles">{"".join(tiles)}</div>'
+
+
+def _gt_tiles(run: RunData) -> list[str]:
+    """Error tiles; empty unless the bag carried simulator truth."""
+    al = run.gt_alignment
+    if not run.ground_truth or not al:
+        return []
+    if al.get("status") != "ok":
+        why = "alignment refused, see notes"
+        return [_tile("Max position error", None, "m", why), _tile("Final position error", None, "m", why),
+                _tile(f"% of trusted time with error > {GT_WRONG_M:g} m", None, "%", why),
+                _tile("Truth alignment residual", f"{al['residual_m']:.3f}" if al.get("residual_m") is not None else None,
+                      "m RMS", "above the 0.3 m limit" if al.get("residual_m") is not None else "too few samples")]
+    stats = ground_truth_stats(run)
+    pct = stats.trusted_wrong_percent
+    if pct is None:
+        wrong = _tile(f"% of trusted time with error > {GT_WRONG_M:g} m", None, "%",
+                      "needs /localization/pose_trusted" if not run.trusted else "pose never trusted")
+    else:
+        bad = pct > 0
+        wrong = _tile(f"% of trusted time with error > {GT_WRONG_M:g} m", f"{pct:.1f}", "%",
+                      "TRUSTED BUT WRONG" if bad else "none",
+                      badge=chip_svg("st-crit", "degraded", 14) if bad else chip_svg("st-good", "ok", 14),
+                      title="Share of the time with pose_trusted true in which the position estimate was "
+                            f"more than {GT_WRONG_M:g} m from the simulator ground truth (time-weighted)")
+    res = al.get("residual_m")
+    return [
+        _tile("Max position error", f"{stats.max_error:.2f}" if stats.max_error is not None else None, "m",
+              "vs simulator ground truth"),
+        _tile("Final position error", f"{stats.final_error:.2f}" if stats.final_error is not None else None, "m",
+              "vs simulator ground truth"),
+        wrong,
+        _tile("Truth alignment residual", f"{res:.3f}" if res is not None else None, "m RMS",
+              f"world→map, {al.get('method', 'auto')}",
+              title="RMS distance between the aligned truth and the node's own pose in the alignment window"),
+    ]
 
 
 def _goals_row(run: RunData) -> BandRow:
@@ -140,6 +183,34 @@ def _events_table(run: RunData) -> str:
             f'<tbody>{"".join(rows)}</tbody></table></div>')
 
 
+def _gt_footer(run: RunData) -> str:
+    info, al = run.gt_info, run.gt_alignment
+    if not run.ground_truth and not info:
+        return ""
+    items = []
+    if info:
+        match = {"name": "child_frame_id ends with the entity name",
+                 "first": "first transform of each message (the bridge left child_frame_id empty)"}.get(
+            info.get("match", ""), "no match")
+        items.append(f"topic {info.get('topic') or '(none)'}, entity '{info.get('entity', '')}': {match}")
+        items.append(f"{info.get('messages', 0)} messages, {info.get('used', 0)} samples kept, "
+                     f"{info.get('unmatched', 0)} messages without the entity"
+                     + (f"; names seen: {', '.join(info['names_seen'])}" if info.get("names_seen") else ""))
+    if al:
+        if al.get("status") == "ok":
+            items.append(f"world→map ({al.get('method')}): map frame at ({al['x']:.3f}, {al['y']:.3f}) m, "
+                         f"yaw {math.degrees(al['yaw']):.2f} deg in the Gazebo world")
+        else:
+            items.append(f"world→map refused: {al.get('reason', '')}")
+        if al.get("residual_m") is not None:
+            items.append(f"alignment window {al.get('window_s'):g} s, {al.get('samples')} samples over "
+                         f"{al.get('span_s', 0):.1f} s, residual {al['residual_m']:.3f} m RMS "
+                         f"(max {al['max_residual_m']:.3f} m), yaw residual {al['yaw_residual_deg']:.2f} deg")
+    items.append(f"'wrong' means a position error above {GT_WRONG_M:g} m; the TRUSTED BUT WRONG event fires "
+                 f"above {GT_EVENT_M:g} m. Valid only if the node was right in the alignment window.")
+    return "<h2>Simulator ground truth</h2><ul>" + "".join(f"<li>{esc(i)}</li>" for i in items) + "</ul>"
+
+
 def _footer(run: RunData, generated_at: datetime, max_points: int, layers: list[MapLayer]) -> str:
     items = []
     for topic in EXPECTED_SOURCES:
@@ -157,6 +228,7 @@ def _footer(run: RunData, generated_at: datetime, max_points: int, layers: list[
         f'Series are decimated (min-max per time bucket) to at most {max_points} points for plotting; '
         f'metrics are computed from the full data.</p>'
         f'<h2>Data sources</h2><ul>{"".join(items)}</ul>'
+        f'{_gt_footer(run)}'
         f'<h2>Background layers</h2><ul>{layer_txt}</ul>'
         f'<h2>Dropped samples (non-finite or backwards timestamps)</h2><ul>{dropped}</ul>'
         f'<h2>Notes</h2><ul>{notes}</ul></footer>')
@@ -180,7 +252,8 @@ def render_html(
     generated_at = generated_at or datetime.now(timezone.utc)
     axis = TimeAxis(run.t0, run.t1)
 
-    traj_html, traj_spec = build_trajectory(run, layers, max_points)
+    gt_errors = position_errors(run)
+    traj_html, traj_spec = build_trajectory(run, layers, max_points, gt_errors)
 
     cmd_note = f"commanded: {run.cmd_topic}" if run.cmd_topic else ""
     speed_html, speed_spec = line_panel(
@@ -206,6 +279,29 @@ def render_html(
         "goals", "Goals and results", [_goals_row(run)], axis,
         note="Each segment runs from the goal being sent (or accepted) to its result, or to the next goal.",
         empty_why="Needs /navigate_to_pose/_action/status or /goal_pose.")
+    gt_panels: list[str] = []
+    gt_specs: list[Any] = []
+    if run.ground_truth:
+        al = run.gt_alignment or {}
+        refused = al.get("status") != "ok"
+        err_html, err_spec = error_panel(
+            "gterr", "Position error vs ground truth", gt_errors, run.trusted, axis, max_points, wrong_m=GT_WRONG_M,
+            note=("Simulator truth aligned to the map frame (assumes the node was right in the first "
+                  f"{al.get('window_s', 8):g} s). Red shading: pose_trusted is true while the error exceeds "
+                  f"{GT_WRONG_M:g} m."
+                  + ("" if run.trusted else " No /localization/pose_trusted in the bag: no trusted analysis.")),
+            empty_why=(al.get("reason") or "No overlap between the truth and the path.") if refused else
+                      "The truth series does not overlap the estimated path.")
+        gt_panels.append(err_html)
+        gt_specs.append(err_spec)
+        if not refused and gt_errors:
+            gtyaw_html, gtyaw_spec = line_panel(
+                "gtyaw", "Yaw error vs ground truth", "deg",
+                [{"name": "yaw error", "slot": 2, "segments": [[(t, y) for t, _, y in gt_errors]]}],
+                axis, max_points, digits=2,
+                note="Absolute heading difference between the estimate and the aligned truth (0..180 deg).")
+            gt_panels.append(gtyaw_html)
+            gt_specs.append(gtyaw_spec)
     offsets = map_odom_offsets(run.map_odom)
     corr_html, corr_spec = line_panel(
         "mapodom", "map→odom correction", "m",
@@ -229,7 +325,7 @@ def render_html(
              "to the goal position (/goal_pose, else the planned goal). One line per goal interval.",
         empty_why="Needs /navigate_to_pose/_action/feedback, or a goal position (/goal_pose or a /plan after the goal).")
 
-    specs = [s for s in (speed_spec, yaw_spec, state_spec, corr_spec, reg_spec, goals_spec, goal_spec) if s]
+    specs = [s for s in (speed_spec, yaw_spec, state_spec, *gt_specs, corr_spec, reg_spec, goals_spec, goal_spec) if s]
     data = {
         "tl": {"span": axis.span, "x0": X0, "x1": X1, "vbw": W, "panels": specs} if specs else None,
         "traj": traj_spec,
@@ -245,7 +341,7 @@ def render_html(
 <section id="sec-trajectory" aria-labelledby="h-traj"><h2 id="h-traj">Trajectory</h2>{traj_html}</section>
 <section id="sec-timelines" aria-labelledby="h-tl"><h2 id="h-tl">Timelines</h2>
 <p class="note">One shared time axis; hover any panel to link the crosshair across all panels and the trajectory.</p>
-{speed_html}{yaw_html}{state_html}{corr_html}{reg_html}{goals_html}{goal_html}
+{speed_html}{yaw_html}{state_html}{''.join(gt_panels)}{corr_html}{reg_html}{goals_html}{goal_html}
 <div class="axis-sticky">{axis.axis_svg()}</div></section>
 <section id="sec-events" aria-labelledby="h-ev"><h2 id="h-ev">Events</h2>{_events_table(run)}</section>
 </main>

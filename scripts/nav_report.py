@@ -3,8 +3,10 @@
 
     python3 scripts/nav_report.py BAG_DIR [-o report.html] [--map maps/x.yaml]
         [--prior-pcd file.pcd] [--json-out run.json] [--from-json run.json]
+        [--gt-align-window S] [--gt-origin X Y YAW] [--gt-entity NAME] [--no-gt]
 
-Record the bag with scripts/nav_record.sh. ``--from-json`` skips ROS entirely
+Record the bag with scripts/nav_record.sh (``--ground-truth`` adds the Gazebo pose of
+the robot; the report then shows the estimate's error against it). ``--from-json`` skips ROS entirely
 (re-render a saved run, or render data produced by a simulator). Exit codes:
 0 ok, 2 bad or missing bag / input.
 """
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
@@ -25,7 +28,13 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from nav_viz import __version__  # noqa: E402
 from nav_viz.map_layers import MapLayer, MapLayerError, load_occupancy_map, load_pcd_density  # noqa: E402
-from nav_viz.model import RunData, summarize  # noqa: E402
+from nav_viz.model import (  # noqa: E402
+    GT_ALIGN_WINDOW,
+    GT_DEFAULT_ENTITY,
+    RunData,
+    apply_ground_truth,
+    summarize,
+)
 from nav_viz.render import DEFAULT_MAX_POINTS, render_html  # noqa: E402
 
 
@@ -41,6 +50,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--title", help="report title (default: bag directory name)")
     parser.add_argument("--max-plot-points", type=int, default=DEFAULT_MAX_POINTS,
                         help=f"max points per plotted series (default {DEFAULT_MAX_POINTS})")
+    gt = parser.add_argument_group(
+        "simulator ground truth",
+        "Only used when the bag has the truth topic recorded by nav_record.sh --ground-truth. "
+        "The truth is in the Gazebo world frame and is aligned to the map frame automatically.")
+    gt.add_argument("--gt-align-window", type=float, metavar="S", default=None,
+                    help=f"seconds from the first usable sample used to align world->map (default {GT_ALIGN_WINDOW:g}); "
+                         "assumes the node's pose is correct in that window")
+    gt.add_argument("--gt-origin", nargs=3, type=float, metavar=("X", "Y", "YAW"), default=None,
+                    help="explicit world->map: pose of the map frame in the Gazebo world (x m, y m, yaw rad), "
+                         "e.g. the spawn pose when map = start pose; skips the automatic alignment")
+    gt.add_argument("--gt-entity", metavar="NAME", default=GT_DEFAULT_ENTITY,
+                    help=f"Gazebo entity name of the robot in the truth topic (default {GT_DEFAULT_ENTITY})")
+    gt.add_argument("--no-gt", action="store_true", help="ignore a recorded ground truth")
     parser.add_argument("--version", action="version", version=f"nav_report {__version__}")
     return parser
 
@@ -79,6 +101,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.max_plot_points < 16:
         return fail("--max-plot-points must be at least 16")
+    if args.gt_align_window is not None and not (math.isfinite(args.gt_align_window) and args.gt_align_window > 0):
+        return fail("--gt-align-window must be a positive number of seconds")
+    if args.gt_origin is not None and not all(math.isfinite(v) for v in args.gt_origin):
+        return fail("--gt-origin X Y YAW must be finite numbers")
+    gt_window = args.gt_align_window if args.gt_align_window is not None else GT_ALIGN_WINDOW
+    gt_origin = tuple(args.gt_origin) if args.gt_origin is not None else None
 
     if args.from_json:
         if args.bag:
@@ -88,6 +116,11 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
             return fail(f"cannot read run json {args.from_json}: {error}")
         name = Path(args.from_json).stem
+        if args.no_gt:  # drops the series and every note/event derived from it
+            run.ground_truth, run.gt_info = [], {}
+            apply_ground_truth(run)
+        elif run.ground_truth and (args.gt_align_window is not None or gt_origin or run.gt_alignment is None):
+            apply_ground_truth(run, gt_window, gt_origin)  # type: ignore[arg-type]
     else:
         if not args.bag:
             return fail("BAG_DIR is required (or use --from-json)")
@@ -96,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
         from nav_viz.extract import ExtractError, extract_run  # lazy: needs ROS 2
 
         try:
-            run = extract_run(args.bag)
+            run = extract_run(args.bag, gt_entity=args.gt_entity, gt_window=gt_window,
+                              gt_origin=gt_origin, use_gt=not args.no_gt)  # type: ignore[arg-type]
         except ExtractError as error:
             return fail(str(error))
         name = Path(args.bag.rstrip("/")).name or "bag"

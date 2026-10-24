@@ -10,6 +10,25 @@
   - 方向：在 `publishTransform` 里发布前先检查本周期的 `odom->base` 是否是重启特征，或者让输出在同一次轮询里先判断再发布。需要改的是节点的发布路径，不是状态机。
   - 触发条件：导航侧或可视化报告被这个瞬移误导时再做。
 
+## 2026-10-24 导航可视化：仿真真值叠加（可选），看出“信任了但是错”
+
+### 起因
+- 仿真里定位曾经锁定到场地的点对称位姿（偏了 6.4 m），`pose_trusted` 仍是 true。报告只画节点自己的估计，这个误差看不出来。仿真器知道真实位姿，可以录下来对比。
+
+### 改动
+- `scripts/nav_record.sh --ground-truth [ENTITY] [--gt-world NAME]`（默认实体 `sentry_robot`、世界 `default`）：录制期间额外起 `ros2 run ros_gz_bridge parameter_bridge /world/<world>/dynamic_pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V --ros-args -r <话题>:=/sim/ground_truth`，把 `/sim/ground_truth` 和标准话题一起录。桥在独立会话里，用 trap 在正常结束、`-d` 到时、Ctrl-C、`ros2 bag record` 失败、TERM/HUP 时停掉；桥启动即退出则直接报错，不录一个没有真值的 bag。实体名/世界名只允许字母数字等安全字符。
+- `scripts/nav_viz`：`RunData` 多了可选的 `ground_truth`（Gazebo world 系 t,x,y,yaw）、`gt_info`、`gt_alignment`，JSON 往返带着它们。`extract.py` 识别 `/sim/ground_truth`（或桥的原名）；实体按 `child_frame_id` 以实体名结尾匹配，能容忍消息里有多个实体。
+- **实测发现**：本机的 `ros_gz_bridge`（Jazzy 1.0.22）把 `Pose_V` 转成 `TFMessage` 时 `child_frame_id` 是空串，实体名没有保留（在隔离的 ROS 域和 Gazebo 分区里用 `gz topic -p` 发 `Pose_V` 验证，没有起仿真器）。所以全空时前 12 个 transform 都当候选，用对齐残差挑最像节点路径的那个，并把选择写进备注和页脚。
+- world→map 自动对齐：从第一个可用样本起 `--gt-align-window` 秒（默认 8），只用状态不是 SUSPECT/LOST/INITIALIZING 的样本，2D Umeyama（范围太小时用偏航圆周平均）求刚体变换，去一轮离群点后按全部样本算 RMS 残差。样本少于 20 个或残差 > 0.3 m 时拒绝画真值（备注、页脚写原因，误差卡片显示 “—”）。`--gt-origin X Y YAW` 手工给出 world→map，`--no-gt` 忽略真值，`--gt-entity` 指定实体名。
+- 报告：轨迹上橙色虚线 “ground truth (sim)” 和 “truth end” 终点；时间线新增 “Position error vs ground truth”（0.3/0.5 m 参考线、`pose_trusted` 带、TRUSTED BUT WRONG 红色底纹加图标文字）和单独的 “Yaw error vs ground truth”；卡片 Max/Final position error、`% of trusted time with error > 0.5 m`、对齐残差；事件表在 `pose_trusted=true` 时误差首次超过 1 m 加一行 TRUSTED BUT WRONG（图标 + 文字）；悬停十字线与其它图联动，每个图有表格视图。
+- `summary.json` 新增 `max_position_error_m`、`final_position_error_m`、`trusted_wrong_percent`、`gt_alignment_residual_m`、`gt_status`（没有真值时为 `null` / `none`）。
+- 没有真值话题时一切照旧：真实仿真 bag 重新渲染，页面除内联 CSS/JS 外与改动前逐字节相同，`summary.json` 旧字段不变。
+- 文档：`docs/deployment/nav_visualization.md` 新增 “仿真真值叠加” 一节（怎么录、各面板含义、对齐假设和失败行为、仿真里待验证的清单）。
+
+### 验证
+- 新增 `scripts/tests/test_nav_viz_groundtruth.py`（26 个）和 `test_nav_record.py` 里的 14 个：合成真值（前 20 s 一致，之后偏 6 m 且 `pose_trusted` 一直 true）的卡片数值、TRUSTED BUT WRONG 事件、误差面板；对齐恢复已知旋转 + 平移（带噪声）、窗口不一致/样本太少时拒绝、手工 origin；多实体 TFMessage 里挑对实体（有名字和全空两种）；JSON 往返和 CLI 选项；`nav_record.sh` 用假 `ros2` 检查桥的参数、录制话题、trap 在正常退出/Ctrl-C/`-d` 到时/录制失败时都停掉桥、引号和非法名字。
+- **没有在真实仿真里验证**：桥在真实 Gazebo 里的实体顺序、`SceneBroadcaster` 的发布频率、真实运行的对齐残差，都按文档约定写，清单见上面文档的“实仿验证清单”。仓库里只有 `rmul_2027.sdf`（世界名 `default`）和 pb_rm_simulation 的几个世界加载了 `SceneBroadcaster`，`rmuc_2027.sdf`、`empty_livox.sdf` 没有，那里没有这个话题（未改 `common/`）。
+
 ## 2026-10-24 重定位：LOST 先用最后可信位姿做限制搜索，歧义比值 1.1 → 1.5
 
 ### 起因

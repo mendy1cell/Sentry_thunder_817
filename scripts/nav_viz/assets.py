@@ -125,6 +125,13 @@ text.onfill{fill:var(--on);stroke:none}
 .goal-num{font-size:11px;font-weight:600}
 .badge-bg{fill:var(--surface);stroke:var(--ink);stroke-width:1}
 .hover-dot{fill:var(--ink);stroke:var(--surface);stroke-width:2;pointer-events:none}
+.hover-dot.gt{fill:var(--s2)}
+.gt-path{fill:none;stroke:var(--s2);stroke-width:2.2;stroke-dasharray:7 4;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.mk-gt-end{fill:var(--s2);stroke:var(--surface);stroke-width:2}
+.ref{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 3;fill:none}
+.wrong-bg{fill:var(--st-crit);opacity:.16}
+.key-bg{opacity:.4}
+.dlabel.strong{font-weight:600;fill:var(--ink)}
 .zoom-btns{position:absolute;right:14px;top:14px;display:flex;gap:4px}
 .cbar{gap:8px}
 .cb-ramp{display:inline-flex;gap:2px}
@@ -271,6 +278,11 @@ function panelRows(p, t) {
         rows.push({k: s.name, v: '—'}); node.setAttribute('visibility', 'hidden');
       }
     });
+    (p.bands || []).forEach(function (b) {
+      var hit = null;
+      b.segs.forEach(function (sg) { if (t >= sg[0] && t <= sg[1] && !hit) hit = sg; });
+      rows.push({k: b.label, v: hit ? hit[2] : '—'});
+    });
     return {rows: rows, text: text.join(' · ') + (text.length && p.unit ? ' ' + p.unit : '')};
   }
   if (p.kind === 'marks') {
@@ -305,6 +317,7 @@ function clearCursor() {
   });
   hideTip();
   var d = document.getElementById('tdot'); if (d) d.setAttribute('visibility', 'hidden');
+  var d2 = document.getElementById('tdot2'); if (d2) d2.setAttribute('visibility', 'hidden');
 }
 function setCursor(t, source, cx, cy) {
   t = Math.max(0, Math.min(TL.span, t)); cursorT = t;
@@ -344,9 +357,21 @@ panels.forEach(function (p) {
 /* ---------- trajectory ---------- */
 var T = D.traj, view = {k: 1, tx: 0, ty: 0};
 var tsvg = document.getElementById('traj');
-var tworld, tmarks = [], tgrid, tlabels, tdot, P, VB;
+var tworld, tmarks = [], tgrid, tlabels, tdot, tdot2, P, VB;
+function gtDotAt(t) {
+  if (!tdot2) return;
+  var g = T.gt || [], lo = 0, hi = g.length - 1;
+  if (hi < 1) { tdot2.setAttribute('visibility', 'hidden'); return; }
+  while (hi - lo > 1) { var m = (lo + hi) >> 1; if (g[m][2] < t) lo = m; else hi = m; }
+  var i = Math.abs(g[lo][2] - t) <= Math.abs(g[hi][2] - t) ? lo : hi;
+  if (Math.abs(g[i][2] - t) > Math.max(5, TL ? TL.span * 0.05 : 5)) { tdot2.setAttribute('visibility', 'hidden'); return; }
+  tdot2.setAttribute('cx', g[i][0] * view.k + view.tx);
+  tdot2.setAttribute('cy', g[i][1] * view.k + view.ty);
+  tdot2.setAttribute('visibility', 'visible');
+}
 function trajAt(t) {
   if (!T || !tdot || !T.samples.length) return;
+  gtDotAt(t);
   var s = T.samples, lo = 0, hi = s.length - 1;
   while (hi - lo > 1) { var m = (lo + hi) >> 1; if (s[m][2] < t) lo = m; else hi = m; }
   var i = Math.abs(s[lo][2] - t) <= Math.abs(s[hi][2] - t) ? lo : hi;
@@ -358,6 +383,7 @@ function trajAt(t) {
 if (T && tsvg) {
   tworld = document.getElementById('tworld'); tgrid = document.getElementById('tgrid');
   tlabels = document.getElementById('tlabels'); tdot = document.getElementById('tdot');
+  tdot2 = document.getElementById('tdot2');
   tmarks = [].slice.call(tsvg.querySelectorAll('#tmarks .mk'));
   P = T.plot; VB = tsvg.viewBox.baseVal;
   var mkSvg = function (tag, attrs, text) {
@@ -399,7 +425,8 @@ if (T && tsvg) {
       m.setAttribute('transform', 'translate(' + (+m.dataset.bx * k + view.tx + +m.dataset.ox) + ' ' + (+m.dataset.by * k + view.ty + +m.dataset.oy) + ')');
     });
     drawAxes();
-    if (cursorT !== null) trajAt(cursorT); else tdot.setAttribute('visibility', 'hidden');
+    if (cursorT !== null) trajAt(cursorT);
+    else { tdot.setAttribute('visibility', 'hidden'); if (tdot2) tdot2.setAttribute('visibility', 'hidden'); }
   };
   var toView = function (e) {
     var r = tsvg.getBoundingClientRect();
@@ -429,17 +456,22 @@ if (T && tsvg) {
     var bx = (p[0] - view.tx) / view.k, by = (p[1] - view.ty) / view.k, best = -1, bd = 1e30;
     T.samples.forEach(function (s, i) { var d = (s[0] - bx) * (s[0] - bx) + (s[1] - by) * (s[1] - by); if (d < bd) { bd = d; best = i; } });
     if (best < 0 || Math.sqrt(bd) * view.k > 40 || p[0] < P[0] || p[0] > P[0] + P[2] || p[1] < P[1] || p[1] > P[1] + P[3]) {
-      hideTip(); tdot.setAttribute('visibility', 'hidden'); return;
+      hideTip(); tdot.setAttribute('visibility', 'hidden'); if (tdot2) tdot2.setAttribute('visibility', 'hidden'); return;
     }
     var s = T.samples[best];
     tdot.setAttribute('cx', s[0] * view.k + view.tx); tdot.setAttribute('cy', s[1] * view.k + view.ty);
     tdot.setAttribute('visibility', 'visible');
+    gtDotAt(s[2]);
     if (TL) setCursor(s[2], 'traj', e.clientX, e.clientY);
-    showTip('t = ' + fmt(s[2], 2) + ' s', [
+    var trows = [
       {k: 'speed (m/s)', v: fmt(s[3], 3)}, {k: 'x, y (m)', v: fmt(s[4], 2) + ', ' + fmt(s[5], 2)},
-      {k: 'state', v: T.states[s[6]] || '—'}], e.clientX, e.clientY);
+      {k: 'state', v: T.states[s[6]] || '—'}];
+    if (s[7] !== null && s[7] !== undefined) trows.push({k: 'error vs truth (m)', v: fmt(s[7], 2)});
+    showTip('t = ' + fmt(s[2], 2) + ' s', trows, e.clientX, e.clientY);
   });
-  tsvg.addEventListener('pointerleave', function () { if (!drag) { hideTip(); tdot.setAttribute('visibility', 'hidden'); } });
+  tsvg.addEventListener('pointerleave', function () {
+    if (!drag) { hideTip(); tdot.setAttribute('visibility', 'hidden'); if (tdot2) tdot2.setAttribute('visibility', 'hidden'); }
+  });
   [].forEach.call(document.querySelectorAll('.zoom-btns button'), function (b) {
     b.addEventListener('click', function () {
       var c = [P[0] + P[2] / 2, P[1] + P[3] / 2], a = b.getAttribute('data-zoom');

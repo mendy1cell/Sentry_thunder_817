@@ -8,11 +8,18 @@ Bag opening is delegated to ``scripts/verification/nav_bag_reader.open_reader``
 from __future__ import annotations
 
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Final
 
 from .model import (
+    GT_DEFAULT_ENTITY,
+    GT_MAX_CANDIDATES,
+    GT_MIN_DT,
+    GT_NAMES_SEEN_MAX,
+    GT_TOPIC,
+    GT_ALIGN_WINDOW,
     CMD_TOPICS,
     EXPECTED_SOURCES,
     PLAN_MAX_POINTS,
@@ -21,6 +28,7 @@ from .model import (
     RunData,
     assemble_run,
     parse_state_text,
+    pick_entity_transform,
     quat_yaw,
     stride_sample,
 )
@@ -35,6 +43,8 @@ DECODED_TOPICS: Final = frozenset({
     "/navigate_to_pose/_action/status", "/navigate_to_pose/_action/feedback", "/rosout", *CMD_TOPICS,
 })
 FEEDBACK_TOPIC: Final = "/navigate_to_pose/_action/feedback"
+GT_BRIDGED_RE: Final = re.compile(r"^/world/[^/]+/dynamic_pose/info$")  # the bridge's own topic name
+GT_TYPE: Final = "tf2_msgs/msg/TFMessage"
 
 
 class ExtractError(Exception):
@@ -58,8 +68,31 @@ def _uuid_hex(goal_id: Any) -> str:
     return "".join(f"{int(b):02x}" for b in goal_id.uuid)
 
 
-def extract_run(bag_path: str, title: str | None = None) -> RunData:
-    """Read the whole bag once and assemble a RunData."""
+def ground_truth_topic(topic_types: dict[str, str]) -> str | None:
+    """The recorded simulator-truth topic: /sim/ground_truth, else a bridged
+    /world/<w>/dynamic_pose/info, in both cases only when it is a TFMessage."""
+    candidates = sorted(
+        (name for name, type_name in topic_types.items()
+         if type_name == GT_TYPE and (name == GT_TOPIC or GT_BRIDGED_RE.match(name))),
+        key=lambda name: (name != GT_TOPIC, name))
+    return candidates[0] if candidates else None
+
+
+def extract_run(
+    bag_path: str,
+    title: str | None = None,
+    *,
+    gt_entity: str = GT_DEFAULT_ENTITY,
+    gt_window: float = GT_ALIGN_WINDOW,
+    gt_origin: tuple[float, float, float] | None = None,
+    use_gt: bool = True,
+) -> RunData:
+    """Read the whole bag once and assemble a RunData.
+
+    A recorded simulator-truth topic (see nav_record.sh --ground-truth) is decoded unless
+    ``use_gt`` is false; ``gt_entity`` names the robot in the Gazebo world, ``gt_window`` /
+    ``gt_origin`` control the world->map alignment (see model.apply_ground_truth).
+    """
     tools = _bag_tools()
     from rclpy.serialization import deserialize_message  # noqa: PLC0415
 
@@ -67,9 +100,15 @@ def extract_run(bag_path: str, title: str | None = None) -> RunData:
         reader, topic_types = tools.open_reader(bag_path)
     except tools.BagOpenError as error:
         raise ExtractError(error.detail) from error
-    classes = tools.topic_classes(topic_types, DECODED_TOPICS)
+    gt_topic = ground_truth_topic(topic_types) if use_gt else None
+    classes = tools.topic_classes(topic_types, DECODED_TOPICS | ({gt_topic} if gt_topic else set()))
+    if gt_topic and gt_topic not in classes:
+        gt_topic = None
 
-    raw = RawRun(bag_path=str(bag_path))
+    raw = RawRun(bag_path=str(bag_path), gt_window=gt_window, gt_origin=gt_origin)
+    gt = {"topic": gt_topic, "entity": gt_entity, "messages": 0, "used": 0, "unmatched": 0,
+          "names_seen": [], "match": ""}
+    last_gt_t = -math.inf
     counts: dict[str, int] = {}
     last_state = last_trusted = None
     seen_status: set[tuple[str, int]] = set()
@@ -90,7 +129,27 @@ def extract_run(bag_path: str, title: str | None = None) -> RunData:
             msg = deserialize_message(data, cls)
             type_name = topic_types.get(topic, "")
 
-            if topic in ("/tf", "/tf_static"):
+            if topic == gt_topic:
+                gt["messages"] += 1
+                names = [tr.child_frame_id for tr in msg.transforms]
+                for name in names:
+                    if name and name not in gt["names_seen"] and len(gt["names_seen"]) < GT_NAMES_SEEN_MAX:
+                        gt["names_seen"].append(name)
+                picked = pick_entity_transform(names, gt_entity)
+                if picked is None:
+                    gt["unmatched"] += 1
+                elif t - last_gt_t >= GT_MIN_DT:
+                    last_gt_t = t
+                    gt["match"] = gt["match"] or ("first" if picked[1] == "first" else "name")
+                    if picked[1] == "first":  # no names: keep several indices, assemble_run picks by fit
+                        for k, tr in enumerate(msg.transforms[:GT_MAX_CANDIDATES]):
+                            q, p = tr.transform.rotation, tr.transform.translation
+                            raw.gt_candidates.setdefault(k, []).append((t, p.x, p.y, quat_yaw(q.x, q.y, q.z, q.w)))
+                    q = msg.transforms[picked[0]].transform.rotation
+                    p = msg.transforms[picked[0]].transform.translation
+                    raw.ground_truth.append((t, p.x, p.y, quat_yaw(q.x, q.y, q.z, q.w)))
+                    gt["used"] += 1
+            elif topic in ("/tf", "/tf_static"):
                 static = topic == "/tf_static"
                 for tr in msg.transforms:
                     parent = tr.header.frame_id.lstrip("/")
@@ -160,4 +219,14 @@ def extract_run(bag_path: str, title: str | None = None) -> RunData:
         raise ExtractError(f"cannot read bag {bag_path}: {error}") from error
 
     raw.counts = {topic: counts.get(topic, 0) for topic in EXPECTED_SOURCES}
+    if gt_topic:
+        if gt["messages"] == 0:
+            gt["problem"] = (f"{gt_topic} is in the bag but has no messages (is the Gazebo SceneBroadcaster "
+                             "running and the bridge world name right?). Nothing to draw.")
+        elif gt["used"] == 0:
+            seen = ", ".join(gt["names_seen"]) or "none"
+            gt["problem"] = (f"{gt_topic} had {gt['messages']} messages but none with a child_frame_id "
+                             f"ending in '{gt_entity}' (names seen: {seen}). Check --ground-truth ENTITY. "
+                             "Nothing to draw.")
+        raw.gt_info = gt
     return assemble_run(raw, title or Path(bag_path).name)

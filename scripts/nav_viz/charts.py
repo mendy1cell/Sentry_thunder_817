@@ -8,6 +8,7 @@ light and dark themes. All text that can originate in a bag goes through
 
 from __future__ import annotations
 
+import bisect
 import html
 import math
 from typing import Any, Callable, Final, NamedTuple, Sequence
@@ -48,6 +49,7 @@ EVENT_STYLE: Final = {
     "seed": ("st-neutral", "seed", "SEED"),
     "goal": ("st-neutral", "flag", "GOAL"),
     "initialpose": ("st-neutral", "reloc", "INITIAL POSE"),
+    "trusted_wrong": ("st-crit", "degraded", "TRUSTED BUT WRONG"),
 }
 
 # Icon strokes in a [-1, 1] box; scaled by the radius, drawn with non-scaling stroke.
@@ -426,6 +428,160 @@ def marks_panel(
                 f'{table_view(pid, tables)}</figure>')
     spec = {"id": pid, "kind": "marks", "unit": unit,
             "y": {"lo": ylo, "hi": yhi, "top": top, "ph": ph, "log": True}, "pts": pts}
+    return html_out, spec
+
+
+# ---------------------------------------------------------------------------
+# error vs simulator ground truth
+# ---------------------------------------------------------------------------
+
+ERR_REFS: Final = (0.3, 0.5)  # metres: reference lines (0.5 = the "wrong" threshold of the tile)
+STRIP_H: Final = 16
+STRIP_GAP: Final = 8
+
+
+def wrong_spans(
+    errors: Sequence[tuple[float, float, float]],
+    trusted: Sequence[tuple[float, bool]],
+    threshold: float,
+    t_end: float,
+) -> list[tuple[float, float]]:
+    """Time ranges where pose_trusted is true while the position error exceeds ``threshold``."""
+    if not errors or not trusted:
+        return []
+    times = [r[0] for r in trusted]
+    spans: list[list[float]] = []
+    for i, (t, err, _yaw) in enumerate(errors):
+        j = bisect.bisect_right(times, t) - 1
+        bad = err > threshold and j >= 0 and trusted[j][1]
+        end = errors[i + 1][0] if i + 1 < len(errors) else min(t_end, t + 0.1)
+        if not bad:
+            continue
+        if spans and t - spans[-1][1] <= 0.5:  # bridge sampling gaps up to the interpolation limit
+            spans[-1][1] = max(end, spans[-1][1])
+        else:
+            spans.append([t, max(end, t)])
+    return [(a, b) for a, b in spans]
+
+
+def error_panel(
+    pid: str,
+    title: str,
+    errors: Sequence[tuple[float, float, float]],
+    trusted: Sequence[tuple[float, bool]],
+    axis: TimeAxis,
+    max_points: int,
+    *,
+    wrong_m: float,
+    note: str = "",
+    empty_why: str = "",
+) -> tuple[str, dict[str, Any] | None]:
+    """Position error (m) of the estimate vs simulator truth. One series, no dual axis.
+
+    Drawn on top of the plot: 0.3 m / 0.5 m reference lines and red shading wherever
+    pose_trusted is true while the error exceeds ``wrong_m`` ("trusted but wrong", labelled
+    with an icon and words). Below it a pose_trusted strip (icon + text per segment).
+    """
+    if not errors:
+        return empty_panel(pid, title, empty_why), None
+    pts = [(t, e) for t, e, _ in errors]
+    dec = decimate_minmax(pts, max_points)
+    ymax = max(max(e for _, e in pts), ERR_REFS[-1] * 1.2)
+    ylo, yhi, yticks = nice_range(0.0, ymax)
+    top, ph = PAD_T, PLOT_H
+    bottom = top + ph
+    strip_top = bottom + STRIP_GAP
+    height = (strip_top + STRIP_H + PAD_B) if trusted else (bottom + PAD_B)
+
+    def ypx(v: float) -> float:
+        return top + (1 - (v - ylo) / (yhi - ylo)) * ph
+
+    spans = wrong_spans(errors, trusted, wrong_m, axis.t1)
+    parts = [f'<svg class="plot" viewBox="0 0 {W} {height}" data-panel="{esc(pid)}" '
+             f'role="img" aria-labelledby="h-{esc(pid)}" tabindex="0">', axis.grid(top, bottom)]
+    for a, b in spans:
+        x0, x1 = axis.x(a), axis.x(b)
+        parts.append(f'<rect class="wrong-bg" x="{n1(x0)}" y="{top}" width="{n1(max(x1 - x0, 2.0))}" height="{ph}"/>')
+    for tv in yticks:
+        y = n1(ypx(tv))
+        parts.append(f'<line class="grid" x1="{X0}" x2="{X1}" y1="{y}" y2="{y}"/>'
+                     f'<text class="tick" x="{X0 - 8}" y="{n1(ypx(tv) + 4)}" text-anchor="end">{esc(fmt_tick(tv))}</text>')
+    parts.append(f'<line class="axis" x1="{X0}" x2="{X1}" y1="{bottom}" y2="{bottom}"/>')
+    ref_y = [ypx(v) for v in ERR_REFS if v < yhi]
+    for y in ref_y:
+        parts.append(f'<line class="ref" x1="{X0}" x2="{X1}" y1="{n1(y)}" y2="{n1(y)}"/>')
+    shown = [v for v in ERR_REFS if v < yhi]
+    if len(shown) == 2 and abs(ypx(shown[0]) - ypx(shown[1])) < 13:  # labels would collide: one joint label
+        parts.append(f'<text class="dlabel" x="{X1 + 6}" y="{n1((ypx(shown[0]) + ypx(shown[1])) / 2 + 4)}">'
+                     f'{ERR_REFS[0]:g} / {ERR_REFS[1]:g} m</text>')
+    else:
+        for v in shown:
+            parts.append(f'<text class="dlabel" x="{X1 + 6}" y="{n1(ypx(v) + 4)}">{v:g} m</text>')
+    if spans:
+        sx = axis.x(spans[0][0])
+        parts.append(icon("degraded", sx + 10, top + 11, 5).replace("onfill", "ink"))
+        if X1 - sx >= 150:  # the words fit to the right of the first span, else to its left, else icon only
+            parts.append(f'<text class="dlabel strong" x="{n1(sx + 20)}" y="{n1(top + 15)}">TRUSTED BUT WRONG</text>')
+        elif sx - X0 >= 150:
+            parts.append(f'<text class="dlabel strong" text-anchor="end" x="{n1(sx - 4)}" y="{n1(top + 15)}">TRUSTED BUT WRONG</text>')
+    parts.append(f'<path class="ln s2" d="M{"L".join(f"{n1(axis.x(t))} {n1(ypx(v))}" for t, v in dec)}'
+                 f'{"h0.01" if len(dec) == 1 else ""}"/>')
+    last = dec[-1]
+    parts.append(f'<circle class="dot s2" cx="{n1(axis.x(last[0]))}" cy="{n1(ypx(last[1]))}" r="4"/>')
+
+    band_spec = []
+    tables = []
+    chips: dict[str, tuple[str, str]] = {}
+    if trusted:
+        segs = [(a, b, "TRUSTED" if v else "NOT TRUSTED") for a, b, v in band_segments(list(trusted), axis.t1)]
+        parts.append(f'<text class="tick" x="{X0 - 8}" y="{n1(strip_top + STRIP_H / 2 + 4)}" text-anchor="end">trusted</text>')
+        for a, b, name in segs:
+            style, ic = ("st-good", "ok") if name == "TRUSTED" else ("st-crit", "lost")
+            chips.setdefault(name, (style, ic))
+            x0, x1 = axis.x(a), axis.x(b)
+            w = max(x1 - x0, 2.0)
+            g = [f'<g class="{style}"><rect class="fillsh seg" x="{n1(x0)}" y="{strip_top}" width="{n1(w)}" '
+                 f'height="{STRIP_H}" rx="2"/>']
+            if w >= 20:
+                g.append(icon(ic, x0 + 10, strip_top + STRIP_H / 2, 5))
+            if w >= 22 + 6.6 * len(name) + 6:
+                g.append(f'<text class="seg-text onfill" x="{n1(x0 + 20)}" y="{n1(strip_top + STRIP_H / 2 + 4)}">{esc(name)}</text>')
+            g.append("</g>")
+            parts.append("".join(g))
+        band_spec = [{"label": "pose_trusted", "detail": "", "segs": [
+            [round(a - axis.t0, 3), round(b - axis.t0, 3), name, ""] for a, b, name in segs]}]
+    parts.append(f'<line class="xh" y1="{top}" y2="{height - PAD_B}" x1="0" x2="0" visibility="hidden"/></svg>')
+
+    tl = [t for t, _ in trusted]
+    rows = []
+    for t, v in dec:
+        j = bisect.bisect_right(tl, t) - 1
+        rows.append((_rel(t, axis.t0), fmt_val(v, 4), "—" if j < 0 else ("yes" if trusted[j][1] else "no")))
+    cap = f"{title}" + ("" if len(dec) == len(pts) else f" (decimated {len(pts)} -> {len(dec)} points)")
+    tables.append(table_html(cap, ["time (s)", "position error (m)", "pose_trusted"], rows))
+    if spans:
+        tables.append(table_html(f"{title} - trusted but error > {wrong_m:g} m", ["start (s)", "end (s)"],
+                                 [(_rel(a, axis.t0), _rel(b, axis.t0)) for a, b in spans]))
+
+    legend = [f'<li><svg class="key" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true">{line_key(2)}</svg>'
+              '<span>position error</span></li>',
+              '<li><svg class="key" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true">'
+              '<line class="ref" x1="2" x2="20" y1="6" y2="6"/></svg>'
+              f'<span>{ERR_REFS[0]:g} m and {ERR_REFS[1]:g} m reference</span></li>']
+    if spans or trusted:
+        legend.append(f'<li><svg class="key" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true">'
+                      '<rect class="wrong-bg key-bg" x="1" y="0" width="20" height="12"/></svg>'
+                      f'{chip_svg("st-crit", "degraded", 14)}<span>trusted but error &gt; {wrong_m:g} m</span></li>')
+    legend += [f'<li>{chip_svg(st, ic, 14)}<span>{esc(name)}</span></li>' for name, (st, ic) in chips.items()]
+    html_out = (f'<figure class="panel" id="panel-{esc(pid)}" data-chart="{esc(pid)}">'
+                f'{panel_head(pid, title, "m", note)}<ul class="legend">{"".join(legend)}</ul>{"".join(parts)}'
+                f'{table_view(pid, tables)}</figure>')
+    spec = {"id": pid, "kind": "line", "unit": "m", "digits": 3,
+            "y": {"lo": ylo, "hi": yhi, "top": top, "ph": ph, "log": False},
+            "series": [{"name": "position error", "slot": 2,
+                        "pts": [[round(t - axis.t0, 3), round(v, 5)] for t, v in dec],
+                        "tol": round(min(10.0, max(0.5, 5 * _median_dt(pts))), 2)}],
+            "bands": band_spec}
     return html_out, spec
 
 
