@@ -355,6 +355,9 @@ private:
   bool global_enabled_{false};
   GlobalRelocParams global_params_;
   std::shared_ptr<const MapBundle> bundle_;  // immutable after construction
+  // map_ground_z - bundle ground_z: height of base_link above the bundle floor, added to the
+  // query heights so they are heights above the floor like the bundle descriptors.
+  double query_height_offset_{0.0};
   // Guarded by state_mutex_:
   std::deque<BufferedScan> scan_buffer_;
   bool scan_buffer_started_{false};

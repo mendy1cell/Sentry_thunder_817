@@ -1,6 +1,7 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -10,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "small_gicp_relocalization/bundle_builder.hpp"
 #include "small_gicp_relocalization/global_reloc.hpp"
 
 namespace small_gicp_relocalization
@@ -66,6 +68,123 @@ TEST(BuildQueryPoints, DropsFarAndNonFinitePointsAndKeepsHighestPerVoxel)
   const auto q = buildQueryPoints(points, ob, 10.0, 0.5);
   ASSERT_EQ(q.size(), 1U);
   EXPECT_NEAR(q[0].z(), 0.9F, 1e-6F);
+}
+
+TEST(BuildQueryPoints, HeightOffsetRaisesTheHeightsAndNothingElse)
+{
+  const Eigen::Isometry3d ob = odomToBase(1.0, 2.0, 0.0, 0.4);
+  const std::vector<Eigen::Vector3f> points{{3.0F, 2.5F, 0.8F}, {-1.0F, 0.0F, 1.5F}};
+  const auto plain = buildQueryPoints(points, ob, 20.0, 0.0);
+  const auto raised = buildQueryPoints(points, ob, 20.0, 0.0, 0.25);
+  ASSERT_EQ(plain.size(), raised.size());
+  for (std::size_t i = 0; i < plain.size(); ++i) {
+    EXPECT_FLOAT_EQ(raised[i].x(), plain[i].x());
+    EXPECT_FLOAT_EQ(raised[i].y(), plain[i].y());
+    EXPECT_NEAR(raised[i].z(), plain[i].z() + 0.25F, 1e-6F);
+  }
+}
+
+TEST(BaseHeightAboveGround, IsBaseZMinusBundleFloor)
+{
+  EXPECT_DOUBLE_EQ(baseHeightAboveGround(0.0, -0.059), 0.059);
+  EXPECT_DOUBLE_EQ(baseHeightAboveGround(0.0, 0.0), 0.0);
+  EXPECT_DOUBLE_EQ(baseHeightAboveGround(0.1, 0.1), 0.0);
+}
+
+// Median of (a - b) over the cells that are occupied in both descriptors.
+double medianHeightDifference(const Descriptor & a, const Descriptor & b, int * shared = nullptr)
+{
+  std::vector<double> diffs;
+  for (int c = 0; c < a.cols(); ++c) {
+    for (int r = 0; r < a.rows(); ++r) {
+      if (a(r, c) > 0.0F && b(r, c) > 0.0F) {
+        diffs.push_back(static_cast<double>(a(r, c)) - static_cast<double>(b(r, c)));
+      }
+    }
+  }
+  if (shared != nullptr) {
+    *shared = static_cast<int>(diffs.size());
+  }
+  if (diffs.empty()) {
+    return std::nan("");
+  }
+  std::sort(diffs.begin(), diffs.end());
+  return diffs[diffs.size() / 2];
+}
+
+// Vertical reference: the node builds the query relative to base_link
+// (z = p_odom.z - t_ob.z) while the bundle stores heights above the floor.
+// With base_link h above the floor the two differ by h unless the node adds
+// baseHeightAboveGround(map_ground_z, bundle.ground_z).
+TEST(VerticalReference, QueryBuiltTheNodeWayMatchesTheBundleDescriptor)
+{
+  // Convex 20 x 14 m room (no occlusion), floor at map z = -0.3, base_link at
+  // map z = 0, walls of different heights above the floor.
+  const double floor_z = -0.3;
+  const double wall_heights[4] = {1.0, 1.4, 1.8, 2.2};
+  std::vector<Eigen::Vector3f> map;
+  for (double x = -10.0; x <= 10.0; x += 0.1) {
+    for (double y = -7.0; y <= 7.0; y += 0.1) {
+      map.emplace_back(static_cast<float>(x), static_cast<float>(y), static_cast<float>(floor_z));
+    }
+  }
+  for (double h = 0.1; h <= 2.2; h += 0.1) {
+    for (double t = -10.0; t <= 10.0; t += 0.1) {
+      if (h <= wall_heights[0]) {
+        map.emplace_back(static_cast<float>(t), -7.0F, static_cast<float>(floor_z + h));
+      }
+      if (h <= wall_heights[1]) {
+        map.emplace_back(static_cast<float>(t), 7.0F, static_cast<float>(floor_z + h));
+      }
+    }
+    for (double t = -7.0; t <= 7.0; t += 0.1) {
+      if (h <= wall_heights[2]) {
+        map.emplace_back(-10.0F, static_cast<float>(t), static_cast<float>(floor_z + h));
+      }
+      if (h <= wall_heights[3]) {
+        map.emplace_back(10.0F, static_cast<float>(t), static_cast<float>(floor_z + h));
+      }
+    }
+  }
+
+  BundleBuildParams params;
+  params.scan_context.max_radius = 15.0;
+  params.scan_context.num_rings = 30;
+  params.step = 2.0;
+  params.augment_count = 1;
+  params.scan_voxel = 0.2;
+  const MapBundle bundle = generateBundleFromCloud(map, params);
+  EXPECT_NEAR(bundle.ground_z, floor_z, 0.06);
+
+  // The keyframe nearest to the room centre; the robot stands there, odom == map.
+  const Keyframe * kf = &bundle.keyframes.front();
+  for (const auto & k : bundle.keyframes) {
+    if (k.xy.norm() < kf->xy.norm()) {
+      kf = &k;
+    }
+  }
+  const double map_ground_z = 0.0;  // base_link height in the map frame
+  const Eigen::Isometry3d ob = odomToBase(kf->xy.x(), kf->xy.y(), map_ground_z, 0.0);
+  const double offset = baseHeightAboveGround(map_ground_z, bundle.ground_z);
+  EXPECT_NEAR(offset, 0.3, 0.06);
+
+  const auto old_way = buildQueryPoints(map, ob, params.scan_context.max_radius, 0.2);
+  const auto node_way = buildQueryPoints(map, ob, params.scan_context.max_radius, 0.2, offset);
+  const Descriptor d_old = makeScanContext(old_way, bundle.params);
+  const Descriptor d_node = makeScanContext(node_way, bundle.params);
+  const Descriptor & expected = kf->descriptors.front();
+
+  int shared_old = 0;
+  int shared_node = 0;
+  const double diff_old = medianHeightDifference(d_old, expected, &shared_old);
+  const double diff_node = medianHeightDifference(d_node, expected, &shared_node);
+  EXPECT_GT(shared_node, 100);
+  EXPECT_GT(shared_old, 100);
+  // The node way gives the heights of the bundle; without the offset they are h too low.
+  EXPECT_NEAR(diff_node, 0.0, 0.05);
+  EXPECT_NEAR(diff_old, -offset, 0.05);
+  // Whole descriptor: the node way is closer to the bundle descriptor.
+  EXPECT_LT((d_node - expected).cwiseAbs().sum(), (d_old - expected).cwiseAbs().sum());
 }
 
 TEST(SuppressNearbyCandidates, KeepsTheBestOfEachPlaceAndRespectsTheLimit)

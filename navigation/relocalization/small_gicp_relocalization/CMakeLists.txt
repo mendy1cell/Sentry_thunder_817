@@ -46,10 +46,20 @@ rclcpp_components_register_node(${PROJECT_NAME}
 # Offline map bundle generator (global relocalization building block). It has
 # a main(), so it lives in tools/ (src/*.cpp is globbed into the library).
 add_executable(build_map_bundle tools/build_map_bundle.cpp)
-target_include_directories(build_map_bundle PRIVATE include)
+target_include_directories(build_map_bundle PRIVATE include tools)
 target_link_libraries(build_map_bundle ${PROJECT_NAME})
 ament_target_dependencies(build_map_bundle Eigen3 PCL)
 install(TARGETS build_map_bundle DESTINATION lib/${PROJECT_NAME})
+
+# On-site map preparation (Phase 3A): raw LIO map -> leveled prior.pcd + bundle.
+# Shares the option parsing with build_map_bundle (tools/bundle_cli.hpp).
+add_executable(prepare_map tools/prepare_map.cpp)
+target_include_directories(prepare_map PRIVATE include tools)
+target_link_libraries(prepare_map ${PROJECT_NAME})
+ament_target_dependencies(prepare_map Eigen3 PCL)
+install(TARGETS prepare_map DESTINATION lib/${PROJECT_NAME})
+# One command for the adaptation session: save_map service + prepare_map.
+install(PROGRAMS tools/onsite_map.sh DESTINATION lib/${PROJECT_NAME} RENAME onsite_map)
 
 #############
 ## Testing ##
@@ -175,6 +185,36 @@ if(BUILD_TESTING)
     BUILD_MAP_BUNDLE_EXE="$<TARGET_FILE:build_map_bundle>")
   add_dependencies(test_build_map_bundle_tool build_map_bundle)
   ament_target_dependencies(test_build_map_bundle_tool Eigen3 PCL)
+  # On-site map preparation (floor leveling, outlier filter, alignment).
+  ament_add_gtest(test_map_preparation
+    test/test_map_preparation.cpp
+    src/map_preparation.cpp
+    src/bundle_builder.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+    TIMEOUT 300
+  )
+  target_include_directories(test_map_preparation PRIVATE include)
+  target_link_libraries(test_map_preparation OpenMP::OpenMP_CXX)
+  ament_target_dependencies(test_map_preparation Eigen3)
+  # Runs prepare_map and onsite_map.sh (with a fake ros2) on a synthetic tilted PCD.
+  ament_add_gtest(test_prepare_map_tool
+    test/test_prepare_map_tool.cpp
+    src/map_preparation.cpp
+    src/bundle_builder.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+    TIMEOUT 300
+  )
+  target_include_directories(test_prepare_map_tool PRIVATE include)
+  target_link_libraries(test_prepare_map_tool OpenMP::OpenMP_CXX)
+  target_compile_definitions(test_prepare_map_tool PRIVATE
+    PREPARE_MAP_EXE="$<TARGET_FILE:prepare_map>"
+    ONSITE_MAP_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/tools/onsite_map.sh")
+  add_dependencies(test_prepare_map_tool prepare_map)
+  ament_target_dependencies(test_prepare_map_tool Eigen3 PCL)
   # Node-level regression tests: run the real node against a synthetic map.
   ament_add_gtest(test_relocalization_node
     test/test_relocalization_node.cpp

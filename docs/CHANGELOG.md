@@ -9,6 +9,50 @@
   - 方案：全图搜索被判为歧义后，以最后可信的 map→base 为中心、半个场地为半径建一个 `PositionPrior`，重新验证一次，选离它更近的那个对称位姿。只要机器人被搬动的距离小于它到对称点的距离，就能选对。
   - 触发条件：实测或比赛中遇到描述子歧义导致无法恢复时再做。UWB 的 `gate` 模式接入后也能解决这个问题，届时可以二选一。
 
+## 2026-10-24 重定位：现场建图工具链（Phase 3A）
+
+### 起因
+- 比赛时可能没有机会预先建图。适应性训练时让机器人在场地里开一圈，用 LIO 的建图模式存下点云，要在几分钟内得到可用的先验地图和全局重定位地图包，不依赖 CloudCompare。
+- 排查过程中发现了一个垂直基准不一致的问题（见下）。
+
+### 改动（`small_gicp_relocalization`）
+- **`map_preparation.{hpp,cpp}`**（纯 C++ / Eigen，头文件不含 PCL）：
+  - 地面拟合 `estimateFloorPlane`：取 z 直方图最低的主峰附近的带（±0.5 m）做带种子的 RANSAC（只接受与水平夹角不超过 20° 的平面，墙面切片不会赢），再对整个点云里 5 cm 内的点反复做最小二乘。返回法向、偏移、内点数、RMS、倾角；地面内点少于 500 个或 5% 时报错。
+  - 调平 `levelingRotation`：把地面法向转到 +z 的最小旋转，绕地图原点（LIO 出发位姿，即出发时的 `base_link`）进行，再补一个绕 z 的旋转让这个旋转的 yaw 为零。原点的 x/y 和出发朝向不变（只做最小旋转，10° 倾角时朝向会偏约 0.4°）。倾角超过 `max_tilt`（默认 10°）直接报错：LIO 已重力对齐，大倾角说明地图有问题。
+  - 半径离群点滤波 `removeRadiusOutliers`（体素哈希，保序，OpenMP）、相对地面的 z 裁剪（默认 -0.3 到 4.0 m）、体素降采样。
+  - 场地坐标系对齐：`start_pose = (x, y, yaw)` 是建图出发点在目标 map 里的位姿，LIO 原点被移到那里，让 PCD、导航栅格图、出生点先验和决策路点共用一个坐标系。默认 (0, 0, 0)。
+  - `prepareMap` 返回 `PreparedMap`：点、raw 到 prepared 的变换、调平后的地面 z、校正的倾角、各步骤点数、耗时。
+- **垂直基准修复**：
+  - 问题：查询描述子的高度相对 `base_link`（`z = p_odom.z - t_ob.z`），而地图包描述子的高度相对地面（构建器把估计的地面平移到 0，记录 `ground_z`）。`base_link` 离地 h 时两者差 h。RMUL 先验的 `ground_z ≈ -0.059`、`base_link` 在 z = 0，所以查询高度一直比地图包低约 6 cm；`base_link` 装得更高时偏差更大，还会影响哪些格子通过 `min_height`。
+  - 修复（节点侧）：`global_reloc.hpp` 新增 `baseHeightAboveGround(map_ground_z, bundle_ground_z)`，`buildQueryPoints` 新增 `height_offset` 参数（默认 0，行为不变），节点启动时算出 `query_height_offset = map_ground_z - bundle.ground_z` 并加到查询高度上，启动日志会打印。偏移小于 -0.05 m 或大于 0.5 m 时告警（`map_ground_z` 错了，或地图包不是这张图的）。
+  - 选择节点侧而不是让构建器以 `map_ground_z` 为零：地图包保持对地图本身的描述，不依赖机器人和节点参数，格式不变，旧地图包照常加载。`base_link` 就在地面上（两个值相等）时行为完全不变。
+- **`prepare_map` 工具**（`tools/prepare_map.cpp`，和 `build_map_bundle` 一样安装）：`--input raw.pcd --output DIR [--start-pose X Y YAW_RAD] [--voxel 0.05] [--outlier-radius 0.3 --outlier-min-neighbors 3] [--max-tilt-deg 10] [--z-min -0.3 --z-max 4.0] [--overwrite]`，再加 `build_map_bundle` 的全部地图包选项，默认值取场地调好的 `--step 0.5 --clearance-radius 0.3 --max-radius 15 --num-rings 30`，`--ground-z` 默认用拟合的地面。输出：
+  - `DIR/prior.pcd`：调平、清理、对齐后的点云，作为跟踪目标；
+  - `DIR/bundle/`：用这份点云建的地图包，`map.pcd` 与 `prior.pcd` 同一坐标系；
+  - `DIR/prepare_report.yaml`：变换（xyz、rpy、4x4 矩阵）、地面 z、校正的倾角、点数、耗时、全部参数、启动参数。
+  - 终端打印摘要和要用的启动参数 `relocalization:=small_gicp prior_map:=DIR/prior.pcd map_bundle:=DIR/bundle`。非空的 `DIR` 在没有 `--overwrite` 时直接拒绝（先于任何计算）。
+- **命令行解析抽成 `tools/bundle_cli.hpp`**，`build_map_bundle` 和 `prepare_map` 共用；`build_map_bundle` 的行为和输出不变。
+- **`tools/onsite_map.sh`**（安装为 `onsite_map`）：调用 `/localization/save_map`，等文件比调用时间新且大小稳定，再用转发的参数跑 `prepare_map`，打印总耗时。小点云 LIO 的原始文件是 `${SENTRY27_LIO_OUTPUT_DIR:-~/.ros/small_point_lio}/pcd/scan.pcd`，super_lio 写在源码树 `navigation/super_lio/super_lio/map/map.pcd`（用 `--raw` 指定）。`--no-save` 使用已有文件。非空输出目录在调用服务之前就拒绝。
+- 文档：README 新增“On-site mapping (Phase 3A)”和“Vertical reference”两节，`docs/deployment/relocalization.md` 新增“现场建图（适应性训练）”，`STARTUP.md` 的建图保存处加了指引。
+
+### 测试
+- `test_map_preparation`（10 个）：合成场地（28 x 15 m，墙、箱子、1 cm 噪声）倾斜 2.97° 后，调平误差小于 0.1°、地面 z 误差小于 1 cm、原点 x/y 和 yaw 不变；起点位姿对齐和往返；离群点只删孤立点、保留稀疏墙和负坐标格边界；倾角超限被拒；无地面报错；非法参数；非有限点。
+- `test_prepare_map_tool`（3 个）：对合成倾斜 PCD 运行 `prepare_map`，输出齐全、`prior.pcd` 已调平并移到起点位姿、地图包可加载且与 `prior.pcd` 同一坐标系、报告可解析且与实际一致、非空目录被拒、超限倾角被拒、用法错误；`onsite_map.sh` 配假 `ros2`（延迟写文件，旧文件是坏的）验证会等新文件。
+- `test_global_reloc` 新增 3 个：`height_offset` 只改高度；`baseHeightAboveGround`；垂直基准一致性（`base_link` 离地 0.3 m 的房间，按节点方式建的查询与地图包描述子的高度中位差为 0，不加偏移时为 -0.3）。
+
+### 验证
+- `colcon test small_gicp_relocalization`：gtest 共 255 个用例（本批新增 16 个），加每个测试可执行文件和 xmllint 各一条，`colcon test-result` 汇总 274 个，0 失败。受保护的数学文件未改动，`test_relocalization_node`（32 个用例）全过。
+- `validate_relocalization_imports.py`：PASS（`import_manifest.json` 的 `adaptation` 已重建）。
+- `pytest scripts/tests`：389 通过，3 个失败均为已有问题（`test_lio_imports` 2 个、`test_small_point_lio_imports` 1 个），2 个跳过。
+- 在 `/home/ben/VSG/maps/rmul_2027_prior.pcd`（65944 点）上实跑已安装的 `prepare_map`：倾角 0.024°，地面 z = -0.056 m（`base_link` 离地 5.6 cm，内点 57%，RMS 9 mm），变换为恒等，没有点被裁剪或当作离群点删除，地图包 176 个关键帧 x 3 个描述子，总耗时 0.04 s。另用 66 万点、倾斜 4° 的合成场地加 `--start-pose 6.5 6.6 3.14159` 试跑：约 0.3 s，倾角如数校正，1525 个关键帧。
+- **仿真端到端（主会话）**：rmul_2027 场地，完整走了一遍现场流程。
+  - 先以 `mode:=mapping` 自动行驶建图，再用 `SENTRY27_LIO_OUTPUT_DIR` 指向临时目录，运行 `onsite_map --output DIR`。整个命令耗时 2 s：校正倾角 0.075°，地面 z=-0.056 m，35235 点留下 35232 点，地图包 216 个关键帧，范围 x [-6.84, 6.06]、y [-6.86, 2.29]。
+  - 再用打印出来的 `relocalization:=small_gicp prior_map:=DIR/prior.pcd map_bundle:=DIR/bundle` 切到导航模式。启动日志打印了垂直基准偏移 0.056 m，第一个周期进入 NORMAL，稳态 mean_error 约 0.26（之前外部先验图为 0.23~0.25）。
+  - 把机器人平移 2.5 m：约 3.5 s 进入 SUSPECT，约 4 s 局部搜索接受 (2.41, -0.07)，7 个假设、0.03 s，mean_error 0.2396。真值为 (2.5, 0.0)，最终误差约 0.12 m。这个残差应该是建图那一圈的 LIO 漂移造成的，没有再追查。
+  - 恢复之后出现过一次 NORMAL → OBS_DEGRADED → NORMAL 的短暂切换（约 0.5 s），没有升级。
+- **建图时的观察**：自动行驶脚本在一分钟采样内一直停在 (1.48, 1.49) 附近，大概率是撞墙卡住了。现场建图时一定要人工确认整个场地都跑到了，必要时从报告里的点云范围核对。
+- 没有覆盖：实车 LIO 保存的点云，以及实车运行。
+
 ## 2026-10-24 重定位：全局搜索接受更严，并修复两个偶发问题
 
 上一条记录里仿真暴露的两个问题，分别是"接受了错误位姿"和"rank 不满的通过清零计数"，本批已修复。负责这件事的子代理没有跑完，剩下的部分由主会话补完。

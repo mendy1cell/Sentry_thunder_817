@@ -174,11 +174,20 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
         "map_bundle '" + map_bundle_dir_ + "' is invalid: " + ex.what());
     }
     global_enabled_ = true;
-    if (std::abs(bundle_->ground_z - map_ground_z_) > 0.1) {
+    // Descriptor heights are above the bundle floor, the query is built relative to base_link
+    // (which sits at map_ground_z): raise it by the height of base_link above the floor.
+    query_height_offset_ = baseHeightAboveGround(map_ground_z_, bundle_->ground_z);
+    if (query_height_offset_ < -0.05 || query_height_offset_ > 0.5) {
       RCLCPP_WARN(
         this->get_logger(),
-        "map_bundle ground_z (%.3f) differs from map_ground_z (%.3f): global candidates are "
-        "placed at map_ground_z", bundle_->ground_z, map_ground_z_);
+        "map_bundle ground_z (%.3f) and map_ground_z (%.3f) put base_link %.3f m above the "
+        "bundle floor; query heights are raised by that amount. Check map_ground_z and that the "
+        "bundle was built from this map", bundle_->ground_z, map_ground_z_, query_height_offset_);
+    } else {
+      RCLCPP_INFO(
+        this->get_logger(),
+        "map_bundle floor at z=%.3f, map_ground_z=%.3f: base_link is %.3f m above the floor "
+        "(added to the query heights)", bundle_->ground_z, map_ground_z_, query_height_offset_);
     }
     if (!map_to_prior_pcd_.isApprox(Eigen::Isometry3d::Identity())) {
       RCLCPP_WARN(
@@ -1399,7 +1408,7 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
 
   const std::vector<Eigen::Vector3f> query = buildQueryPoints(
     odom_points, job.ref_odom_to_base, bundle_->params.max_radius,
-    global_params_.query_voxel_size);
+    global_params_.query_voxel_size, query_height_offset_);
   out.query_points = query.size();
   if (query.size() < static_cast<std::size_t>(global_params_.min_query_points)) {
     out.outcome = GlobalOutcome::kInsufficientPoints;

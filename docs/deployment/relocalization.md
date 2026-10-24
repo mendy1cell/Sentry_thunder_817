@@ -44,6 +44,62 @@ spawn-point prior or from RViz `/initialpose`, and a lost lock is recovered
 by re-publishing `/initialpose`. A Scan Context based global relocalization
 is planned.
 
+## 现场建图（适应性训练）
+
+比赛前可能没有机会预先建图。适应性训练时让机器人在场地里跑一圈，用 LIO 的建图模式建出点云，再用一条命令得到先验地图和全局重定位地图包，不需要 CloudCompare。
+
+### 步骤
+
+1. **启动建图模式。** 机器人放在出发点，车头朝向就是之后的 map 朝向。用 LIO 单独起定位链路（或带导航的完整模式），保证 `/localization/save_map` 服务在线：
+
+   ```bash
+   ros2 launch hero2025_nav_bringup modes_launch.py mode:=small_point_lio   # 或 mode:=super_lio
+   ```
+
+   LIO 的原点就是出发时的 `base_link`，建出来的点云在这个坐标系里。super_lio 需要 `lio.map.save_map: true`（`hero_normalized.yaml` 里已开）。
+2. **开一圈。** 低速开遍整个场地，覆盖所有墙面、障碍物和出发区，最后回到出发点附近（回环有助于压住漂移）。不要原地急转，避免 LIO 发散；日志出现 `Robot is out of bounds` 说明 LIO 发散了，重启后重来。
+3. **保存并处理，一条命令：**
+
+   ```bash
+   ros2 run small_gicp_relocalization onsite_map --output /data/maps/field_$(date +%H%M) \
+     --start-pose X Y YAW_RAD
+   ```
+
+   - `--start-pose` 是建图出发点在目标 map 坐标系里的位姿（米、弧度），例如出发点就是红方出生点时填它在场地坐标里的 `x y yaw`。这样 PCD、导航栅格图、出生点先验和决策路点共用一个坐标系。不填则保持 LIO 的出发坐标系（出发点为原点，朝向为 x 轴）。
+   - 命令依次做：调用 `/localization/save_map`，等原始 PCD 比调用时间新且不再增长，然后跑 `prepare_map`（地面拟合、调平、去离群点、z 裁剪、对齐到 `--start-pose`、生成地图包）。结束时打印总耗时。
+   - 原始文件位置：small_point_lio 是 `${SENTRY27_LIO_OUTPUT_DIR:-~/.ros/small_point_lio}/pcd/scan.pcd`（默认）；super_lio 写在源码树 `navigation/super_lio/super_lio/map/map.pcd`，用 `--raw` 指定。已经保存过的文件用 `--no-save --raw FILE`。
+   - 输出目录必须是新的或空的，否则拒绝（`--overwrite` 允许覆盖）。
+4. **按打印出的参数重启导航：**
+
+   ```bash
+   ros2 launch hero2025_nav_bringup modes_launch.py mode:=... \
+     relocalization:=small_gicp prior_map:=/data/maps/field_1432/prior.pcd map_bundle:=/data/maps/field_1432/bundle
+   ```
+
+   `prepare_map` 之后 `base_link` 在 map 里的 z 仍是 0（LIO 原点，调平绕原点进行），节点参数 `map_ground_z` 保持默认 0 即可。导航栅格图要与这份 PCD 同一坐标系：栅格图的原点和出发点位姿也按 `--start-pose` 对齐。
+
+### 预期耗时
+
+- 开一圈：约 1 到 2 分钟（取决于场地和车速）。
+- `onsite_map`：保存约几秒；`prepare_map` 对 66 万点的合成场地（4° 倾斜）在 16 核开发机上约 0.3 s，RMUL 的 6.6 万点地图约 0.1 s。机载电脑按 5 到 10 倍估计，仍在几秒内。典型地图包有 1000 多个关键帧，生成时间在秒级。
+- 整个过程几分钟，大部分时间花在开车和重启导航上。
+
+### 要检查什么（`prepare_report.yaml` 和终端摘要）
+
+- `floor.tilt_corrected_deg`：被校正的倾角。LIO 已做重力对齐，正常应在 1° 以内；超过 `--max-tilt-deg`（默认 10°）会直接拒绝，说明地图有问题。几度的倾角也值得查 LIO 的重力初始化。
+- `floor.z` 和 `floor.base_link_height`：地面在 map 里的高度，以及 `base_link` 离地高度（`-floor.z`）。应是几厘米到 `base_link` 的真实离地高度。超过 0.3 m 说明 LIO 原点不是 `base_link`，检查 LIO 的 base 外参，并相应设置 `map_ground_z`。
+- `floor.inlier_fraction` 和 `floor.rms`：地面内点比例应在几十个百分点，RMS 在 1 到 2 cm 量级。比例很低说明没扫到地面或地面不平。
+- `counts`：`outliers_removed` 和 `cropped` 应只占小部分。大量点被删说明体素或离群点参数不合适，或地图很稀。
+- `bundle.keyframes`：少于 50 个时终端会警告，说明没覆盖场地或障碍太密；`bundle.bounds_x/y` 应与场地尺寸相符。
+- `transform`：`xyz` 应等于 `--start-pose` 的 x y，`rpy_rad` 的 yaw 应等于 `--start-pose` 的 yaw，roll 和 pitch 是调平量。
+- 启动导航后看节点日志：`map_bundle floor at z=..., map_ground_z=...: base_link is .. m above the floor`，以及第一次 `GICP accepted` 的 `mean_error`。`global_reloc.max_accept_mean_error` 要按这张地图重新标定（稳态误差的约 1.4 倍）。
+
+### 限制
+
+- 假设场地有一个占主导的地面平面；有大坡道或平台的场地，地面拟合可能选错面（会报倾角或内点异常）。
+- 点云漂移不会被修正，所以要回环；其他机器人等动态物体留在图里，只靠离群点滤波去掉孤立点。
+- 全局重定位仍受 RMUL 点对称影响（见上文），新地图包不改变这一点。
+
 ## Failure modes
 
 > TODO: `fake_vel_transform` has no reference-yaw jump guard. At the moment

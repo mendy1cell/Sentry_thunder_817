@@ -55,9 +55,14 @@ std::vector<Candidate> suppressNearbyCandidates(
   return kept;
 }
 
+double baseHeightAboveGround(double map_ground_z, double bundle_ground_z)
+{
+  return map_ground_z - bundle_ground_z;
+}
+
 std::vector<Eigen::Vector3f> buildQueryPoints(
   const std::vector<Eigen::Vector3f> & points_odom, const Eigen::Isometry3d & odom_to_base,
-  double max_radius, double voxel)
+  double max_radius, double voxel, double height_offset)
 {
   const double yaw = yawOf(odom_to_base);
   const double cos_yaw = std::cos(yaw);
@@ -77,7 +82,7 @@ std::vector<Eigen::Vector3f> buildQueryPoints(
     points.emplace_back(
       static_cast<float>(cos_yaw * dx + sin_yaw * dy),
       static_cast<float>(-sin_yaw * dx + cos_yaw * dy),
-      static_cast<float>(static_cast<double>(p.z()) - t.z()));
+      static_cast<float>(static_cast<double>(p.z()) - t.z() + height_offset));
   }
   if (voxel > 0.0) {
     return voxelDownsampleTop(points, voxel);

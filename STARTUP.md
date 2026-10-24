@@ -148,6 +148,8 @@ ros2 service call /localization/save_map std_srvs/srv/Trigger {}
 # super_lio：navigation/super_lio/super_lio/map/
 ```
 
+现场建图（适应性训练）不需要手动处理这份 PCD：`ros2 run small_gicp_relocalization onsite_map --output DIR [--start-pose X Y YAW]` 一条命令完成保存、调平、清理和地图包生成，步骤见 `docs/deployment/relocalization.md` 的“现场建图（适应性训练）”。
+
 零物理串口（传 `device_path` 即报错拒绝）。需要 Gazebo 资产
 （`gz_livox_simulation` + `pb_rm_simulation`）。
 

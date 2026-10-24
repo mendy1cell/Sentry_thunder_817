@@ -100,17 +100,32 @@ constexpr int kCandidatePoolFactor = 8;
 std::vector<Candidate> suppressNearbyCandidates(
   const std::vector<Candidate> & sorted, double radius, std::size_t max_count);
 
+// Height of base_link above the floor of the bundle [m], the vertical reference
+// that makes query and bundle descriptors comparable.
+//
+// A bundle descriptor stores heights above the FLOOR (the builder shifts z so
+// that `bundle_ground_z` becomes 0). The query cloud is built relative to
+// base_link (z = p_odom.z - t_ob.z), and base_link sits at `map_ground_z` in
+// the map frame (the z that constrain_to_ground enforces and that candidate
+// poses are placed at). base_link is therefore `map_ground_z - bundle_ground_z`
+// above the floor, and every query height has to be raised by that amount.
+// With base_link exactly on the floor (or equal values) the offset is 0, and a
+// bundle written by an older build_map_bundle stays valid (same format).
+double baseHeightAboveGround(double map_ground_z, double bundle_ground_z);
+
 // Query cloud for the Scan Context descriptor.
 //
 // `points_odom` are points of the registered cloud in the (gravity aligned)
-// odom frame, `odom_to_base` the pose of the gravity aligned base frame in odom
-// (base_link is on the ground). Returns p_q = Rz(-yaw_ob) * (p - t_ob) in x / y
-// and z = p.z - t_ob.z, so z is the height above ground. Points farther than
-// `max_radius` (planar) are dropped; the rest is reduced to the highest point
-// per `voxel` voxel (voxel <= 0: no reduction).
+// odom frame, `odom_to_base` the pose of the gravity aligned base frame in odom.
+// Returns p_q = Rz(-yaw_ob) * (p - t_ob) in x / y and
+// z = p.z - t_ob.z + height_offset, so z is the height above the floor when
+// `height_offset` is baseHeightAboveGround() (the default 0 means base_link is
+// on the floor). Points farther than `max_radius` (planar) are dropped; the
+// rest is reduced to the highest point per `voxel` voxel (voxel <= 0: no
+// reduction).
 std::vector<Eigen::Vector3f> buildQueryPoints(
   const std::vector<Eigen::Vector3f> & points_odom, const Eigen::Isometry3d & odom_to_base,
-  double max_radius, double voxel);
+  double max_radius, double voxel, double height_offset = 0.0);
 
 // Outcome of one GICP run from a (candidate, yaw) hypothesis.
 struct HypothesisOutcome
