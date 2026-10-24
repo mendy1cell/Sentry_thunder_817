@@ -1538,6 +1538,558 @@ TEST_F(GlobalRelocalizationNodeTest, KidnapInSymmetricArenaIsResolvedByLocalPrio
   EXPECT_FALSE(sawStateMessage("ambiguous"));
 }
 
+// ---------------------------------------------------------------------------
+// Self map mode (self_map.enabled): no prior map at all. The map frame is the LIO
+// odom frame at the start (map->odom = init_pose or the spawn prior pose), tracking
+// is off, the node builds a map from its own scans while it is NORMAL and uses it
+// to find its place again after a LIO restart.
+// ---------------------------------------------------------------------------
+
+struct SelfMapStatus
+{
+  int keyframes{-1};
+  int points{-1};
+};
+
+// "[self map: kf=N pts=M]" of a state message.
+SelfMapStatus parseSelfMapStatus(const std::string & message)
+{
+  static const std::regex pattern("\\[self map: kf=([0-9]+) pts=([0-9]+)\\]");
+  std::smatch match;
+  SelfMapStatus status;
+  if (std::regex_search(message, match, pattern)) {
+    status.keyframes = std::stoi(match[1].str());
+    status.points = std::stoi(match[2].str());
+  }
+  return status;
+}
+
+// The true pose fits the self map at 0.001 - 0.004 in the synthetic room, a wrong
+// pose at 0.011 and more (a restart seed from the old pose, 5.5 m off, was accepted
+// at 0.011 with the limits of the kidnap tests above), so the limits are tighter.
+constexpr double kSelfMapTestMaxMeanError = 0.01;
+constexpr double kSelfMapTestMaxAcceptMeanError = 0.006;
+
+class SelfMapNodeTest : public RelocalizationNodeTest
+{
+protected:
+  void SetUp() override
+  {
+    RelocalizationNodeTest::SetUp();
+    walls_ = asymmetricWalls();
+    relocalize_client_ = helper_->create_client<std_srvs::srv::Trigger>(
+      "/small_gicp_relocalization/relocalize");
+    // The robot only sees what the walls do not hide from its true position.
+    scan_source_ = [this] {
+        return visibleFrom(map_, walls_, trueBase().translation().head<2>());
+      };
+  }
+
+  void TearDown() override
+  {
+    relocalize_client_.reset();
+    RelocalizationNodeTest::TearDown();
+  }
+
+  // True pose of base_link in the room (= in the map frame of the node, which
+  // starts at the first pose).
+  Eigen::Isometry3d trueBase() const
+  {
+    return world_map_to_odom_ * (dynamic_lio_ ? odom_to_base_ : Eigen::Isometry3d::Identity());
+  }
+
+  // The synthetic room fits a wall almost perfectly even from a wrong pose, so the
+  // limits are scaled down (kSelfMapTest*): a wrong seed or hypothesis is on the
+  // wrong side of them.
+  void startSelfMapNode(
+    const Eigen::Isometry3d & first_pose, std::vector<rclcpp::Parameter> extra = {})
+  {
+    std::vector<rclcpp::Parameter> params{
+      {"prior_pcd_file", std::string()},
+      {"self_map.enabled", true},
+      {"init_pose", std::vector<double>{
+          first_pose.translation().x(), first_pose.translation().y(), 0.0, 0.0, 0.0,
+          yawOf(first_pose)}},
+      {"max_registration_mean_error", kSelfMapTestMaxMeanError},
+      {"global_reloc.max_accept_mean_error", kSelfMapTestMaxAcceptMeanError},
+    };
+    params.insert(params.end(), extra.begin(), extra.end());
+    startNode(params);
+  }
+
+  // Starts the node and the fake LIO at `first_pose` (odom->base = identity) and
+  // waits for NORMAL.
+  void startMapping(
+    const Eigen::Isometry3d & first_pose, std::vector<rclcpp::Parameter> extra = {})
+  {
+    startSelfMapNode(first_pose, std::move(extra));
+    startDynamicLio(Eigen::Isometry3d::Identity());
+    world_map_to_odom_ = first_pose;
+    ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(first_pose);}, 15s))
+      << last_state_message_;
+  }
+
+  // Drives the fake robot (holonomic; the yaw follows the heading at <= 1.5 rad/s)
+  // through the room-frame waypoints.
+  void driveRoom(const std::vector<Eigen::Vector2d> & waypoints, double speed = 2.0)
+  {
+    const double dt = 0.05;
+    for (const Eigen::Vector2d & waypoint : waypoints) {
+      for (int guard = 0; guard < 4000; ++guard) {
+        const Eigen::Isometry3d room = trueBase();
+        Eigen::Vector2d position = room.translation().head<2>();
+        const Eigen::Vector2d delta = waypoint - position;
+        const double distance = delta.norm();
+        if (distance < 0.05) {
+          break;
+        }
+        const double desired = std::atan2(delta.y(), delta.x());
+        const double yaw =
+          yawOf(room) + std::clamp(wrapAngle(desired - yawOf(room)), -1.5 * dt, 1.5 * dt);
+        position += delta / distance * std::min(distance, speed * dt);
+        odom_to_base_ = world_map_to_odom_.inverse() * planar(position.x(), position.y(), yaw);
+        spinUntil([] {return false;}, 50ms);
+      }
+    }
+  }
+
+  // The loop through the room used to build the map (15.7 m from (2, 2)).
+  static std::vector<Eigen::Vector2d> mappingLoop()
+  {
+    return {{2.0, 6.5}, {6.5, 6.5}, {9.5, 5.5}, {9.5, 2.0}};
+  }
+
+  // The LIO restarts: odom->base resets to the origin and the robot stands at
+  // `room_pose` (the old pose when it was not moved).
+  void restartLioAt(const Eigen::Isometry3d & room_pose)
+  {
+    odom_to_base_ = Eigen::Isometry3d::Identity();
+    world_map_to_odom_ = room_pose;
+  }
+
+  std::pair<double, double> mapToBaseError(const Eigen::Isometry3d & expected)
+  {
+    try {
+      const auto tf = tf_buffer_->lookupTransform("map", "base_link", tf2::TimePointZero);
+      const Eigen::Isometry3d actual = tf2::transformToEigen(tf.transform);
+      const Eigen::Isometry3d error = expected.inverse() * actual;
+      return {error.translation().head<2>().norm(), std::abs(yawOf(error))};
+    } catch (const tf2::TransformException &) {
+      return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    }
+  }
+
+  // Within 0.2 m and 4 degrees of `expected` once the TF has settled.
+  bool settlesAt(const Eigen::Isometry3d & expected)
+  {
+    return spinUntil(
+      [&] {
+        const auto error = mapToBaseError(expected);
+        return error.first < 0.2 && error.second < 4.0 * M_PI / 180.0;
+      }, 3s);
+  }
+
+  SelfMapStatus selfMapStatus() const {return parseSelfMapStatus(last_state_message_);}
+
+  // "time=0.12s" of the accepted message.
+  std::optional<double> acceptedSearchSeconds() const
+  {
+    static const std::regex pattern("global relocalization accepted.*time=([0-9.]+)s");
+    for (const auto & message : state_messages_) {
+      std::smatch match;
+      if (std::regex_search(message, match, pattern)) {
+        return std::stod(match[1].str());
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::shared_ptr<std_srvs::srv::Trigger::Response> callRelocalize()
+  {
+    if (!relocalize_client_->wait_for_service(5s)) {
+      return nullptr;
+    }
+    auto result = relocalize_client_->async_send_request(
+      std::make_shared<std_srvs::srv::Trigger::Request>());
+    if (!spinUntil([&] {return result.future.wait_for(0s) == std::future_status::ready;}, 5s)) {
+      return nullptr;
+    }
+    return result.future.get();
+  }
+
+  std::vector<Wall> walls_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr relocalize_client_;
+};
+
+TEST_F(SelfMapNodeTest, DeclaresSelfMapParamsWithDocumentedDefaults)
+{
+  startNode();
+  EXPECT_FALSE(node_->get_parameter("self_map.enabled").as_bool());
+  EXPECT_DOUBLE_EQ(node_->get_parameter("self_map.refresh_period_s").as_double(), 3.0);
+  EXPECT_EQ(node_->get_parameter("self_map.min_keyframes_for_search").as_int(), 3);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("self_map.keyframe_distance_m").as_double(), 1.0);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("self_map.keyframe_yaw_rad").as_double(), 0.52);
+  EXPECT_EQ(node_->get_parameter("self_map.min_keyframe_points").as_int(), 300);
+  EXPECT_EQ(node_->get_parameter("self_map.max_keyframes").as_int(), 600);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("self_map.map_voxel_m").as_double(), 0.15);
+  EXPECT_EQ(node_->get_parameter("self_map.max_map_points").as_int(), 200000);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("self_map.query_voxel_m").as_double(), 0.2);
+  // The descriptor of the self map = the defaults of the bundle tool.
+  EXPECT_EQ(node_->get_parameter("self_map.scan_context.num_rings").as_int(), 30);
+  EXPECT_EQ(node_->get_parameter("self_map.scan_context.num_sectors").as_int(), 90);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("self_map.scan_context.max_radius").as_double(), 15.0);
+}
+
+TEST_F(SelfMapNodeTest, SelfMapExcludesAPriorMapAndNeedsABaseFrame)
+{
+  // A prior map and a self map are two definitions of the map frame.
+  try {
+    startNode({{"self_map.enabled", true}});  // startNode passes prior_pcd_file
+    FAIL() << "self_map.enabled with prior_pcd_file must not start";
+  } catch (const std::invalid_argument & ex) {
+    EXPECT_NE(std::string(ex.what()).find("self_map.enabled"), std::string::npos) << ex.what();
+    EXPECT_NE(std::string(ex.what()).find("prior_pcd_file"), std::string::npos) << ex.what();
+  }
+  try {
+    startNode({
+        {"prior_pcd_file", std::string()}, {"self_map.enabled", true},
+        {"map_bundle", tmp_dir_ + "/some_bundle"}});
+    FAIL() << "self_map.enabled with map_bundle must not start";
+  } catch (const std::invalid_argument & ex) {
+    EXPECT_NE(std::string(ex.what()).find("self_map.enabled"), std::string::npos) << ex.what();
+    EXPECT_NE(std::string(ex.what()).find("map_bundle"), std::string::npos) << ex.what();
+  }
+  EXPECT_THROW(
+    startNode({
+        {"prior_pcd_file", std::string()}, {"self_map.enabled", true},
+        {"robot_base_frame", std::string()}}),
+    std::invalid_argument);
+  // Without a self map an empty prior is still refused.
+  EXPECT_THROW(startNode({{"prior_pcd_file", std::string()}}), std::invalid_argument);
+}
+
+TEST_F(SelfMapNodeTest, RejectsInvalidSelfMapParams)
+{
+  const auto start = [this](rclcpp::Parameter parameter) {
+      startNode({{"prior_pcd_file", std::string()}, {"self_map.enabled", true}, parameter});
+    };
+  EXPECT_THROW(start({"self_map.refresh_period_s", 0.0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.refresh_period_s", std::nan("")}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.min_keyframes_for_search", 0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.keyframe_distance_m", -1.0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.keyframe_yaw_rad", 0.0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.min_keyframe_points", 0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.max_keyframes", 0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.map_voxel_m", 0.0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.max_map_points", 0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.query_voxel_m", -0.2}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.scan_context.num_rings", 0}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.scan_context.num_sectors", 1}), std::invalid_argument);
+  EXPECT_THROW(start({"self_map.scan_context.max_radius", 0.0}), std::invalid_argument);
+  // The search cannot need more keyframes than the map may ever have.
+  EXPECT_THROW(
+    startNode({
+        {"prior_pcd_file", std::string()}, {"self_map.enabled", true},
+        {"self_map.max_keyframes", 2}, {"self_map.min_keyframes_for_search", 3}}),
+    std::invalid_argument);
+  // Validated even while the mode is off.
+  EXPECT_THROW(startNode({{"self_map.refresh_period_s", -1.0}}), std::invalid_argument);
+}
+
+// No map of any kind: the node still reaches NORMAL with map->odom = init_pose and
+// a trusted pose, without a single GICP run (no accepted / rejected status).
+TEST_F(SelfMapNodeTest, StartupReachesNormalWithoutAnyMapAtInitPose)
+{
+  const Eigen::Isometry3d first_pose = planar(2.0, 2.0, 0.3);
+  startSelfMapNode(first_pose);
+  publishOdomToBase();
+  world_map_to_odom_ = first_pose;
+
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL");}, 15s)) << last_state_message_;
+  EXPECT_TRUE(spinUntil([&] {return mapToOdomNear(first_pose);}, 2s));
+  // Several registration cycles later: still NORMAL, nothing was registered.
+  spinUntil([] {return false;}, 4000ms);
+  EXPECT_EQ(status_true_, 0);
+  EXPECT_EQ(status_false_, 0) << "a GICP result was rejected";
+  EXPECT_EQ(state_log_, (std::vector<std::string>{"INITIALIZING", "NORMAL"}));
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true}));
+  EXPECT_TRUE(mapToOdomNear(first_pose));
+  EXPECT_NE(last_state_message_.find("NORMAL: "), std::string::npos);
+  EXPECT_NE(last_state_message_.find("[self map: kf="), std::string::npos) << last_state_message_;
+  EXPECT_EQ(last_state_message_.find("rejected"), std::string::npos);
+  // A robot that does not move collects its first keyframe only.
+  EXPECT_EQ(selfMapStatus().keyframes, 1) << last_state_message_;
+}
+
+TEST_F(SelfMapNodeTest, StartupWithoutInitPoseUsesIdentity)
+{
+  startNode({{"prior_pcd_file", std::string()}, {"self_map.enabled", true}});
+  publishOdomToBase();
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(planar(0, 0, 0));}, 15s))
+    << last_state_message_;
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true}));
+}
+
+// The spawn prior pose defines the start of the map frame: map->odom = spawn *
+// odom->base^-1 (the existing mapPoseToMapToOdom path), and it is no seed: no GICP.
+TEST_F(SelfMapNodeTest, StartupWithSpawnPriorTakesMapToOdomFromTheSpawnPose)
+{
+  const Eigen::Isometry3d spawn = planar(3.0, 1.5, 0.7);
+  const Eigen::Isometry3d odom_to_base = planar(1.0, 0.5, 0.2);
+  startSelfMapNode(
+    planar(9.0, 9.0, 0.0),  // init_pose is overruled by the spawn prior
+    {{"spawn_prior.enabled", true},
+      {"spawn_prior.red", std::vector<double>{3.0, 1.5, 0.7}}});
+  startDynamicLio(odom_to_base);
+  world_map_to_odom_ = spawn * odom_to_base.inverse();
+
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL");}, 15s)) << last_state_message_;
+  const Eigen::Isometry3d expected_map_to_odom = spawn * odom_to_base.inverse();
+  EXPECT_TRUE(spinUntil([&] {return mapToOdomNear(expected_map_to_odom);}, 2s));
+  EXPECT_LT(mapToBaseDistance(spawn), 0.05);
+  spinUntil([] {return false;}, 3000ms);
+  EXPECT_EQ(status_true_ + status_false_, 0);
+  EXPECT_EQ(state_log_, (std::vector<std::string>{"INITIALIZING", "NORMAL"}));
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true}));
+}
+
+// Driving through the room builds keyframes; the state never leaves NORMAL (no
+// flapping, no OBS_DEGRADED: tracking is off) and map->odom stays the start pose.
+TEST_F(SelfMapNodeTest, DrivingAccumulatesKeyframesAndStaysNormal)
+{
+  const Eigen::Isometry3d first_pose = planar(2.0, 2.0, 0.3);
+  startMapping(first_pose);
+  ASSERT_TRUE(spinUntil([&] {return selfMapStatus().keyframes == 1;}, 5s)) << last_state_message_;
+
+  driveRoom(mappingLoop());
+  spinUntil([&] {return selfMapStatus().keyframes >= 8;}, 3s);
+  const SelfMapStatus after = selfMapStatus();
+  std::cout << "[ INFO ] self map after the loop: kf=" << after.keyframes << " pts="
+            << after.points << std::endl;
+  EXPECT_GE(after.keyframes, 8);
+  EXPECT_GT(after.points, 1000);
+  EXPECT_EQ(state_log_, (std::vector<std::string>{"INITIALIZING", "NORMAL"}));
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true}));
+  EXPECT_EQ(status_true_ + status_false_, 0) << "tracking registration ran";
+  EXPECT_TRUE(mapToOdomNear(first_pose)) << "map->odom moved without any correction";
+  // The keyframe counter only grows.
+  int previous = 0;
+  for (const auto & message : state_messages_) {
+    const int keyframes = parseSelfMapStatus(message).keyframes;
+    if (keyframes >= 0) {
+      EXPECT_GE(keyframes, previous);
+      previous = keyframes;
+    }
+  }
+  EXPECT_FALSE(sawStateMessage("too small"));
+}
+
+// Tracking is off: a sparse scan that would put the prior-map node into
+// OBS_DEGRADED changes nothing here.
+TEST_F(SelfMapNodeTest, WeakScansNeverDegradeTheState)
+{
+  startMapping(planar(2.0, 2.0, 0.3));
+  scan_source_ = nullptr;
+  cloud_filter_ = [](const pcl::PointXYZ & p) {
+      return p.y < 0.01f && p.x > 8.0f && p.x < 8.6f;
+    };
+  spinUntil([] {return false;}, 5000ms);
+  EXPECT_FALSE(sawState("OBS_DEGRADED"));
+  EXPECT_FALSE(sawState("SUSPECT"));
+  EXPECT_TRUE(stateIs("NORMAL"));
+  EXPECT_EQ(status_true_ + status_false_, 0);
+}
+
+// A background rebuild of the registration target must not stall the 20 Hz TF.
+TEST_F(SelfMapNodeTest, MapToOdomKeepsPublishingWhileTheSelfMapIsRebuilt)
+{
+  const Eigen::Isometry3d first_pose = planar(2.0, 2.0, 0.3);
+  // Rebuild as often as possible while the map keeps changing.
+  startMapping(first_pose, {{"self_map.refresh_period_s", 0.1}});
+  sample_map_odom_ = true;
+  map_odom_stamps_.clear();
+  const double start_s = helper_->now().seconds();
+  driveRoom(mappingLoop());
+  spinUntil([] {return false;}, 500ms);
+  sample_map_odom_ = false;
+  const double duration_s = helper_->now().seconds() - start_s;
+
+  double max_gap = 0.0;
+  for (std::size_t i = 1; i < map_odom_stamps_.size(); ++i) {
+    max_gap = std::max(max_gap, map_odom_stamps_[i] - map_odom_stamps_[i - 1]);
+  }
+  std::cout << "[ INFO ] rebuild: " << map_odom_stamps_.size() << " map->odom stamps in "
+            << duration_s << " s, max gap " << max_gap << " s, kf="
+            << selfMapStatus().keyframes << std::endl;
+  EXPECT_LT(max_gap, 0.3);
+  EXPECT_GT(static_cast<double>(map_odom_stamps_.size()), 12.0 * duration_s);
+  EXPECT_TRUE(mapToOdomNear(first_pose));
+}
+
+// LIO restart with the robot where it was: LOST, then the internal restart seed
+// (last trusted map->base, GICP against the self map) recovers; the global search
+// is not needed. Mapping goes on in the one map frame afterwards.
+TEST_F(SelfMapNodeTest, LioRestartWithoutMovingRecoversViaTheInternalSeed)
+{
+  startMapping(planar(2.0, 2.0, 0.3));
+  driveRoom(mappingLoop());
+  spinUntil([&] {return selfMapStatus().keyframes >= 8;}, 3s);
+  // Let the rebuild install the map that includes the end of the loop.
+  spinUntil([] {return false;}, 3500ms);
+  const Eigen::Isometry3d here = trueBase();
+  const int keyframes_before = selfMapStatus().keyframes;
+  ASSERT_GE(keyframes_before, 8);
+
+  restartLioAt(here);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  const auto lost_at = std::chrono::steady_clock::now();
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST") && stateIs("NORMAL");}, 20s))
+    << last_state_message_;
+  const double recovery_s =
+    std::chrono::duration<double>(std::chrono::steady_clock::now() - lost_at).count();
+  std::cout << "[ INFO ] self map restart, robot not moved: LOST to NORMAL " << recovery_s
+            << " s" << std::endl;
+  EXPECT_TRUE(settlesAt(here)) << mapToBaseError(here).first << " m, "
+                              << mapToBaseError(here).second << " rad";
+  EXPECT_FALSE(sawStateMessage("global relocalization accepted")) << "the seed should do it";
+  EXPECT_EQ(
+    statesWithoutDegraded(),
+    (std::vector<std::string>{"INITIALIZING", "NORMAL", "LOST", "NORMAL"}));
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true, false, true}));
+
+  // New scans go into the same map frame: drive on, stay NORMAL on the true pose,
+  // and the map keeps growing around the old part.
+  driveRoom({{6.0, 2.0}, {6.0, 1.0}, {9.5, 1.0}});
+  spinUntil([&] {return selfMapStatus().keyframes > keyframes_before;}, 3s);
+  EXPECT_GT(selfMapStatus().keyframes, keyframes_before);
+  EXPECT_TRUE(stateIs("NORMAL")) << last_state_message_;
+  EXPECT_TRUE(settlesAt(trueBase()));
+}
+
+// LIO restart where the robot was carried away: the restart seed (GICP from the
+// old pose) is rejected, so the whole self map is searched and the true pose is
+// found. Reports the recovery time.
+TEST_F(SelfMapNodeTest, LioRestartAfterMovingTheRobotIsRelocalizedInTheSelfMap)
+{
+  startMapping(planar(2.0, 2.0, 0.3));
+  driveRoom(mappingLoop());
+  spinUntil([&] {return selfMapStatus().keyframes >= 8;}, 3s);
+  spinUntil([] {return false;}, 3500ms);
+  const Eigen::Isometry3d before = trueBase();
+
+  // Carried 7 m to a part of the room the loop has seen, the LIO restarted there.
+  const Eigen::Isometry3d moved = planar(3.5, 5.2, 2.0);
+  ASSERT_GT((moved.translation() - before.translation()).norm(), 1.5);
+  restartLioAt(moved);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  const auto lost_at = std::chrono::steady_clock::now();
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST") && stateIs("NORMAL");}, 40s))
+    << last_state_message_;
+  const double recovery_s =
+    std::chrono::duration<double>(std::chrono::steady_clock::now() - lost_at).count();
+  const auto search_s = acceptedSearchSeconds();
+  std::cout << "[ INFO ] self map restart, robot moved: LOST to NORMAL " << recovery_s
+            << " s, search " << (search_s ? *search_s : -1.0) << " s" << std::endl;
+  RecordProperty("self_map_moved_recovery_seconds", std::to_string(recovery_s));
+
+  EXPECT_TRUE(sawStateMessage("global relocalization accepted: candidate kf="));
+  EXPECT_TRUE(settlesAt(moved)) << mapToBaseError(moved).first << " m, "
+                               << mapToBaseError(moved).second << " rad";
+  EXPECT_EQ(
+    statesWithoutDegraded(),
+    (std::vector<std::string>{"INITIALIZING", "NORMAL", "LOST", "NORMAL"}));
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true, false, true}));
+  // The new map->odom is used for the scans that follow: still one frame.
+  spinUntil([] {return false;}, 3000ms);
+  EXPECT_TRUE(stateIs("NORMAL"));
+  EXPECT_TRUE(settlesAt(moved));
+}
+
+// Restart before the map has min_keyframes_for_search keyframes: nothing to search,
+// the node stays LOST (no crash), says why, and ~/relocalize answers instead of
+// searching. An operator pose still gets it out.
+TEST_F(SelfMapNodeTest, RestartBeforeTheMapIsBigEnoughStaysLostAndSaysSo)
+{
+  startMapping(planar(2.0, 2.0, 0.3), {{"seed_max_attempts", 2}});
+  driveRoom({{2.0, 3.3}});  // 1.3 m: the first keyframe and one more
+  spinUntil([] {return false;}, 1500ms);
+  ASSERT_LT(selfMapStatus().keyframes, 3) << last_state_message_;
+  ASSERT_GE(selfMapStatus().keyframes, 1);
+
+  const Eigen::Isometry3d moved = planar(8.0, 5.0, 1.0);
+  restartLioAt(moved);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  EXPECT_TRUE(spinUntil([&] {return sawStateMessage("self map too small");}, 15s))
+    << last_state_message_;
+  spinUntil([] {return false;}, 3000ms);
+  EXPECT_TRUE(stateIs("LOST")) << last_state_message_;
+  EXPECT_FALSE(trusted_log_.back());
+  EXPECT_NE(last_state_message_.find("self map too small"), std::string::npos)
+    << last_state_message_;
+  EXPECT_TRUE(lookupMapToOdom().has_value()) << "map->odom must keep publishing in LOST";
+
+  const auto response = callRelocalize();
+  ASSERT_NE(response, nullptr);
+  EXPECT_FALSE(response->success);
+  EXPECT_NE(response->message.find("too small"), std::string::npos) << response->message;
+  EXPECT_TRUE(stateIs("LOST")) << last_state_message_;
+
+  // The map covers the start only: carried back there, an operator pose is verified
+  // against it (at `moved` the one keyframe sees nothing of the scan: no pose).
+  const Eigen::Isometry3d first_pose = planar(2.0, 2.0, 0.3);
+  world_map_to_odom_ = first_pose;
+  publishInitialPose(first_pose);
+  EXPECT_TRUE(spinUntil([&] {return stateIs("NORMAL");}, 15s)) << last_state_message_;
+  EXPECT_TRUE(settlesAt(first_pose));
+}
+
+// Once the map is big enough ~/relocalize searches it, from NORMAL as well.
+TEST_F(SelfMapNodeTest, RelocalizeServiceSearchesTheSelfMap)
+{
+  startMapping(planar(2.0, 2.0, 0.3));
+  // Too small at first.
+  {
+    const auto response = callRelocalize();
+    ASSERT_NE(response, nullptr);
+    EXPECT_FALSE(response->success);
+    EXPECT_NE(response->message.find("too small"), std::string::npos) << response->message;
+  }
+  driveRoom(mappingLoop());
+  spinUntil([&] {return selfMapStatus().keyframes >= 8;}, 3s);
+  spinUntil([] {return false;}, 3500ms);
+  const Eigen::Isometry3d here = trueBase();
+
+  const auto response = callRelocalize();
+  ASSERT_NE(response, nullptr);
+  EXPECT_TRUE(response->success) << response->message;
+  ASSERT_TRUE(spinUntil([&] {return sawStateMessage("global relocalization accepted");}, 30s))
+    << last_state_message_;
+  EXPECT_TRUE(settlesAt(here)) << mapToBaseError(here).first << " m";
+  EXPECT_TRUE(stateIs("NORMAL"));
+}
+
+// A LIO velocity fault is SUSPECT: the existing recovery (GICP from the last trusted
+// map->odom against the current self map) brings it back. No LOST.
+TEST_F(SelfMapNodeTest, VelocityFaultGoesSuspectAndRecoversAgainstTheSelfMap)
+{
+  startMapping(planar(2.0, 2.0, 0.3));
+  driveRoom(mappingLoop());
+  spinUntil([&] {return selfMapStatus().keyframes >= 8;}, 3s);
+  spinUntil([] {return false;}, 3500ms);
+
+  // The pose sample jumps 3 m (velocity fault); the odom frame, and the scans in it,
+  // did not move, so the last trusted map->odom still explains them.
+  const Eigen::Isometry3d first_pose = planar(2.0, 2.0, 0.3);
+  odom_to_base_ = odom_to_base_ * planar(3.0, 0.0, 0.0);
+  ASSERT_TRUE(spinUntil([&] {return sawState("SUSPECT");}, 5s));
+  // Output is held at the last trusted map->odom while SUSPECT.
+  EXPECT_TRUE(mapToOdomNear(first_pose));
+  ASSERT_TRUE(spinUntil([&] {return sawState("SUSPECT") && stateIs("NORMAL");}, 20s))
+    << last_state_message_;
+  EXPECT_FALSE(sawState("LOST"));
+  EXPECT_TRUE(mapToOdomNear(first_pose));
+}
+
 }  // namespace
 }  // namespace small_gicp_relocalization
 

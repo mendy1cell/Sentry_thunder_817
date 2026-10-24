@@ -41,6 +41,8 @@
 #include "small_gicp/registration/reduction_omp.hpp"
 #include "small_gicp/registration/registration.hpp"
 #include "small_gicp_relocalization/descriptor_search.hpp"
+#include "small_gicp_relocalization/component_params.hpp"
+#include "small_gicp_relocalization/gicp_target.hpp"
 #include "small_gicp_relocalization/global_reloc.hpp"
 #include "small_gicp_relocalization/ground_planarity.hpp"
 #include "small_gicp_relocalization/initial_guess.hpp"
@@ -50,6 +52,7 @@
 #include "small_gicp_relocalization/map_odom_estimator.hpp"
 #include "small_gicp_relocalization/observability.hpp"
 #include "small_gicp_relocalization/pose2.hpp"
+#include "small_gicp_relocalization/self_map.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_broadcaster.h"
 #include "tf2_ros/transform_listener.h"
@@ -146,10 +149,23 @@ private:
     std::optional<PositionPrior> prior;
   };
 
+  // The map data of the GICP and the global search. Both pointers are
+  // immutable objects that are swapped as a whole (the self map is rebuilt
+  // while the node runs); a consumer copies them once with currentMap() at the
+  // start of a run or job and works on that copy.
+  struct MapView
+  {
+    std::shared_ptr<const GicpTarget> target;  // nullptr: no GICP possible yet
+    std::shared_ptr<const MapBundle> bundle;   // nullptr: no global search possible
+  };
+
   // Everything the worker needs; immutable once queued.
   struct GlobalSearchJob
   {
     std::uint64_t id{0};
+    // The map the search runs against (copied when the job is built).
+    std::shared_ptr<const GicpTarget> target;
+    std::shared_ptr<const MapBundle> bundle;
     GlobalMode mode{GlobalMode::kGlobal};
     bool forced{false};
     std::optional<PositionPrior> prior;
@@ -205,12 +221,18 @@ private:
   // A registration object configured like register_ (3-DoF masks with
   // constrain_to_ground); every thread that runs GICP needs its own.
   std::unique_ptr<GicpRegistration> makeRegistration() const;
-  // One GICP run against the shared, read-only target from `guess` (map->odom).
+  // One GICP run against `target` (shared, read-only) from `guess` (map->odom).
   // `odom_to_base` is the grounding reference (identity without
   // constrain_to_ground). Safe to call from any thread with its own `reg`.
   GicpRun runGicp(
-    GicpRegistration & reg, const CovarianceCloud & source, const Eigen::Isometry3d & guess,
-    const Eigen::Isometry3d & odom_to_base, int num_threads) const;
+    GicpRegistration & reg, const GicpTarget & target, const CovarianceCloud & source,
+    const Eigen::Isometry3d & guess, const Eigen::Isometry3d & odom_to_base,
+    int num_threads) const;
+  // The current target / bundle (a consistent pair), copied under map_mutex_.
+  MapView currentMap() const;
+  // Installs a new target / bundle pair (self map rebuild); thread-safe.
+  void installMap(
+    std::shared_ptr<const GicpTarget> target, std::shared_ptr<const MapBundle> bundle);
   void performRegistration();
   void publishTransform();
   void initialPoseCallback(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg);
@@ -220,8 +242,27 @@ private:
   // nullopt (and logs) if the TF is not available.
   std::optional<Eigen::Isometry3d> mapPoseToMapToOdom(const Eigen::Isometry3d & map_to_base);
   // Queues the spawn prior as the initial pending seed (once, only before the
-  // first accepted result and only if no other seed is pending).
+  // first accepted result and only if no other seed is pending). Not used in
+  // self map mode (see startSelfMapIfReady()).
   void applySpawnPriorIfNeeded();
+
+  // ---- self map mode (no prior map) ----
+  // 20 Hz: once the first odom->base sample exists, INITIALIZING -> NORMAL with
+  // map->odom = init_pose (or the spawn prior pose). Takes state_mutex_.
+  void startSelfMapIfReady();
+  // Under state_mutex_, from the registration cycle: feeds the registered
+  // cloud of this cycle to the builder when the pose is trustworthy and
+  // schedules a rebuild of the target / bundle.
+  void updateSelfMap(
+    const pcl::PointCloud<pcl::PointXYZ> & cloud, const rclcpp::Time & scan_time);
+  // Under state_mutex_: hands a new snapshot to the background thread when the
+  // builder changed, refresh_period_s passed and the thread is idle.
+  void maybeRefreshSelfMap(double now_s);
+  // Background thread: snapshot -> target + bundle -> installMap().
+  void selfMapWorkerLoop();
+  // Under state_mutex_: the global status text while the self map is too small.
+  void updateSelfMapSearchStatus(double now_s);
+  std::string selfMapTooSmallText() const;
 
   // The next two run under state_mutex_.
   RegistrationPlan planRegistration() const;
@@ -260,7 +301,8 @@ private:
     const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response);
   // Worker thread side; touches neither state_mutex_ nor any member that the
-  // executor thread mutates (only the immutable target, bundle and params).
+  // executor thread mutates (only the job's immutable target and bundle and
+  // the params).
   void globalWorkerLoop();
   GlobalSearchResult runGlobalSearch(const GlobalSearchJob & job, GicpRegistration & reg) const;
   bool submitGlobalJob(GlobalSearchJob job);
@@ -350,11 +392,20 @@ private:
   std::mutex state_mutex_;
 
   // Global relocalization. All of it is inactive (global_enabled_ == false)
-  // without a map_bundle.
+  // without a map_bundle or a self map.
   std::string map_bundle_dir_;
-  bool global_enabled_{false};
+  // The search is possible now: a bundle is loaded, or (self map) the installed
+  // map has min_keyframes_for_search keyframes. Set by the self map thread.
+  std::atomic<bool> global_enabled_{false};
+  // The timer, the worker thread and the scan buffer exist (bundle or self map).
+  bool global_machinery_{false};
   GlobalRelocParams global_params_;
-  std::shared_ptr<const MapBundle> bundle_;  // immutable after construction
+  // Registration target and bundle: immutable objects, swapped as a pair under
+  // map_mutex_ (the self map is rebuilt in the background). Read them only with
+  // currentMap().
+  mutable std::mutex map_mutex_;
+  std::shared_ptr<const GicpTarget> target_;
+  std::shared_ptr<const MapBundle> bundle_;
   // map_ground_z - bundle ground_z: height of base_link above the bundle floor, added to the
   // query heights so they are heights above the floor like the bundle descriptors.
   double query_height_offset_{0.0};
@@ -383,12 +434,36 @@ private:
   rclcpp::TimerBase::SharedPtr global_timer_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr relocalize_srv_;
 
+  // Self map mode (self_map.enabled): no prior map, the map frame is the LIO odom
+  // frame at the start. Builder and bookkeeping are guarded by state_mutex_ and
+  // only touched on the executor thread; the background thread only receives
+  // immutable snapshots.
+  SelfMapNodeParams self_map_params_;
+  bool self_map_enabled_{false};
+  bool self_map_started_{false};
+  std::unique_ptr<SelfMapBuilder> self_map_builder_;
+  std::size_t self_map_keyframes_{0};
+  std::size_t self_map_points_{0};
+  // Keyframes of the map installed by the background thread (target + bundle).
+  std::atomic<std::size_t> self_map_installed_keyframes_{0};
+  std::uint64_t self_map_submitted_version_{0};
+  double self_map_last_submit_s_{-1.0e18};
+  // lio_epoch_ / adopt_generation_ of the previous mapping cycle: a cycle in which
+  // either changed may hold scans of two odom frames and is not mapped.
+  std::uint64_t self_map_last_epoch_{0};
+  std::uint64_t self_map_last_adopt_{0};
+  // Background rebuild (single flight), guarded by self_map_mutex_.
+  std::thread self_map_thread_;
+  std::mutex self_map_mutex_;
+  std::condition_variable self_map_cv_;
+  std::shared_ptr<const SelfMapSnapshot> self_map_job_;
+  bool self_map_busy_{false};
+  bool self_map_stop_{false};
+
   pcl::PointCloud<pcl::PointXYZ>::Ptr global_map_;
   pcl::PointCloud<pcl::PointXYZ>::Ptr accumulated_cloud_;
-  pcl::PointCloud<pcl::PointCovariance>::Ptr target_;
   pcl::PointCloud<pcl::PointCovariance>::Ptr source_;
 
-  std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> target_tree_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr status_pub_;
   bool publish_status_{false};
   std::string status_topic_;

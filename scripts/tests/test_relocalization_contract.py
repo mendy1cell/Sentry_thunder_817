@@ -46,11 +46,23 @@ class SmallGicpNormalizationTests(unittest.TestCase):
         self.assertIn("OpaqueFunction", launch)
         self.assertIn("RuntimeError", launch)
         self.assertIn("hero_normalized.yaml", launch)
+        # The one exception: self_map:=true (no prior map at all) excludes a prior.
+        self.assertIn("DeclareLaunchArgument('self_map', default_value='false'", launch)
+        self.assertIn("'self_map.enabled': self_map", launch)
+        self.assertIn("self_map:=true builds its own map and excludes a prior map", launch)
+        self.assertLess(
+            launch.index("if self_map == 'true':"),
+            launch.index("prior_map is required for small_gicp relocalization"),
+        )
 
     def test_prior_map_empty_rejected_in_source(self) -> None:
         source = CORE.read_text()
         self.assertIn("prior_pcd_file is empty", source)
         self.assertIn("throw std::invalid_argument", source)
+        # ... and a self map excludes any prior map, in the node and its config.
+        self.assertIn("self_map.enabled excludes a prior map", source)
+        config = HERO_CONFIG.read_text()
+        self.assertIn("self_map:\n      enabled: false", config)
 
     def test_registration_math_untouched(self) -> None:
         manifest = load_manifest()

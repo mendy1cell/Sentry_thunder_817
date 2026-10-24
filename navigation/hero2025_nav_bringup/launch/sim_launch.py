@@ -20,6 +20,9 @@ Two sim modes:
       Goals are sent from RViz (Nav2 Goal / Navigation 2 panel).
       Optional relocalization against a prior map:
           relocalization:=small_gicp prior_map:=/path/to/map.pcd
+      Without any prior map (map frame = LIO odom frame at the spawn pose, the
+      node builds a map of its own scans for LIO restart recovery):
+          relocalization:=small_gicp self_map:=true
       With relocalization:=none (default) an identity map->odom static
       publisher closes the frame chain (map == odom origin == spawn pose).
       test_command_source is NOT launched in navigation mode: nav2 owns the
@@ -80,6 +83,21 @@ def validate_sim_args(context, *args, **kwargs):
             f"of {', '.join(ALLOWED_SIM_RELOCALIZATION)}"
         )
     prior_map = LaunchConfiguration('prior_map').perform(context)
+    self_map = LaunchConfiguration('self_map').perform(context)
+    if self_map not in ('true', 'false'):
+        raise RuntimeError(
+            f"self_map must be 'true' or 'false', got '{self_map}'")
+    if self_map == 'true':
+        if relocalization != 'small_gicp':
+            raise RuntimeError(
+                "self_map:=true requires relocalization:=small_gicp "
+                f"(got '{relocalization}')"
+            )
+        if prior_map or LaunchConfiguration('map_bundle').perform(context):
+            raise RuntimeError(
+                "self_map:=true excludes a prior map: do not pass prior_map "
+                "or map_bundle (the self map builds its own)"
+            )
     if relocalization != 'none':
         if mode != 'navigation':
             raise RuntimeError(
@@ -87,10 +105,11 @@ def validate_sim_args(context, *args, **kwargs):
                 "is the prior-map producer and must not relocalize against "
                 "one"
             )
-        if not prior_map:
+        if not prior_map and self_map != 'true':
             raise RuntimeError(
                 "prior_map is required when relocalization != none: "
-                "pass prior_map:=/path/to/prior.pcd"
+                "pass prior_map:=/path/to/prior.pcd (or self_map:=true for "
+                "no prior map)"
             )
     return []
 
@@ -106,6 +125,7 @@ def generate_launch_description():
     relocalization = LaunchConfiguration('relocalization')
     prior_map = LaunchConfiguration('prior_map')
     map_bundle = LaunchConfiguration('map_bundle')
+    self_map = LaunchConfiguration('self_map')
     auto_drive = LaunchConfiguration('auto_drive')
 
     navigation_condition = PythonExpression(
@@ -267,6 +287,7 @@ def generate_launch_description():
             ),
             launch_arguments={'prior_pcd': prior_map,
                               'map_bundle': map_bundle,
+                              'self_map': self_map,
                               'use_sim_time': use_sim_time,
                               'publish_status': 'false',
                               'require_seed': 'false'}.items(),
@@ -350,6 +371,11 @@ def generate_launch_description():
             description='build_map_bundle directory enabling global '
             'relocalization for small_gicp (same map frame as prior_map); '
             'empty disables it'),
+        DeclareLaunchArgument(
+            'self_map', default_value='false',
+            description='relocalization:=small_gicp without any prior map: '
+            'the map frame is the LIO odom frame at the spawn pose and the '
+            'node builds a self map; excludes prior_map and map_bundle'),
         DeclareLaunchArgument(
             'acados_lib_dir',
             default_value=os.path.join(

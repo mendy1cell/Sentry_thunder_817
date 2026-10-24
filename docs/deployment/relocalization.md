@@ -44,6 +44,23 @@ spawn-point prior or from RViz `/initialpose`, and a lost lock is recovered
 by re-publishing `/initialpose`. A Scan Context based global relocalization
 is planned.
 
+## 没有先验地图：自建地图（`self_map:=true`）
+
+比赛完全没有先验地图（现场建图也来不及）时：
+
+```bash
+ros2 launch hero2025_nav_bringup modes_launch.py \
+  mode:=hardware_smoke relocalization:=small_gicp self_map:=true
+# 仿真：sim_launch.py mode:=navigation relocalization:=small_gicp self_map:=true
+```
+
+- 不传 `prior_map` / `map_bundle`；传了会在启动前报错（`self_map:=true` 与先验地图互斥，节点自己也会拒绝启动）。`self_map:=true` 只能和 `relocalization:=small_gicp` 一起用。默认 `self_map:=false`，原来的 `prior_map` 要求不变。
+- map 坐标系就是出发时的 LIO `odom` 系：`map->odom` 初值是 `init_pose`（默认恒等），打开 `spawn_prior.enabled` 时由出生点先验给出。拿到第一个 `odom->base_link` 就进 `NORMAL`，`pose_trusted` 为 `true`，不做 GICP。
+- **不做跟踪配准**：地图是同一个 LIO 自己建的，没有漂移信息，所以 `map->odom` 一直是初值，漂移不会被修正。状态只会因 LIO 健康事件（速度异常、发散、重启）离开 `NORMAL`。
+- 节点用 `NORMAL` 期间的扫描在线建图（每 2 Hz 一次，状态文本里的 `[self map: kf=N pts=M]` 是关键帧数和点数），后台每 3 s 重建一次配准目标和地图包。LIO 重启后：机器人没动，用内部种子（最后可信的 `map->base`）对当前自建地图配准恢复；机器人被搬动，种子被拒，再用自建地图做全图搜索，接受后 `map->odom` 变成新值，之后的扫描仍进同一张图。
+- 自建地图少于 3 个关键帧（`self_map.min_keyframes_for_search`）时不能搜索：状态文本是 `LOST: ... [global: self map too small (N of 3 keyframes installed)]`，`~/relocalize` 返回 `success: false`。开局先让机器人走一小段（几米，至少 3 个关键帧），再指望重启恢复。这时只能靠 `/initialpose` 手动给位姿（只在地图覆盖过的地方才验证得过）。
+- 限制：不修正漂移；`NORMAL` 里 LIO 慢漂也会进图（墙变厚）；对称场地（RMUL 点对称）下 `LOST` 的全图搜索会因歧义被拒，要手动 `/initialpose`；内部重启种子没有歧义检查，只靠严格的 `mean_error` 上限，上限要按场地标定（见包 README 的 “Self map mode”）；地图只含走过的地方。
+
 ## 现场建图（适应性训练）
 
 比赛前可能没有机会预先建图。适应性训练时让机器人在场地里跑一圈，用 LIO 的建图模式建出点云，再用一条命令得到先验地图和全局重定位地图包，不需要 CloudCompare。
@@ -111,7 +128,8 @@ is planned.
 
 ### Failure-mode checklist
 
-- No prior map / missing file: launch fails closed before node start.
+- No prior map / missing file: launch fails closed before node start
+  (`self_map:=true` is the explicit no-prior-map mode, see above).
 - small_gicp keeps rejecting (e.g. wrong initial pose): the state goes
   `SUSPECT` and then `LOST` (`/localization/pose_trusted` = `false`) with
   `map -> base` frozen; re-publish `/initialpose` to re-seed manually.

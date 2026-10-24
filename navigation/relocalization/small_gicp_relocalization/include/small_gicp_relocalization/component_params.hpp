@@ -10,6 +10,7 @@
 #include "small_gicp_relocalization/localization_state_machine.hpp"
 #include "small_gicp_relocalization/map_odom_estimator.hpp"
 #include "small_gicp_relocalization/observability.hpp"
+#include "small_gicp_relocalization/self_map.hpp"
 
 namespace small_gicp_relocalization
 {
@@ -22,6 +23,24 @@ ObservabilityParams declareObservabilityParams(rclcpp::Node & node);
 MapOdomEstimatorParams declareEstimatorParams(rclcpp::Node & node);
 LocalizationStateMachineParams declareStateMachineParams(rclcpp::Node & node);
 LioHealthParams declareLioHealthParams(rclcpp::Node & node);
+// `self_map.*` parameters: the mode switch, the SelfMapBuilder parameters and
+// the node's use of the map.
+struct SelfMapNodeParams
+{
+  // Self map mode: no prior map, the map frame is the LIO odom frame at the start.
+  bool enabled{false};
+  // Builder parameters. height_offset / ground_z / sensor_height keep their
+  // defaults here; the node sets ground_z to map_ground_z.
+  SelfMapParams builder;
+  // The registration target and the bundle are rebuilt at most this often [s],
+  // and only when the builder changed.
+  double refresh_period_s{3.0};
+  // Global searches are possible once the installed map has this many keyframes.
+  int min_keyframes_for_search{3};
+};
+
+// Declares the `self_map.*` parameters and validates them (std::invalid_argument).
+SelfMapNodeParams declareSelfMapParams(rclcpp::Node & node);
 // Declares the `global_reloc.*` parameters (including the SearchParams top_k,
 // distance_threshold and yaw_gate_sigmas) and validates them.
 GlobalRelocParams declareGlobalRelocParams(rclcpp::Node & node);

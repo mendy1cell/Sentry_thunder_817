@@ -173,6 +173,28 @@ if(BUILD_TESTING)
   target_include_directories(test_global_reloc PRIVATE include)
   target_link_libraries(test_global_reloc OpenMP::OpenMP_CXX)
   ament_target_dependencies(test_global_reloc Eigen3)
+  # Self map (Phase 3B): keyframe / voxel map builder for a match without a prior map.
+  ament_add_gtest(test_self_map
+    test/test_self_map.cpp
+    src/self_map.cpp
+    src/global_reloc.cpp
+    src/descriptor_search.cpp
+    src/bundle_builder.cpp
+    src/map_bundle.cpp
+    src/scan_context.cpp
+    src/pose2.cpp
+    TIMEOUT 300
+  )
+  target_include_directories(test_self_map PRIVATE include)
+  target_link_libraries(test_self_map OpenMP::OpenMP_CXX)
+  ament_target_dependencies(test_self_map Eigen3)
+  # Registration target construction (prior map load and self map rebuild).
+  ament_add_gtest(test_gicp_target
+    test/test_gicp_target.cpp
+  )
+  target_include_directories(test_gicp_target PRIVATE include)
+  target_link_libraries(test_gicp_target ${PROJECT_NAME})
+  ament_target_dependencies(test_gicp_target Eigen3 PCL)
   # Runs the installed-layout executable on a synthetic PCD.
   ament_add_gtest(test_build_map_bundle_tool
     test/test_build_map_bundle_tool.cpp
@@ -218,7 +240,7 @@ if(BUILD_TESTING)
   # Node-level regression tests: run the real node against a synthetic map.
   ament_add_gtest(test_relocalization_node
     test/test_relocalization_node.cpp
-    TIMEOUT 180
+    TIMEOUT 600
   )
   target_include_directories(test_relocalization_node PRIVATE include)
   target_link_libraries(test_relocalization_node ${PROJECT_NAME})

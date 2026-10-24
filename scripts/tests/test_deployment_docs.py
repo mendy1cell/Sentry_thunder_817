@@ -61,6 +61,7 @@ class DeploymentDocsContractTests(unittest.TestCase):
         for needle in ("small_gicp", "none", "prior_map", "/initialpose",
                        "Scan Context", "temporarily unavailable", "fail"):
             self.assertIn(needle, doc)
+        self.assertIn("self_map:=true", doc)
         for removed in ("shinji", "relocalization:=auto", "supervisor"):
             self.assertNotIn(removed, doc.lower())
 

@@ -237,4 +237,54 @@ GlobalRelocParams declareGlobalRelocParams(rclcpp::Node & node)
   return p;
 }
 
+SelfMapNodeParams declareSelfMapParams(rclcpp::Node & node)
+{
+  const SelfMapNodeParams defaults;
+  SelfMapNodeParams p;
+  node.declare_parameter("self_map.enabled", defaults.enabled);
+  p.enabled = node.get_parameter("self_map.enabled").as_bool();
+  p.refresh_period_s = declareDouble(
+    node, "self_map.refresh_period_s", defaults.refresh_period_s);
+  p.min_keyframes_for_search = declareInt(
+    node, "self_map.min_keyframes_for_search", defaults.min_keyframes_for_search);
+
+  SelfMapParams & b = p.builder;
+  const SelfMapParams & d = defaults.builder;
+  b.keyframe_distance_m = declareDouble(
+    node, "self_map.keyframe_distance_m", d.keyframe_distance_m);
+  b.keyframe_yaw_rad = declareDouble(node, "self_map.keyframe_yaw_rad", d.keyframe_yaw_rad);
+  b.min_keyframe_points = declareInt(
+    node, "self_map.min_keyframe_points", d.min_keyframe_points);
+  b.max_keyframes = declareInt(node, "self_map.max_keyframes", d.max_keyframes);
+  b.map_voxel_m = declareDouble(node, "self_map.map_voxel_m", d.map_voxel_m);
+  b.max_map_points = declareInt(node, "self_map.max_map_points", d.max_map_points);
+  b.query_voxel_m = declareDouble(node, "self_map.query_voxel_m", d.query_voxel_m);
+  b.scan_context.num_rings = declareInt(
+    node, "self_map.scan_context.num_rings", d.scan_context.num_rings);
+  b.scan_context.num_sectors = declareInt(
+    node, "self_map.scan_context.num_sectors", d.scan_context.num_sectors);
+  b.scan_context.max_radius = declareDouble(
+    node, "self_map.scan_context.max_radius", d.scan_context.max_radius);
+
+  requirePositive("self_map.refresh_period_s", p.refresh_period_s);
+  requireAtLeastOne("self_map.min_keyframes_for_search", p.min_keyframes_for_search);
+  requirePositive("self_map.keyframe_distance_m", b.keyframe_distance_m);
+  requirePositive("self_map.keyframe_yaw_rad", b.keyframe_yaw_rad);
+  requireAtLeastOne("self_map.min_keyframe_points", b.min_keyframe_points);
+  requireAtLeastOne("self_map.max_keyframes", b.max_keyframes);
+  requirePositive("self_map.map_voxel_m", b.map_voxel_m);
+  requireAtLeastOne("self_map.max_map_points", b.max_map_points);
+  requirePositive("self_map.query_voxel_m", b.query_voxel_m);
+  requireAtLeastOne("self_map.scan_context.num_rings", b.scan_context.num_rings);
+  requireAtLeastOne("self_map.scan_context.num_sectors", b.scan_context.num_sectors);
+  requirePositive("self_map.scan_context.max_radius", b.scan_context.max_radius);
+  // Throws std::invalid_argument for whatever the checks above do not cover.
+  validateSelfMapParams(b);
+  if (p.min_keyframes_for_search > b.max_keyframes) {
+    throw std::invalid_argument(
+      "parameter self_map.min_keyframes_for_search must be <= self_map.max_keyframes");
+  }
+  return p;
+}
+
 }  // namespace small_gicp_relocalization

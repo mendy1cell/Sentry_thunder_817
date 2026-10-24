@@ -1,6 +1,9 @@
 """HERO normalized small_gicp first-tier relocalization launch.
 
 Requires an explicit prior map path; the node fails closed without one.
+The only exception is `self_map:=true` (no prior map at all: the map frame is
+the LIO odom frame at the start and the node builds a map of its own scans);
+it excludes `prior_pcd` and `map_bundle`.
 """
 
 import os
@@ -15,6 +18,18 @@ from launch_ros.actions import Node
 def validate_prior_map(context, *args, **kwargs):
     prior_map = LaunchConfiguration('prior_pcd').perform(context)
     map_bundle = LaunchConfiguration('map_bundle').perform(context)
+    self_map = LaunchConfiguration('self_map').perform(context)
+    if self_map not in ('true', 'false'):
+        raise RuntimeError(
+            f"self_map must be 'true' or 'false', got '{self_map}'")
+    if self_map == 'true':
+        # The self map is the only map: a prior would be a second definition
+        # of the map frame (the node refuses it too).
+        if prior_map or map_bundle:
+            raise RuntimeError(
+                'self_map:=true builds its own map and excludes a prior map: '
+                'do not pass prior_pcd or map_bundle')
+        return []
     if map_bundle:
         # Global relocalization data; the node validates the contents and
         # fails fast on a broken bundle.
@@ -42,6 +57,7 @@ def generate_launch_description():
     publish_status = LaunchConfiguration('publish_status')
     require_seed = LaunchConfiguration('require_seed')
     map_bundle = LaunchConfiguration('map_bundle')
+    self_map = LaunchConfiguration('self_map')
 
     node = Node(
         package='small_gicp_relocalization',
@@ -53,7 +69,8 @@ def generate_launch_description():
                      'use_sim_time': use_sim_time,
                      'publish_status': publish_status,
                      'require_seed_for_initial_alignment': require_seed,
-                     'map_bundle': map_bundle}],
+                     'map_bundle': map_bundle,
+                     'self_map.enabled': self_map}],
     )
 
     return LaunchDescription([
@@ -70,6 +87,12 @@ def generate_launch_description():
                                           'for global relocalization (same '
                                           'map frame as the prior PCD); '
                                           'empty disables it'),
+        DeclareLaunchArgument('self_map', default_value='false',
+                              description='no prior map: the map frame is '
+                                          'the LIO odom frame at the start '
+                                          'and the node builds a self map '
+                                          '(excludes prior_pcd and '
+                                          'map_bundle)'),
         OpaqueFunction(function=validate_prior_map),
         node,
     ])

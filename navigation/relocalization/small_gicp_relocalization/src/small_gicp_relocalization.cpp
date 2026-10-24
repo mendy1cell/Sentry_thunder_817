@@ -37,6 +37,18 @@
 namespace small_gicp_relocalization
 {
 
+namespace
+{
+
+// Prior sigma of map->odom when the self map mode starts: the map frame IS the
+// LIO odom frame at the start (or the configured init_pose / spawn pose), so
+// the pose is known by definition and tracking never observes it again.
+constexpr double kSelfMapStartSigmaXy = 0.05;   // [m]
+constexpr double kSelfMapStartSigmaYaw = 0.02;  // [rad]
+constexpr double kRadToDeg = 57.29577951308232;
+
+}  // namespace
+
 SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptions & options)
 : Node("small_gicp_relocalization", options),
   result_t_(Eigen::Isometry3d::Identity())
@@ -158,9 +170,31 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
       "state tracking mean error).",
       global_params_.max_accept_mean_error, max_registration_mean_error_);
   }
+  self_map_params_ = declareSelfMapParams(*this);
+  self_map_enabled_ = self_map_params_.enabled;
+  self_map_params_.builder.ground_z = map_ground_z_;
   trusted_base_lag_ = static_cast<std::size_t>(lio_health_params.velocity_confirm_samples);
   // Without a base frame there is no odom->base_link to watch.
   lio_health_enabled_ = !robot_base_frame_.empty();
+  if (self_map_enabled_) {
+    // The self map is the only map: a prior map would be a second, conflicting
+    // definition of the map frame.
+    if (!prior_pcd_file_.empty() || !map_bundle_dir_.empty()) {
+      throw std::invalid_argument(
+        "self_map.enabled excludes a prior map: the self map builds its own map in the LIO odom "
+        "frame of the start. Unset prior_pcd_file and map_bundle (or disable self_map.enabled)");
+    }
+    if (robot_base_frame_.empty()) {
+      throw std::invalid_argument(
+        "self_map.enabled needs robot_base_frame: the map frame starts at odom->base_link and "
+        "the self map is built from the base pose");
+    }
+    try {
+      self_map_builder_ = std::make_unique<SelfMapBuilder>(self_map_params_.builder);
+    } catch (const std::exception & ex) {
+      throw std::invalid_argument(std::string("invalid self_map parameters: ") + ex.what());
+    }
+  }
   if (!map_bundle_dir_.empty()) {
     if (robot_base_frame_.empty()) {
       throw std::invalid_argument(
@@ -174,6 +208,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
         "map_bundle '" + map_bundle_dir_ + "' is invalid: " + ex.what());
     }
     global_enabled_ = true;
+    global_machinery_ = true;
     // Descriptor heights are above the bundle floor, the query is built relative to base_link
     // (which sits at map_ground_z): raise it by the height of base_link above the floor.
     query_height_offset_ = baseHeightAboveGround(map_ground_z_, bundle_->ground_z);
@@ -200,7 +235,8 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
       map_bundle_dir_.c_str(), bundle_->keyframes.size(), bundle_->augment_count,
       bundle_->params.num_rings, bundle_->params.num_sectors);
   }
-  state_reason_ = "waiting for first alignment";
+  state_reason_ = self_map_enabled_ ? "waiting for the first odom->base_link sample" :
+    "waiting for first alignment";
   if (spawn_prior_enabled_) {
     // Throws std::invalid_argument on a bad side or malformed coordinates.
     spawn_prior_map_to_base_ = spawnPriorMapToBase(
@@ -227,19 +263,31 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(this);
 
-  loadGlobalMap(prior_pcd_file_);
-
-  // Downsample points and convert them into pcl::PointCloud<pcl::PointCovariance>
-  target_ = small_gicp::voxelgrid_sampling_omp<
-    pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
-    *global_map_, global_leaf_size_);
-
-  // Estimate covariances of points
-  small_gicp::estimate_covariances_omp(*target_, num_neighbors_, num_threads_);
-
-  // Create KdTree for target
-  target_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
-    target_, small_gicp::KdTreeBuilderOMP(num_threads_));
+  if (self_map_enabled_) {
+    // No target yet: the first snapshot with a keyframe installs it.
+    query_height_offset_ = baseHeightAboveGround(map_ground_z_, self_map_params_.builder.ground_z);
+    global_machinery_ = true;
+    RCLCPP_INFO(
+      this->get_logger(),
+      "Self map mode: no prior map. The map frame starts as the LIO odom frame (map->odom = %s, "
+      "base_link on the ground at z=%.3f); tracking registration is OFF (a map built by the same "
+      "LIO session cannot correct its drift). Scans of trusted NORMAL time build a self map "
+      "(keyframe every %.1f m / %.0f deg, rebuilt every %.1f s) for the LIO restart recovery "
+      "seed and global searches (from %d keyframes)",
+      spawn_prior_enabled_ ? "the spawn prior pose" : "init_pose", map_ground_z_,
+      self_map_params_.builder.keyframe_distance_m,
+      self_map_params_.builder.keyframe_yaw_rad * kRadToDeg,
+      self_map_params_.refresh_period_s, self_map_params_.min_keyframes_for_search);
+  } else {
+    loadGlobalMap(prior_pcd_file_);
+    // Downsample, covariances, KdTree (the same function rebuilds the self map).
+    target_ = buildGicpTarget(*global_map_, global_leaf_size_, num_neighbors_, num_threads_);
+    if (!target_) {
+      throw std::invalid_argument(
+        "the prior map has too few usable points for the registration target: " +
+        prior_pcd_file_);
+    }
+  }
 
   pcd_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
     input_cloud_topic_, rclcpp::SensorDataQoS(),
@@ -278,7 +326,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     std::bind(
       &SmallGicpRelocalizationNode::relocalizeService, this, std::placeholders::_1,
       std::placeholders::_2));
-  if (global_enabled_) {
+  if (global_machinery_) {
     global_timer_ = this->create_wall_timer(
       std::chrono::milliseconds(100),
       std::bind(&SmallGicpRelocalizationNode::globalRelocTick, this));
@@ -288,11 +336,15 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     publishPoseTrusted(true);
     publishState();
   }
-  if (global_enabled_) {
+  if (global_machinery_) {
     // The searches run on a worker thread: the executor (single threaded when
     // the node is run as a component) only hands jobs over and applies results.
     // Started last so that a throwing constructor never leaves a thread behind.
     global_thread_ = std::thread(&SmallGicpRelocalizationNode::globalWorkerLoop, this);
+  }
+  if (self_map_enabled_) {
+    // Rebuilds the target and bundle from the snapshots (single flight).
+    self_map_thread_ = std::thread(&SmallGicpRelocalizationNode::selfMapWorkerLoop, this);
   }
 }
 
@@ -305,6 +357,14 @@ SmallGicpRelocalizationNode::~SmallGicpRelocalizationNode()
   global_cv_.notify_all();
   if (global_thread_.joinable()) {
     global_thread_.join();
+  }
+  {
+    std::lock_guard<std::mutex> lock(self_map_mutex_);
+    self_map_stop_ = true;
+  }
+  self_map_cv_.notify_all();
+  if (self_map_thread_.joinable()) {
+    self_map_thread_.join();
   }
 }
 
@@ -344,11 +404,11 @@ void SmallGicpRelocalizationNode::registeredPcdCallback(
 {
   pcl::PointCloud<pcl::PointXYZ>::Ptr scan(new pcl::PointCloud<pcl::PointXYZ>());
   pcl::fromROSMsg(*msg, *scan);
-  const double now_s = global_enabled_ ? this->now().seconds() : 0.0;
+  const double now_s = global_machinery_ ? this->now().seconds() : 0.0;
   std::lock_guard<std::mutex> lock(state_mutex_);
   last_scan_time_ = msg->header.stamp;
   *accumulated_cloud_ += *scan;
-  if (global_enabled_ && !scan->empty()) {
+  if (global_machinery_ && !scan->empty()) {
     pushScan(scan, msg->header.stamp, now_s);
   }
 }
@@ -374,12 +434,22 @@ void SmallGicpRelocalizationNode::performRegistration()
     estimator_.predict(motion.distance_m, motion.dyaw_rad, motion.dt_s);
     plan = planRegistration();
     registration_scan_time = last_scan_time_;
+    if (self_map_enabled_) {
+      updateSelfMap(*registration_cloud, registration_scan_time);
+    }
     // The pending seed is deliberately NOT cleared here: it is consumed only
     // after a registration attempt was actually run with it (see below), so
     // cycles that bail out early (no TF, ...) cannot lose it.
   }
   if (registration_cloud->empty()) {
     RCLCPP_WARN(this->get_logger(), "No accumulated points to process.");
+    return;
+  }
+  if (self_map_enabled_ && (plan.kind == GuessKind::kTracking || plan.kind == GuessKind::kInitPose)) {
+    // Self map mode: tracking is OFF. The map is built from this very LIO
+    // session, so registering against it would only confirm the LIO's own
+    // drift; no GICP, no observation, no state change from here (SUSPECT and LOST
+    // come from the LIO health events only).
     return;
   }
   if (plan.kind == GuessKind::kNone) {
@@ -397,6 +467,16 @@ void SmallGicpRelocalizationNode::performRegistration()
     RCLCPP_WARN_THROTTLE(
       this->get_logger(), *this->get_clock(), 5000,
       "Skipping GICP until an initial seed is available");
+    publish_status(false);
+    return;
+  }
+
+  // One copy of the pointers for the whole run: a self map swap meanwhile is harmless.
+  const MapView map = currentMap();
+  if (!map.target) {
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 5000,
+      "Skipping GICP: no registration target yet (the self map has no keyframe installed)");
     publish_status(false);
     return;
   }
@@ -434,7 +514,8 @@ void SmallGicpRelocalizationNode::performRegistration()
     return;
   }
 
-  const GicpRun run = runGicp(*register_, *source_, plan.guess, odom_to_base, num_threads_);
+  const GicpRun run =
+    runGicp(*register_, *map.target, *source_, plan.guess, odom_to_base, num_threads_);
   const RegistrationEval & eval = run.eval;
   const double mean_error = run.mean_error;
 
@@ -466,9 +547,23 @@ void SmallGicpRelocalizationNode::performRegistration()
   publish_status(accepted);
 }
 
+SmallGicpRelocalizationNode::MapView SmallGicpRelocalizationNode::currentMap() const
+{
+  std::lock_guard<std::mutex> lock(map_mutex_);
+  return MapView{target_, bundle_};
+}
+
+void SmallGicpRelocalizationNode::installMap(
+  std::shared_ptr<const GicpTarget> target, std::shared_ptr<const MapBundle> bundle)
+{
+  std::lock_guard<std::mutex> lock(map_mutex_);
+  target_ = std::move(target);
+  bundle_ = std::move(bundle);
+}
+
 SmallGicpRelocalizationNode::GicpRun SmallGicpRelocalizationNode::runGicp(
-  GicpRegistration & reg, const CovarianceCloud & source, const Eigen::Isometry3d & guess,
-  const Eigen::Isometry3d & odom_to_base, int num_threads) const
+  GicpRegistration & reg, const GicpTarget & target, const CovarianceCloud & source,
+  const Eigen::Isometry3d & guess, const Eigen::Isometry3d & odom_to_base, int num_threads) const
 {
   Eigen::Isometry3d initial_guess = guess;
   if (constrain_to_ground_) {
@@ -479,8 +574,8 @@ SmallGicpRelocalizationNode::GicpRun SmallGicpRelocalizationNode::runGicp(
   reg.rejector.max_dist_sq = max_dist_sq_;
   reg.optimizer.max_iterations = max_iterations_;
 
-  // target_ and target_tree_ are only read: safe to share between threads.
-  auto result = reg.align(*target_, source, *target_tree_, initial_guess);
+  // The target is immutable and only read: safe to share between threads.
+  auto result = reg.align(*target.cloud, source, *target.tree, initial_guess);
 
   GicpRun run;
   run.converged = result.converged;
@@ -821,6 +916,7 @@ void SmallGicpRelocalizationNode::publishTransform()
 {
   // Piggybacks on the 20 Hz timer: watch the LIO before choosing the output.
   pollLioHealth();
+  startSelfMapIfReady();
 
   Eigen::Isometry3d map_to_odom;
   {
@@ -904,7 +1000,9 @@ std::optional<Eigen::Isometry3d> SmallGicpRelocalizationNode::mapPoseToMapToOdom
 
 void SmallGicpRelocalizationNode::applySpawnPriorIfNeeded()
 {
-  if (!spawn_prior_enabled_ || spawn_prior_applied_) {
+  // Self map mode: the spawn pose defines the map frame at the start, there is no
+  // map to align a seed against (see startSelfMapIfReady()).
+  if (!spawn_prior_enabled_ || spawn_prior_applied_ || self_map_enabled_) {
     return;
   }
   {
@@ -950,6 +1048,10 @@ void SmallGicpRelocalizationNode::publishState()
   if (!global_status_.empty()) {
     message.data += " [global: " + global_status_ + "]";
   }
+  if (self_map_enabled_) {
+    message.data += " [self map: kf=" + std::to_string(self_map_keyframes_) +
+      " pts=" + std::to_string(self_map_points_) + "]";
+  }
   state_pub_->publish(message);
 }
 
@@ -971,15 +1073,221 @@ void SmallGicpRelocalizationNode::publish_status(bool accepted)
 }
 
 // ---------------------------------------------------------------------------
-// Global relocalization
+// Self map mode
 // ---------------------------------------------------------------------------
 
-namespace
+void SmallGicpRelocalizationNode::startSelfMapIfReady()
 {
+  if (!self_map_enabled_ || self_map_started_) {
+    return;  // only the executor thread writes self_map_started_
+  }
+  Eigen::Isometry3d odom_to_base;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!has_odom_to_base_) {
+      return;
+    }
+    if (state_machine_.state() != LocalizationState::INITIALIZING) {
+      self_map_started_ = true;  // somebody else (an operator seed) initialized the pose
+      return;
+    }
+    odom_to_base = latest_odom_to_base_;
+  }
+  // The map frame starts at the configured pose: init_pose, or the spawn prior
+  // pose (converted with the current odom->base like /initialpose).
+  Eigen::Isometry3d map_to_odom = init_pose_t_;
+  if (spawn_prior_enabled_) {
+    const auto spawn = mapPoseToMapToOdom(spawn_prior_map_to_base_);
+    if (!spawn) {
+      return;  // retried at the next tick
+    }
+    map_to_odom = *spawn;
+  } else if (constrain_to_ground_) {
+    map_to_odom = constrainMapToOdomToGround(map_to_odom, odom_to_base, map_ground_z_);
+  }
 
-constexpr double kRadToDeg = 57.29577951308232;
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (self_map_started_ || state_machine_.state() != LocalizationState::INITIALIZING) {
+    self_map_started_ = true;
+    return;
+  }
+  result_t_ = map_to_odom;
+  Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
+  covariance.diagonal() << kSelfMapStartSigmaXy * kSelfMapStartSigmaXy,
+    kSelfMapStartSigmaXy * kSelfMapStartSigmaXy, kSelfMapStartSigmaYaw * kSelfMapStartSigmaYaw;
+  estimator_.initialize(fromIsometry(result_t_), covariance);
+  anchorTrusted();
+  ++adopt_generation_;
+  self_map_started_ = true;
+  const Pose2 start = fromIsometry(result_t_ * latest_odom_to_base_);
+  RCLCPP_INFO(
+    this->get_logger(),
+    "Self map mode started: map->odom = %s (map->base %.2f, %.2f, %.1f deg); the first scans "
+    "become the self map",
+    spawn_prior_enabled_ ? "spawn prior pose" : "init_pose", start.x, start.y,
+    start.yaw * kRadToDeg);
+  handleStateChange(
+    state_machine_.onSeedAccepted(),
+    "self map mode: the map frame starts at the LIO odom frame (no prior map)");
+}
 
-}  // namespace
+void SmallGicpRelocalizationNode::updateSelfMap(
+  const pcl::PointCloud<pcl::PointXYZ> & cloud, const rclcpp::Time & scan_time)
+{
+  const bool stable = lio_epoch_ == self_map_last_epoch_ &&
+    adopt_generation_ == self_map_last_adopt_;
+  self_map_last_epoch_ = lio_epoch_;
+  self_map_last_adopt_ = adopt_generation_;
+  const double now_s = this->now().seconds();
+
+  // Only trusted time builds the map: NORMAL, no seed under way (the pose is about
+  // to be replaced), no LIO velocity fault, a live odom->base, and a cycle whose
+  // scans all belong to one odom frame and one map->odom.
+  const bool can_map = self_map_started_ && stable &&
+    state_machine_.state() == LocalizationState::NORMAL && !pending_seed_.pending() &&
+    !lio_health_.velocityFaultActive() && has_odom_to_base_ && !lio_stale_;
+  if (can_map) {
+    Eigen::Isometry3d odom_to_base = latest_odom_to_base_;
+    try {
+      odom_to_base = tf2::transformToEigen(
+        tf_buffer_->lookupTransform(odom_frame_, robot_base_frame_, scan_time).transform);
+    } catch (const tf2::TransformException &) {
+      // The latest sample is the best available pose.
+    }
+    const Eigen::Isometry3d map_to_odom = result_t_;
+    const Eigen::Isometry3d map_to_base = map_to_odom * odom_to_base;
+    const Eigen::Isometry3f to_map = map_to_odom.cast<float>();
+    std::vector<Eigen::Vector3f> points;
+    points.reserve(cloud.size());
+    for (const pcl::PointXYZ & p : cloud.points) {
+      if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+        points.push_back(to_map * Eigen::Vector3f(p.x, p.y, p.z));
+      }
+    }
+    self_map_builder_->addScan(
+      fromIsometry(map_to_base), points, map_to_base.translation().z());
+    self_map_keyframes_ = self_map_builder_->keyframeCount();
+    self_map_points_ = self_map_builder_->pointCount();
+    RCLCPP_INFO_THROTTLE(
+      this->get_logger(), *this->get_clock(), 5000, "Self map: kf=%zu pts=%zu (installed kf=%zu)",
+      self_map_keyframes_, self_map_points_, self_map_installed_keyframes_.load());
+  }
+  maybeRefreshSelfMap(now_s);
+}
+
+void SmallGicpRelocalizationNode::maybeRefreshSelfMap(double now_s)
+{
+  if (self_map_builder_->version() == self_map_submitted_version_ ||
+    now_s - self_map_last_submit_s_ < self_map_params_.refresh_period_s)
+  {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(self_map_mutex_);
+    if (self_map_busy_) {
+      return;  // single flight: the next cycle tries again
+    }
+  }
+  // snapshot() copies the descriptors and points; the thread only gets the
+  // immutable result, the builder stays on this thread.
+  std::shared_ptr<const SelfMapSnapshot> snapshot = self_map_builder_->snapshot();
+  self_map_submitted_version_ = snapshot->version;
+  self_map_last_submit_s_ = now_s;
+  {
+    std::lock_guard<std::mutex> lock(self_map_mutex_);
+    self_map_job_ = std::move(snapshot);
+    self_map_busy_ = true;
+  }
+  self_map_cv_.notify_one();
+}
+
+void SmallGicpRelocalizationNode::selfMapWorkerLoop()
+{
+  while (true) {
+    std::shared_ptr<const SelfMapSnapshot> snapshot;
+    {
+      std::unique_lock<std::mutex> lock(self_map_mutex_);
+      self_map_cv_.wait(lock, [this] {return self_map_stop_ || self_map_job_ != nullptr;});
+      if (self_map_stop_) {
+        return;
+      }
+      snapshot = std::move(self_map_job_);
+      self_map_job_.reset();
+    }
+    try {
+      const auto start = std::chrono::steady_clock::now();
+      auto target = buildGicpTarget(
+        snapshot->map_points, global_leaf_size_, num_neighbors_, global_params_.num_threads);
+      if (target) {
+        // The bundle aliases the snapshot (no copy of the descriptors); the
+        // snapshot lives as long as any user of the bundle.
+        const std::shared_ptr<const MapBundle> bundle(snapshot, &snapshot->bundle);
+        const std::size_t target_points = target->size();
+        installMap(std::move(target), bundle);
+        self_map_installed_keyframes_ = snapshot->keyframe_count;
+        const bool first_search_map = !global_enabled_ &&
+          snapshot->keyframe_count >= static_cast<std::size_t>(
+          self_map_params_.min_keyframes_for_search);
+        if (first_search_map) {
+          global_enabled_ = true;  // after installMap(): the bundle is set
+        }
+        RCLCPP_INFO(
+          this->get_logger(),
+          "Self map installed: %zu keyframes, %zu map points, target %zu points (%.2f s)%s",
+          snapshot->keyframe_count, snapshot->map_points.size(), target_points,
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
+          first_search_map ? "; global search enabled" : "");
+      } else {
+        RCLCPP_WARN(
+          this->get_logger(), "Self map not installed: too few usable points (%zu)",
+          snapshot->map_points.size());
+      }
+    } catch (const std::exception & ex) {
+      RCLCPP_ERROR(this->get_logger(), "Self map rebuild failed: %s", ex.what());
+    }
+    snapshot.reset();
+    std::lock_guard<std::mutex> lock(self_map_mutex_);
+    self_map_busy_ = false;
+  }
+}
+
+std::string SmallGicpRelocalizationNode::selfMapTooSmallText() const
+{
+  return "self map too small (" + std::to_string(self_map_installed_keyframes_.load()) +
+         " of " + std::to_string(self_map_params_.min_keyframes_for_search) +
+         " keyframes installed)";
+}
+
+void SmallGicpRelocalizationNode::updateSelfMapSearchStatus(double /*now_s*/)
+{
+  static const std::string kPrefix = "self map too small";
+  const bool stale_text = global_status_.compare(0, kPrefix.size(), kPrefix) == 0;
+  if (global_enabled_) {
+    if (stale_text) {
+      setGlobalStatus("");
+    }
+    return;
+  }
+  // The automatic search would start here (see globalTrigger()).
+  const bool searching = state_machine_.state() == LocalizationState::LOST ||
+    (state_machine_.state() == LocalizationState::SUSPECT &&
+    state_machine_.recoveryFailures() >= 1);
+  if (searching) {
+    const std::string text = selfMapTooSmallText();
+    if (global_status_ != text) {
+      RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 5000,
+        "Cannot search the place of the robot: %s", text.c_str());
+    }
+    setGlobalStatus(text);
+  } else if (stale_text) {
+    setGlobalStatus("");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Global relocalization
+// ---------------------------------------------------------------------------
 
 const char * SmallGicpRelocalizationNode::modeName(GlobalMode mode)
 {
@@ -1122,6 +1430,11 @@ bool SmallGicpRelocalizationNode::launchGlobalSearch(const GlobalTrigger & trigg
   if (!scanBufferWarm(now_s)) {
     return false;
   }
+  // The job works on this copy of the map, whatever the self map rebuild swaps meanwhile.
+  const MapView map = currentMap();
+  if (!map.target || !map.bundle) {
+    return false;
+  }
   // Pose of the base in odom at the newest scan: the reference of the query
   // frame and of the candidate poses. The scans themselves are registered
   // clouds in the odom frame, so no per-scan transform is needed to merge
@@ -1147,6 +1460,8 @@ bool SmallGicpRelocalizationNode::launchGlobalSearch(const GlobalTrigger & trigg
 
   GlobalSearchJob job;
   job.id = ++global_job_counter_;
+  job.target = map.target;
+  job.bundle = map.bundle;
   job.mode = trigger.mode;
   job.forced = trigger.forced;
   job.prior = trigger.prior;
@@ -1216,6 +1531,12 @@ void SmallGicpRelocalizationNode::globalRelocTick()
     applyGlobalResult(*finished, now_s);
   }
   pruneScanBuffer(now_s);
+  if (self_map_enabled_) {
+    updateSelfMapSearchStatus(now_s);
+  }
+  if (!global_enabled_) {
+    return;
+  }
   if (globalBusy()) {
     return;
   }
@@ -1340,7 +1661,8 @@ void SmallGicpRelocalizationNode::relocalizeService(
 {
   if (!global_enabled_) {
     response->success = false;
-    response->message = "no map_bundle loaded: global relocalization is disabled";
+    response->message = self_map_enabled_ ?
+      selfMapTooSmallText() : "no map_bundle loaded: global relocalization is disabled";
     return;
   }
   {
@@ -1377,6 +1699,9 @@ void SmallGicpRelocalizationNode::globalWorkerLoop()
       result.outcome = GlobalOutcome::kAborted;
     }
     result.job.scans.clear();
+    result.job.target.reset();
+    result.job.bundle.reset();
+    job = GlobalSearchJob();  // drop the map copy before the next (long) wait
     std::lock_guard<std::mutex> lock(global_mutex_);
     global_result_ = std::move(result);
   }
@@ -1392,6 +1717,8 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
   GlobalSearchResult out;
   out.job = job;
   out.job.scans.clear();
+  // The map of this job (copied when it was built; the self map may be swapped meanwhile).
+  const MapBundle & bundle = *job.bundle;
 
   // Registered clouds are in the odom frame: the union is exact.
   pcl::PointCloud<pcl::PointXYZ> merged;
@@ -1407,7 +1734,7 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
   }
 
   const std::vector<Eigen::Vector3f> query = buildQueryPoints(
-    odom_points, job.ref_odom_to_base, bundle_->params.max_radius,
+    odom_points, job.ref_odom_to_base, bundle.params.max_radius,
     global_params_.query_voxel_size, query_height_offset_);
   out.query_points = query.size();
   if (query.size() < static_cast<std::size_t>(global_params_.min_query_points)) {
@@ -1416,7 +1743,7 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
     return out;
   }
 
-  const Descriptor descriptor = makeScanContext(query, bundle_->params);
+  const Descriptor descriptor = makeScanContext(query, bundle.params);
   // Search a pool, then keep the best distinct places (see GlobalRelocParams).
   SearchParams pool = global_params_.search;
   pool.top_k *= kCandidatePoolFactor;
@@ -1424,14 +1751,14 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
   std::vector<Candidate> candidates;
   switch (job.mode) {
     case GlobalMode::kGlobal:
-      candidates = searchCandidates(*bundle_, descriptor, pool, std::nullopt);
+      candidates = searchCandidates(bundle, descriptor, pool, std::nullopt);
       break;
     case GlobalMode::kSpawnPrior:
-      candidates = searchCandidates(*bundle_, descriptor, pool, job.prior);
+      candidates = searchCandidates(bundle, descriptor, pool, job.prior);
       break;
     case GlobalMode::kSuspectLocal:
       candidates = searchLocalThenGlobal(
-        *bundle_, descriptor, pool, job.prior, global_params_.suspect_global_fallback_candidates);
+        bundle, descriptor, pool, job.prior, global_params_.suspect_global_fallback_candidates);
       max_candidates += static_cast<std::size_t>(global_params_.suspect_global_fallback_candidates);
       break;
   }
@@ -1477,8 +1804,8 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
       map_to_base.translation() << candidate.xy.x(), candidate.xy.y(), map_ground_z_;
       map_to_base.linear() = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
       const GicpRun run = runGicp(
-        reg, *source, mapToOdomFromBasePose(map_to_base, base_to_odom), job.ref_odom_to_base,
-        threads);
+        reg, *job.target, *source, mapToOdomFromBasePose(map_to_base, base_to_odom),
+        job.ref_odom_to_base, threads);
       const RegistrationEval & eval = run.eval;
       HypothesisOutcome outcome;
       outcome.plausible = eval.quality_ok && eval.continuous && eval.finite && eval.obs.valid &&
@@ -1522,7 +1849,7 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
   if (job.prior && local_only) {
     verification.pose_prior = job.prior;
     verification.pose_prior_yaw_gate_sigmas = global_params_.search.yaw_gate_sigmas;
-    verification.pose_prior_min_yaw_gate = 2.0 * sectorWidth(bundle_->params.num_sectors);
+    verification.pose_prior_min_yaw_gate = 2.0 * sectorWidth(bundle.params.num_sectors);
   }
 
   const VerificationResult verdict = verifyCandidates(

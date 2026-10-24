@@ -9,6 +9,89 @@
   - 方案：全图搜索被判为歧义后，以最后可信的 map→base 为中心、半个场地为半径建一个 `PositionPrior`，重新验证一次，选离它更近的那个对称位姿。只要机器人被搬动的距离小于它到对称点的距离，就能选对。
   - 触发条件：实测或比赛中遇到描述子歧义导致无法恢复时再做。UWB 的 `gate` 模式接入后也能解决这个问题，届时可以二选一。
 
+## 2026-10-24 重定位：自建地图模式接入节点（Phase 3B-2）
+
+### 起因
+- 比赛完全没有先验地图时，`relocalization:=small_gicp self_map:=true` 不需要 `prior_map`：map 坐标系就是出发时的 LIO odom 系，节点边走边用自己的扫描建图，LIO 重启或发散后用这张图找回位置。图和 LIO 同源，没有漂移信息，所以**不做跟踪配准**，也不修正漂移。
+
+### 行为（`self_map.enabled`，默认 false）
+- **启动**：不加载任何地图。拿到第一个 `odom->base_link` 样本就 `INITIALIZING -> NORMAL`：`map->odom` = `init_pose`（`constrain_to_ground` 时落地），打开 `spawn_prior.enabled` 时走现有的 `mapPoseToMapToOdom`（出生点先验不再作为种子排队，也就没有 GICP）；`estimator.initialize` 用文档化的先验协方差 `diag(0.05 m, 0.05 m, 0.02 rad)^2`，`pose_trusted=true`，发布 `map->odom`。
+- **NORMAL / OBS_DEGRADED**：2 Hz 配准周期不跑 GICP、不送观测，`OBS_DEGRADED` 不可达，弱扫描不改变任何状态。**SUSPECT / LOST 只来自 LIO 健康事件**（速度异常、发散、重启），和以前一样。
+- **建图**（配准定时器内，`state_mutex_` 下）：只有 `NORMAL`、没有待处理的种子、没有 LIO 速度异常、`odom->base_link` 没有过期、而且本周期的扫描没有跨过 LIO epoch / 采纳（可能混了两个 odom 系）时，才把累积的配准点云用当前 `map->odom` 转到 map 系，`map->base = map->odom * odom->base`（取最新扫描时刻的位姿），调用 `SelfMapBuilder::addScan(Pose2, points_map, map_base_z)`。`SUSPECT` / `LOST` 不加帧。状态文本追加 `[self map: kf=N pts=M]`，INFO 日志每 5 s 打印计数。
+- **恢复**：LIO 重启 -> `LOST`，内部重启种子（最后可信 `map->base`）对**当前**自建目标做 GICP，严格上限不变。机器人被搬动则种子被拒（`seed_max_attempts`），走现有的 `LOST` 全图搜索（无先验），歧义检查、`min_inlier_ratio`、`max_accept_mean_error` 原样适用；接受后走现有路径（`estimator.initialize`、`onSeedAccepted`、采纳、新的 `map->odom`），之后的扫描用新 `map->odom` 进同一张图。`SUSPECT` 用现有恢复加局部搜索。`~/relocalize` 在地图够大后可用。
+- **地图太小**：自建地图不足 `self_map.min_keyframes_for_search`（3）个关键帧时不能搜索：`LOST` 保持，状态文本 `[global: self map too small (N of 3 keyframes installed)]`，打 WARN，`~/relocalize` 返回 `success: false` 和同样的消息，节点不崩溃，`map->odom` 照常发布；`/initialpose` 仍可用。
+- **启动日志**（INFO）说明模式；`self_map.enabled` 与非空 `prior_pcd_file` / `map_bundle` 同时出现，或没有 `robot_base_frame`，启动即 `std::invalid_argument` 并点名参数。
+
+### 线程与换图设计
+- `target_` / `target_tree_` 合成不可变的 `GicpTarget`（`gicp_target.hpp`），连同 `bundle_` 作为 `shared_ptr<const>` 在 `map_mutex_` 下成对替换（`currentMap()` / `installMap()`）。使用者启动一次运行或作业时拷贝一次指针：`performRegistration` 在 GICP 前，`launchGlobalSearch` 放进 job（worker 只读 job 里的副本），`runGicp` 改为显式接收目标，换图发生在运行中途也无影响。目标为空 = 还不能 GICP：跳过、状态话题发 `false`、节流 WARN，不崩溃。
+- 先验地图启动时也走同一个 `buildGicpTarget()`（体素采样 + 协方差 + KdTree，抽成函数，自建地图重建共用）；先验图为空或点数不足以估计协方差时启动失败，并给出明确消息。
+- 自建地图重建：专用后台线程（单飞，不占执行器，也不占全局搜索 worker）。builder 只在执行器线程（`state_mutex_` 下）使用；当 `version` 变化且距上次交接超过 `self_map.refresh_period_s`（3.0 s，首个关键帧立即）时，执行器取 `snapshot()` 交给线程，线程只拿不可变快照，建目标、换图（bundle 用别名 `shared_ptr` 指向快照，不拷贝描述子），换完之后才把 `global_enabled_`（改成 `std::atomic<bool>`）置 true。定时器 / worker 线程在 `global_machinery_`（有 bundle 或自建地图）时创建。
+
+### 参数与启动参数
+- 节点：`self_map.enabled`、`refresh_period_s`（3.0）、`min_keyframes_for_search`（3）、`keyframe_distance_m`（1.0）、`keyframe_yaw_rad`（0.52）、`min_keyframe_points`（300）、`max_keyframes`（600）、`map_voxel_m`（0.15）、`max_map_points`（200000）、`query_voxel_m`（0.2）、`scan_context.{num_rings,num_sectors,max_radius}`（30、90、15，同建图包工具默认）；`height_offset` 0，`ground_z = map_ground_z`。`component_params` 声明并校验（模式关闭时也校验），已写入 `config/hero_normalized.yaml`（带注释）。
+- 启动：新增 `self_map`（默认 `'false'`），贯穿 `hero_small_gicp.launch.py`、`modes_launch.py`、`sim_launch.py`（sim_launch 只做了加法修改，用户的静态图改动原样保留，改前改后 diff 对过）。校验：`small_gicp` 需要 `prior_map`，除非 `self_map:=true`；`self_map:=true` 带 `prior_map` / `map_bundle` 报错；`self_map:=true` 要求 `relocalization:=small_gicp`；`hero_small_gicp.launch.py` 只在 `self_map:=true` 时允许空 `prior_pcd`。契约 `launch_modes.yaml` 新增 `relocalization.self_map_replaces_prior_map: true`（`prior_map_required` 仍是 true，指默认情况），`runtime_contract_validation.py` 同步。
+- 文档：包 README（模式、行为表、参数表、启动、限制）、`docs/deployment/relocalization.md` 新增“没有先验地图”一节、`STARTUP.md`。
+
+### 测试
+- 新增 `test_gicp_target`（7 个）：空输入 / 体素不足返回空、采样云带有限协方差和可用 KdTree、向量与点云重载一致并跳过非有限点、线程数不改变结果（0 当 1）、目标可作为 GICP 目标把偏移 0.3 m / 0.1 rad 的房间配回去、多线程只读使用。
+- `test_relocalization_node` 新增 14 个（原来的 32 个一个没改），合成 12 x 8 m 房间 + 动态假 LIO，机器人沿 15.7 m 的路径（2 m/s）行驶，假扫描按遮挡剔除：
+  - 参数默认值、与先验图 / 地图包互斥且需要 `robot_base_frame`（消息点名参数）、非法参数（13 项加跨参数校验，模式关闭时也校验）；
+  - 无任何地图启动到 `NORMAL`，`map->odom == init_pose`，`pose_trusted` 变化只有 false->true，状态话题 `INITIALIZING -> NORMAL`，状态和 reloc_status 里没有任何 GICP 结果（accepted/rejected 都是 0）；无 `init_pose` 为恒等；出生点先验给出 `map->odom = spawn * odom_to_base^-1`；
+  - 行驶后关键帧累积（一圈后 kf=10、pts=4536，计数只增不减）、状态全程 `NORMAL`（无抖动、无 OBS_DEGRADED）、`map->odom` 不动；稀疏弱扫描 5 s 仍 `NORMAL`；
+  - 后台每 0.1 s 重建时 `map->odom` 8.7 s 内 173 个时间戳，最大间隔 0.055 s（要求 < 0.3 s）；
+  - 机器人没动的 LIO 重启：`LOST` -> 内部种子恢复（不经过全局搜索），0.75 s 回到 `NORMAL`，位姿在 0.2 m / 4 deg 内，之后继续行驶地图继续增长、位姿仍对；
+  - 机器人被搬动的 LIO 重启（搬到离行驶路径 1.3 m、7 m 外的地方）：种子被拒，全图搜索，`LOST -> NORMAL` **2.45 s**（默认 `seed_max_attempts` 5，三次运行 2.448 / 2.452 / 2.452 s；搜索本身 0.02 s；`seed_max_attempts` 2 时是 1.2 s），回到真实位姿 0.2 m / 4 deg 内；
+  - 关键帧不足 3 个时重启：保持 `LOST` 不崩溃，状态文本含 `self map too small`，`~/relocalize` 返回 `success: false` 和 “too small”，`map->odom` 持续发布，把机器人搬回地图覆盖的地方后 `/initialpose` 可以恢复；
+  - 地图够大后 `~/relocalize` 在 `NORMAL` 下搜到当前位姿；速度异常 -> `SUSPECT` -> 对自建地图恢复 -> `NORMAL`，没有 `LOST`。
+- 结果：`test_relocalization_node` 46 个全过，连续跑 3 次全过（每次约 3 分 33 秒；CMake 超时从 180 s 提到 600 s）。`colcon test small_gicp_relocalization`：`colcon test-result` 汇总 325 个，0 失败（原 303 个，加 14 个节点测试、7 个 `test_gicp_target`、1 个新可执行文件）。`validate_relocalization_imports.py`：PASS（`adaptation` 重新生成）。`pytest scripts/tests`：389 通过、3 个已有失败（`test_lio_imports` 2 个、`test_small_point_lio_imports` 1 个）、2 个跳过，数量不变（新增的契约断言并入了现有测试）。
+
+### 发现与限制
+- **错位种子被接受的风险（测试中实测）**：合成房间里，机器人被搬到 7 m 外后，内部重启种子（旧位姿）的 GICP 收敛到 5.5 m、180 度偏差的位置，`mean_error` 0.011（真值 0.001 - 0.004），用 kidnap 测试的上限 0.015 会被接受。内部种子没有歧义检查，只靠严格上限，所以自建地图测试把上限收紧到 0.006 / 0.01。真实场地要按 `GICP accepted` 的稳态值重新标定 `global_reloc.max_accept_mean_error`，和先验地图一样。这是已有设计的边界，不是本批引入的。
+- 不修正漂移；`NORMAL` 内部没有任何检查，慢漂的 LIO 的扫描会进图（墙变厚），只有 LIO 健康事件触发才停止建图。
+- 对称场地（RMUL 点对称）下无先验的全图搜索会因歧义被拒，`LOST` 等 `/initialpose`（待办里的“大半径先验消除歧义”同样适用）。
+- 地图只含走过的地方，关键帧 1 m 间隔，比先验地图包弱；刚开局、地图不足 3 个关键帧或第一次重建之前重启无法自动恢复；地图比当前状态最多旧一个刷新周期加一次重建。
+- 动态物体当作墙建进去；地图不裁剪（到 `max_keyframes` / `max_map_points` 停止增长）。
+### 仿真端到端（主会话，rmul_2027）
+启动：`sim_launch.py mode:=navigation world:=rmul_2027 relocalization:=small_gicp self_map:=true`，没有 `prior_map`、没有地图包。
+- 启动：第一个 LIO 样本到达就进入 NORMAL，`pose_trusted` 为 true，没有任何 GICP 日志。状态文本为 `NORMAL: self map mode: ... [self map: kf=N pts=M]`。
+- 行驶：发了 4 个导航目标，只有第 1 个到达（其余超时或被中止，没有追查）。关键帧累积到 kf=6、pts=3739，全程 NORMAL。
+- **机器人不动的 LIO 重启**：用 `/localization/reset` 做真正的 LIO 重启。NORMAL → LOST（LIO restart）→ NORMAL（seed accepted），约 0.35 s。恢复前后 map→base 为 (5.053, 0.884) 和 (5.058, 0.878)，偏差约 8 mm。
+- **机器人被挪走的 LIO 重启**：在 Gazebo 里把机器人挪到约 (3.0, -0.5) 的位置（走过的路径附近），再重启 LIO。
+  - 内部恢复种子试满 5 次、全部被拒后丢弃；
+  - 接着对自建地图做全局搜索：6 个候选、3 个不同的位置，描述子距离 0.614~0.702，3 个假设、0.01 s，接受 (3.03, -0.48)，真值约 (3.0, -0.5)，mean_error 0.0621；
+  - LOST → NORMAL 总共约 2.6 s，最终 map→base 为 (3.029, -0.478)。
+- 没有覆盖：LIO 刚启动、关键帧不足 3 个时重启（只有节点单元测试覆盖）；对称场地里无先验的全图搜索（这次挪动的位置恰好没被对称位姿干扰，实际 RMUL 是点对称的，这个风险没有消除）；实车。
+- 观察：全局搜索的 mean_error 是 0.0621，而先验地图包的稳态值是 0.23~0.26，两者不可直接比较——自建地图是从同一次 LIO 的扫描建的，贴合度自然高得多。`global_reloc.max_accept_mean_error` 对自建地图可能需要单独标定，现在共用同一个参数。
+
+## 2026-10-24 重定位：自建地图构建器（Phase 3B-1，已在 Phase 3B-2 接入节点）
+
+### 起因
+- 比赛可能完全没有先验地图（连现场建图都来不及）。此时 map 就是出发时的 LIO odom 坐标系（`map->odom` 为恒等，`base_link` 在出发点）。LIO 之后如果重启或发散，节点需要一张地图来重新找到自己的位置：用机器人自己的扫描在线建一张“自建地图”，坐标系是 MAP。本批只做纯 C++ 构件，节点集成见上面的 Phase 3B-2 条目。
+
+### 改动（`small_gicp_relocalization`）
+- **`self_map.{hpp,cpp}`**（纯 C++ / Eigen，不含 rclcpp，不是线程安全的，调用方负责串行）：
+  - `SelfMapBuilder::addScan(map_to_base, points_map, base_z)`：`points_map` 是已经在 map 系下的配准点云。第一帧、或距上一个关键帧至少 1.0 m、或 yaw 相差至少 0.52 rad 时成为关键帧；查询点云（半径内、体素化后）少于 300 点则拒绝，且不占用“上一个关键帧”。最多 600 个关键帧，之后不再加。
+  - 关键帧的点按 0.15 m 体素合并进全局地图（体素内所有点的质心），上限 200000 个体素：到上限后不再新建体素（已有体素继续修正质心），被拒的体素计入 `dropped_voxels`，绝不超限。
+  - 描述子用 `buildQueryPoints` 的同一套数学（高度 `z - base_z + height_offset`，0.2 m 最高点体素，`max_radius` 15 m），每个关键帧一个真实描述子（`augment_count` 1）。**朝向取 0**：地图包里的描述子是 yaw-0 的 map 系虚拟扫描，按机器人朝向旋转存进去的话，之后查询得到的 `yaw_seed` 会整体偏掉该关键帧的 yaw。
+  - `snapshot()` 返回不可变的 `SelfMapSnapshot`（`MapBundle` + `map_points` + `version` + 计数），没有变化时返回同一个 `shared_ptr`，可以放心定期调用；`reset()`、`keyframeCount()`、`pointCount()`、`version()`、`stats()`。`validateMapBundle` 不检查 `map_pcd_path`，内存里的地图包直接通过，没有改动文件加载的校验。
+  - 参数 `SelfMapParams` 非法时抛 `std::invalid_argument`；位姿或 `base_z` 非有限值时 `addScan` 返回 false 并计数。
+  - 契约：构建器只看到 map 系数据。`map->odom` 变化后，调用方把之后的扫描按新的 map 系传入，旧关键帧和旧点保持原来的 map 系坐标，构建器内部什么都不用做；前提是只在 map->base 可信时加帧，否则会多出一份重影的墙。
+- CMake 新增 `test_self_map`。README 新增“Self map (Phase 3B)”一节。受保护文件未改动，本批 `small_gicp_relocalization.cpp/.hpp` 未改动（Phase 3B-2 才改）。
+
+### 测试（`test_self_map`，28 个）
+- 参数校验；关键帧选择（第一帧、距离、yaw、yaw 回绕、距离按上一个关键帧而不是上一帧计、点数不足、半径外的点不算、`max_keyframes`、非有限输入）。
+- 体素合并：质心正确（含负坐标）、上限不被超过、`dropped_voxels` 精确计数、同一面墙看两次不增点。
+- 快照：空构建器、地图包通过 `validateMapBundle`、缓存/版本/不可变（之后再加帧旧快照不变）、`reset`、结果确定。
+- 描述子：与节点查询（yaw 0）完全一致；同一位置不同朝向的查询能还原 yaw；`height_offset` 与 `ground_z` 抬高 1 m 后描述子不变。
+- 合成场地（28 x 15 m，箱子加 L 形墙，90 m 的路径，每 0.3 m 一帧，遮挡剔除、10% 丢点、2 cm 噪声）：离开路径 1 - 2 m 的 150 个随机位姿，用快照里的地图包做 `searchCandidates`：top-15 命中率 91%（2.5 m 内且 yaw 在 3 个扇区内）、位置命中 95%，top-1 38%；离关键帧 0.2 - 0.7 m 的 80 个位姿 top-1 98%、top-15 100%。`PositionPrior`（4 m）局部搜索 top-1 从 37% 升到 75%，`searchLocalThenGlobal` 与 yaw 先验正常。查询点对快照地图的最近邻内点率（0.15 m）：真值 1.0，错误位姿平均 0.04。
+- map->odom 变化：前一半用恒等，后一半用换了的 odom 系（配准误差 2 cm / 0.1°）：点数 18.6k（无变化时 18.3k），南墙厚度 8 cm（5 cm）、没有重影，旧关键帧的坐标和描述子不变，搜索命中率与不变化的一致；换成 0.5 m / 3° 的不一致输入作对照，点数 26.6k、墙厚 63 cm。
+- 性能（Release）：600 个关键帧 x 1500 点，`addScan` 共 0.19 s（0.3 ms/帧）；20 万点的快照 4 ms，缓存命中几乎为零。
+
+### 限制
+- 没有回环和位姿图，自建地图只和传入的位姿一样好，漂移不会被修正；不处理动态物体；地图不裁剪（到上限就停止增长）。
+- 关键帧只有一个真实描述子，没有虚拟增广，离开走过的路径较远时搜索比先验地图包弱（上面的 top-1 数字），靠 GICP 验证和 yaw 扫描兜底。
+- 节点接入（什么时候建、何时拿快照换目标、`map->odom` 变化的接入点）已在 Phase 3B-2 完成，见上一条。
+
 ## 2026-10-24 重定位：现场建图工具链（Phase 3A）
 
 ### 起因

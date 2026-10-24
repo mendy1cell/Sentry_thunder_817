@@ -181,6 +181,15 @@ class ModesLaunchContractTests(unittest.TestCase):
 
     def test_relocalization_requires_prior_map(self) -> None:
         self.assertIn("prior_map is required", self.source)
+        # ... except relocalization:=small_gicp self_map:=true (default false),
+        # which runs without any prior map and excludes prior_map / map_bundle.
+        self.assertIn("'self_map', default_value='false'", self.source)
+        self.assertIn("self_map:=true requires relocalization:=small_gicp", self.source)
+        self.assertIn("self_map:=true excludes a prior map", self.source)
+        self.assertIn("'self_map': self_map", self.source)
+        contract = yaml.safe_load(CONTRACT_YAML.read_text())
+        self.assertIs(contract["relocalization"]["self_map_replaces_prior_map"], True)
+        self.assertIs(contract["relocalization"]["prior_map_required"], True)
 
     def test_backend_world_frame_is_canonical_odom(self) -> None:
         # Task 6: backend world_frame is constant odom (owns odom->base_link)

@@ -14,6 +14,9 @@ Frame chain (task 6): localization-running modes always publish
 map -> odom -> base_link. The LIO backend runs world_frame=odom and owns
 odom->base_link; map->odom is owned by the relocalization node, or by the
 identity static publisher when relocalization:=none.
+`relocalization:=small_gicp self_map:=true` needs no prior_map: the map frame is
+the LIO odom frame at the start and the node builds a map of its own scans (it
+excludes prior_map and map_bundle; default self_map:=false).
 
 `vision_targets:=true` (default false) additionally composes
 target_adapter + nav_cv_bridge from launch/vision_targets.launch.py.
@@ -71,10 +74,30 @@ def validate_mode(context, *args, **kwargs):
             f"{', '.join(ALLOWED_RELOCALIZATION)}"
         )
     prior_map = LaunchConfiguration('prior_map').perform(context)
-    if relocalization != 'none' and not prior_map:
+    map_bundle = LaunchConfiguration('map_bundle').perform(context)
+    self_map = LaunchConfiguration('self_map').perform(context)
+    if self_map not in ('true', 'false'):
+        raise RuntimeError(
+            f"self_map must be 'true' or 'false', got '{self_map}'")
+    if self_map == 'true':
+        # No prior map at all: the map frame is the LIO odom frame at the start
+        # and small_gicp builds a map of its own scans.
+        if relocalization != 'small_gicp':
+            raise RuntimeError(
+                "self_map:=true requires relocalization:=small_gicp "
+                f"(got '{relocalization}')"
+            )
+        if prior_map or map_bundle:
+            raise RuntimeError(
+                "self_map:=true excludes a prior map: do not pass prior_map "
+                "or map_bundle (the self map builds its own)"
+            )
+    elif relocalization != 'none' and not prior_map:
         raise RuntimeError(
             "prior_map is required when relocalization != none: "
-            "pass prior_map:=/path/to/prior.pcd (small_gicp)"
+            "pass prior_map:=/path/to/prior.pcd (small_gicp), or "
+            "relocalization:=small_gicp self_map:=true for a match without "
+            "a prior map"
         )
     if relocalization != 'none' and mode not in (
             'super_lio', 'small_point_lio', 'replay', 'hardware_smoke'):
@@ -126,6 +149,7 @@ def generate_launch_description():
     relocalization = LaunchConfiguration('relocalization')
     prior_map = LaunchConfiguration('prior_map')
     map_bundle = LaunchConfiguration('map_bundle')
+    self_map = LaunchConfiguration('self_map')
     lio_modes = PythonExpression([
         "'", mode, "' in ['super_lio', 'small_point_lio', "
         "'replay', 'hardware_smoke']"
@@ -313,6 +337,7 @@ def generate_launch_description():
         ),
         launch_arguments={'prior_pcd': prior_map,
                           'map_bundle': map_bundle,
+                          'self_map': self_map,
                           'use_sim_time': use_sim_time}.items(),
         condition=IfCondition(
             PythonExpression(["'", relocalization, "' == 'small_gicp'"])
@@ -466,6 +491,12 @@ def generate_launch_description():
             description='build_map_bundle directory enabling global '
                         'relocalization (small_gicp); same map frame as '
                         'prior_map; empty disables it'),
+        DeclareLaunchArgument(
+            'self_map', default_value='false',
+            description='small_gicp without any prior map: the map frame is '
+                        'the LIO odom frame at the start and the node builds '
+                        'a self map (relocalization:=small_gicp only; '
+                        'excludes prior_map and map_bundle)'),
         DeclareLaunchArgument(
             'vision_targets', default_value='false',
             description='compose target_adapter + nav_cv_bridge '

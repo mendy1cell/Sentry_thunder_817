@@ -8,7 +8,8 @@
     odom_frame: odom
     robot_base_frame: base_link
     seed_topic: /localization/map_to_odom_seed
-    # prior_pcd_file is provided by the launch argument; empty is rejected.
+    # prior_pcd_file is provided by the launch argument; empty is rejected
+    # (unless self_map.enabled: then it has to be empty).
     # Safe acceptance gates tuned for the Sentry27 prior map.
     num_threads: 4
     num_neighbors: 10
@@ -116,5 +117,28 @@
       max_accept_mean_error: 0.35
       ambiguity_ratio: 1.1  # a distinct pose within this factor of the best mean error: reject
       num_threads: 2  # GICP threads of the worker
+    # Self map mode (launch argument self_map:=true): no prior map at all. The map
+    # frame is the LIO odom frame at the start (map->odom = init_pose, or the spawn
+    # prior pose with spawn_prior.enabled; base_link on the ground at map_ground_z).
+    # Tracking registration is OFF (a map built by the same LIO session cannot
+    # correct its drift); the node collects the scans of trusted NORMAL time into a
+    # map of its own and uses it only to find its place again after a LIO restart or
+    # divergence (restart recovery seed, global search, ~/relocalize). Exclusive with
+    # prior_pcd_file and map_bundle (the node refuses to start with both).
+    self_map:
+      enabled: false
+      refresh_period_s: 3.0  # [s] target + bundle are rebuilt in the background at most this often
+      min_keyframes_for_search: 3  # global searches are possible from this many installed keyframes
+      keyframe_distance_m: 1.0  # [m] a keyframe every this far from the last keyframe ...
+      keyframe_yaw_rad: 0.52  # [rad] ... or this much yaw (30 deg)
+      min_keyframe_points: 300  # a keyframe needs this many query points (after the voxel reduction)
+      max_keyframes: 600  # no keyframes beyond this (the map stops growing)
+      map_voxel_m: 0.15  # [m] voxel of the merged map
+      max_map_points: 200000  # no new voxels beyond this
+      query_voxel_m: 0.2  # [m] highest-point voxel of the keyframe descriptor, like global_reloc.query_voxel_size
+      scan_context:  # the defaults of build_map_bundle / prepare_map; height_offset 0, ground_z = map_ground_z
+        num_rings: 30
+        num_sectors: 90
+        max_radius: 15.0  # [m]
     init_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     map_to_prior_pcd: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]

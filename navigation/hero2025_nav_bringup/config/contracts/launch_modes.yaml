@@ -108,6 +108,10 @@ relocalization:
   default: none
   backend_world_frame: odom
   prior_map_required: true
+  # The one exception: relocalization:=small_gicp self_map:=true (default false) runs
+  # without any prior map (the map frame is the LIO odom frame at the start); it
+  # excludes prior_map and map_bundle.
+  self_map_replaces_prior_map: true
   map_to_odom_owners:
     none: [map_odom_identity]
     small_gicp: [small_gicp_relocalization]

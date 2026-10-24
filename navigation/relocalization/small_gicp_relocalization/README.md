@@ -9,6 +9,8 @@ Given a registered pointcloud (based on the odom frame) and prior pointcloud (ma
 
 `initialpose` remains the manual seed path. A `geometry_msgs/msg/TransformStamped` on `seed_topic` (default `/localization/map_to_odom_seed`) supplies an automated `map -> odom` initial guess. Seeds are never published as TF. The node starts broadcasting `map -> odom` only after an alignment was accepted (see the state machine below); rejected attempts never replace the published transform.
 
+Without any prior map (`self_map.enabled`, launch argument `self_map:=true`, see "Self map mode") the map frame is the LIO odom frame at the start and the node builds a map of its own scans to find its place again after a LIO restart.
+
 With a `map_bundle` (see "Global relocalization") the node can also find its pose without any seed: after a LIO restart or kidnapping, at a cold start away from the spawn point, or on demand with the `~/relocalize` service. Without `map_bundle` everything below behaves as before.
 
 Initial guess priority: pending seed (`/initialpose`, `seed_topic`, spawn prior, or the internal LIO restart seed), then the state's own guess (INITIALIZING: `init_pose`; NORMAL / OBS_DEGRADED: the estimator pose; SUSPECT: the last trusted `map -> odom`; LOST: none, the registration is skipped). An operator, supervisor or spawn prior seed replaces a pending internal restart seed; the internal seed never replaces one of those. The continuity limits (`max_registration_translation_correction` / `max_registration_yaw_correction`) are measured against the chosen guess for seeds, the `init_pose` alignment and recoveries, so a seed far from the previous result is accepted if the registration lands near the seed. A seed is retried on later scans until a registration with it is accepted, or `seed_max_attempts` (default 5) registrations with it were rejected, then it is dropped. Cycles that never reach GICP (no cloud, missing `odom -> base_link` TF) do not use up attempts. With `constrain_to_ground`, a missing TF drops that scan, logs a throttled warning and publishes `false` on the status topic (if `publish_status`).
@@ -135,7 +137,7 @@ The node runs in a single threaded executor (component container), so the search
 
 | Name | Type | Content |
 | --- | --- | --- |
-| `~/relocalize` | `std_srvs/srv/Trigger` | requests a whole-map search; `success: false` without a `map_bundle` |
+| `~/relocalize` | `std_srvs/srv/Trigger` | requests a whole-map search; `success: false` without a `map_bundle` (self map mode: until the self map has `self_map.min_keyframes_for_search` keyframes) |
 | `/localization/state` | `std_msgs/String` | now with `[global: ...]` while a search runs / after a failed one |
 | `map_bundle` | string | bundle directory, empty disables the global search |
 | `global_reloc.query_accumulation_s`, `query_voxel_size`, `min_query_points` | 1.0 s, 0.2 m, 200 | query scan |
@@ -160,6 +162,8 @@ Pure C++ pieces (no rclcpp) plus an offline tool for the Scan Context based glob
 | `scan_context.hpp` | `ScanContextParams`, `makeScanContext`, `ringKey` / `sectorKey`, `scanContextDistance` (coarse sector-key alignment + fine search) / `scanContextDistanceFull`, `yawFromShift`, `blurRings` |
 | `map_bundle.hpp` | `MapBundle`, `loadMapBundle`, `saveMapBundle`, `validateMapBundle`, `augmentOffset` |
 | `descriptor_search.hpp` | `PositionPrior`, `Candidate`, `SearchParams`, `searchCandidates`, `searchLocalThenGlobal`, `yawHypotheses` |
+| `self_map.hpp` | `SelfMapBuilder`, `SelfMapParams`, `SelfMapSnapshot` (Phase 3B, see "Self map") |
+| `gicp_target.hpp` | `GicpTarget` (sampled cloud with covariances + KD-tree, immutable), `buildGicpTarget()`: the prior map load and every self map rebuild (links small_gicp / PCL, not pure) |
 | `bundle_builder.hpp` | `generateBundleFromCloud`, `generateVirtualScan`, `ScanCloud`, voxel filters, `estimateGroundZ` |
 
 ### Conventions
@@ -259,6 +263,119 @@ ros2 run small_gicp_relocalization onsite_map --output DIR [--start-pose X Y YAW
 Calls `/localization/save_map`, waits until the raw file is newer than the call and stops growing, runs `prepare_map` on it and prints the total elapsed time. The raw file is `${SENTRY27_LIO_OUTPUT_DIR:-$HOME/.ros/small_point_lio}/pcd/scan.pcd` (small_point_lio, the service writes it synchronously); super_lio writes `navigation/super_lio/super_lio/map/map.pcd` in the source tree (the path is compiled in, and the save happens asynchronously after the service answered): pass it with `--raw`. Other options: `--timeout S` (60), `--service NAME`, `--no-save` (use the existing file). A non-empty `DIR` is refused before the service is called.
 
 Limitations: a single dominant plane is assumed (a map with a ramp or a platform bigger than the floor is not supported); the floor must be visible; the pipeline is only as good as the LIO map (drift over the lap is not corrected, close the loop by driving back to the start); dynamic objects (other robots) in the map are not removed beyond the outlier filter; super_lio has to be started with `lio.map.save_map: true`.
+
+## Self map (Phase 3B)
+
+A match may start with no prior map at all. The map frame is then the LIO odom frame at the start (`map->odom` = `init_pose` or the spawn prior pose, `base_link` on the ground at `map_ground_z`). If the LIO restarts or diverges later, the node needs a map to find its place again: a "self map" built on the fly from the robot's own scans, in the MAP frame. `self_map.hpp` holds the pure C++ building blocks (no rclcpp); "Self map mode" below is the node integration (Phase 3B-2).
+
+### Self map mode
+
+```zsh
+ros2 launch hero2025_nav_bringup modes_launch.py mode:=hardware_smoke relocalization:=small_gicp self_map:=true
+ros2 launch hero2025_nav_bringup sim_launch.py mode:=navigation relocalization:=small_gicp self_map:=true
+ros2 launch small_gicp_relocalization hero_small_gicp.launch.py self_map:=true     # the node alone
+```
+
+No `prior_map` is needed (the launch validation: `small_gicp` requires `prior_map` unless `self_map` is true; `self_map:=true` with `prior_map` / `map_bundle` is an error, and so is `self_map:=true` with `relocalization:=none`). The node parameter is `self_map.enabled` (default false). It is exclusive with `prior_pcd_file` and `map_bundle`: the node refuses to start with both, naming the parameters, and it needs `robot_base_frame`.
+
+**The map is the LIO's own.** A map built from the scans and poses of the same LIO session contains no information about its drift, so registering against it would only confirm the drift: tracking registration is OFF. The self map is used for one thing, finding the place again after a LIO restart or divergence. What the other modes get from a prior map (drift correction, a fixed map frame) is not available.
+
+| State | In self map mode |
+| --- | --- |
+| `INITIALIZING` | Waits for the first `odom -> base_link` sample (nothing is published; no GICP). |
+| `INITIALIZING` -> `NORMAL` | At that first sample: `map -> odom` = `init_pose` (grounded with `constrain_to_ground`), or with `spawn_prior.enabled` the spawn pose converted with the current `odom -> base_link` (the `/initialpose` path; the spawn prior is not queued as a seed). `estimator.initialize` with the prior covariance `diag(0.05 m, 0.05 m, 0.02 rad)^2` (the pose is known by definition), `pose_trusted` true, `map -> odom` published. Reason text: `self map mode: the map frame starts at the LIO odom frame (no prior map)`. |
+| `NORMAL` / `OBS_DEGRADED` | The registration cycle runs no GICP and sends no observation; `OBS_DEGRADED` is unreachable and a weak scan changes nothing. `map -> odom` stays what it is (the start pose, or the pose the last recovery adopted). The cycle maps (below). |
+| `SUSPECT` | Only from a LIO velocity fault. The existing recovery: GICP from the last trusted `map -> odom` against the current self map, then the local search of "Global relocalization" (from `min_keyframes_for_search` keyframes). No scan is added. |
+| `LOST` | LIO restart, divergence, or failed recoveries. After a restart the internal seed (last trusted `map -> base`) is registered against the CURRENT self map with the strict limit (`min(global_reloc.max_accept_mean_error, max_registration_mean_error)`). If the robot was moved the seed is rejected (`seed_max_attempts`) and the whole-map search runs against the self map (ambiguity check, `min_inlier_ratio`, acceptance limit unchanged). An accepted result is the usual path: `estimator.initialize`, `onSeedAccepted`, new `map -> odom`. No scan is added. |
+
+**Mapping** (registration timer, 2 Hz): the accumulated registered cloud (odom frame) is moved to the map frame with the current `map -> odom`, `map -> base = map -> odom * odom -> base` (the pose at the newest scan, else the latest sample), and `SelfMapBuilder::addScan(Pose2, points_map, map_base_z)` is called. A cycle is mapped only in trusted time: state `NORMAL`, no pending seed, no LIO velocity fault, a live `odom -> base_link`, and no `lio_epoch` / adoption change since the previous cycle (a cycle that may hold scans of two odom frames is skipped). Scans added after a recovery use the new `map -> odom`, so the map stays in one frame. The state text carries `[self map: kf=N pts=M]` (1 Hz and on transitions); the keyframe / point counts are also logged at INFO every 5 s.
+
+**Search readiness.** The searches (`LOST`, the `SUSPECT` local search, `~/relocalize`) are possible once the installed map has `self_map.min_keyframes_for_search` (3) keyframes. Before that, `LOST` stays `LOST` (the pose is frozen at the last trusted `map -> base`, `map -> odom` keeps publishing), the state text shows `[global: self map too small (N of 3 keyframes installed)]`, a WARN is logged, and `~/relocalize` answers `success: false` with the same message. An operator `/initialpose` still works: it is verified by GICP against whatever the map covers (it cannot be verified where nothing was mapped).
+
+**Threading and swap.** The registration target (`GicpTarget`: sampled cloud with covariances plus its KD-tree) and the bundle are immutable objects held as `shared_ptr<const>` and swapped as a pair under `map_mutex_` (`currentMap()` / `installMap()`). A consumer copies the pair once at the start of a run: `performRegistration` before its GICP, `launchGlobalSearch` into the job (the worker reads only the job's copy), so a swap in the middle changes nothing for it. A null target means "no GICP possible yet": the cycle is skipped with a throttled warning and `false` on the status topic, nothing else. The prior-map mode builds its target once at startup through the same function (`buildGicpTarget()`); an empty or degenerate prior map now stops the node at startup.
+
+The builder lives on the executor thread (guarded by `state_mutex_` with the other state). A dedicated background thread (single flight, not the executor and not the search worker) rebuilds the target and the bundle: when the builder version changed and `self_map.refresh_period_s` (3.0 s) passed since the last hand-over, the executor takes `snapshot()` and hands over that immutable snapshot; the thread does the voxel sampling, covariances and KD-tree (`global_leaf_size`, `num_neighbors`, `global_reloc.num_threads`) like the prior-map load, swaps the pair (the bundle aliases the snapshot, no copy), and sets `global_enabled_` after the swap once the map has enough keyframes. The first keyframe is handed over at once. Measured with a rebuild every 0.1 s while driving, the 20 Hz `map -> odom` kept its stamps (max gap 0.055 s).
+
+**Parameters** (`config/hero_normalized.yaml`, all validated at startup, also while the mode is off):
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `self_map.enabled` | false | the mode switch (launch: `self_map:=true`) |
+| `self_map.refresh_period_s` | 3.0 s | rebuild of target + bundle at most this often, and only if the builder changed |
+| `self_map.min_keyframes_for_search` | 3 | keyframes of the installed map for any search; must be <= `max_keyframes` |
+| `self_map.keyframe_distance_m`, `keyframe_yaw_rad` | 1.0 m, 0.52 rad | keyframe criterion (`SelfMapParams`) |
+| `self_map.min_keyframe_points`, `max_keyframes` | 300, 600 | keyframe acceptance and cap |
+| `self_map.map_voxel_m`, `max_map_points` | 0.15 m, 200000 | merged map |
+| `self_map.query_voxel_m` | 0.2 m | descriptor voxel (like `global_reloc.query_voxel_size`) |
+| `self_map.scan_context.{num_rings,num_sectors,max_radius}` | 30, 90, 15 m | the defaults of `build_map_bundle` / `prepare_map`; the other descriptor values keep the `SelfMapParams` defaults |
+
+`height_offset` is 0 and `ground_z` is `map_ground_z` (the descriptors and the query are both relative to `base_link`, which is on the ground). `init_pose`, `spawn_prior.*`, `map_ground_z`, `constrain_to_ground`, the `global_reloc.*` limits and `lio_health.*` apply as in the other modes.
+
+**Limits.**
+
+- No drift correction, by construction (see above). The map is only as good as the LIO poses it is fed.
+- The map is built from trusted `NORMAL` time only, but nothing checks the LIO inside `NORMAL`: scans of a LIO that drifts slowly go into the map and thicken the walls (the `lio_health` events stop the mapping only when they fire).
+- Without priors a symmetric arena (RMUL is point-symmetric) makes the whole-map search ambiguous: `LOST` then waits for an operator `/initialpose` (the backlog item "LOST with a large-radius prior" in `docs/CHANGELOG.md` applies here too). The internal restart seed has no ambiguity check, only the strict mean error limit: a wrong place that fits locally is accepted if the limit is not tight enough. In the synthetic room used by the node tests a restart seed 5.5 m and 180 deg off the truth was accepted at `mean_error` 0.011 (the true pose: 0.001 - 0.004) with the limits of the kidnap tests; the self map tests use 0.006. Calibrate `global_reloc.max_accept_mean_error` as for a prior map.
+- The map contains only what was driven (and only 1 m apart): a restart in a corner never seen cannot be verified, and the search is weaker off the driven path than with a prior bundle (see "Measured"). The map is up to `refresh_period_s` + one rebuild old.
+- A restart while the map is below `min_keyframes_for_search` keyframes, or before the first rebuild, is not recoverable automatically (see "Search readiness").
+- Dynamic objects are mapped as walls; the map is never pruned (it stops at `max_keyframes` / `max_map_points`).
+
+### Building blocks (`self_map.hpp`)
+
+```cpp
+SelfMapBuilder builder(SelfMapParams{});            // throws std::invalid_argument on bad params
+bool added = builder.addScan(map_to_base, points_map, base_z);
+std::shared_ptr<const SelfMapSnapshot> snap = builder.snapshot();
+// snap->bundle      MapBundle for searchCandidates / searchLocalThenGlobal
+// snap->map_points  voxel centroids, registration target
+// snap->version     bumps with every added keyframe
+builder.reset(); builder.keyframeCount(); builder.pointCount(); builder.version(); builder.stats();
+```
+
+`SelfMapBuilder` is not thread-safe: the owner serializes all calls (the snapshot, once taken, is immutable and may be used from any thread).
+
+### `addScan(map_to_base, points_map, base_z)`
+
+- `points_map`: the registered scan already in the MAP frame (world points, z in the map frame). `map_to_base`: robot pose in the map frame. `base_z`: map z of `base_link`.
+- A scan becomes a keyframe if it is the first one, or the robot moved at least `keyframe_distance_m` or turned at least `keyframe_yaw_rad` since the last KEYFRAME (not the last scan). A candidate whose query cloud has fewer than `min_keyframe_points` points is rejected and does not count as the last keyframe. No keyframes are added after `max_keyframes` (the map stops growing; the match lasts a few minutes).
+- For a keyframe: all scan points are merged into the global voxel map (centroid of all points that fell into a voxel, one point per voxel), and one Scan Context descriptor is stored. The descriptor is built with `buildQueryPoints` (same math as the node's query: heights `z - base_z + height_offset`, highest point per `query_voxel_m` voxel, planar range `scan_context.max_radius`) but with heading 0: bundle descriptors are yaw-0 map-frame scans (see "Conventions"), so `Candidate::yaw_seed` of a later query is the robot yaw in the map frame. Descriptors are real scans, `augment_count` is 1 (no virtual augmentation).
+- Returns `true` if a keyframe was added, `false` otherwise (`SelfMapStats` tells why: not a keyframe, too few points, `max_keyframes` reached, non-finite pose).
+- Map size is bounded: when `max_map_points` voxels exist no new voxel is created (existing voxels keep refining their centroid) and each refused voxel is counted in `dropped_voxels`.
+
+### Parameters (`SelfMapParams`)
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `keyframe_distance_m` | 1.0 | distance from the last keyframe that makes a new one |
+| `keyframe_yaw_rad` | 0.52 | yaw difference (30 deg) that makes a new one |
+| `min_keyframe_points` | 300 | minimum points of the query cloud (within `max_radius`, after the voxel reduction) |
+| `max_keyframes` | 600 | no keyframes beyond this |
+| `map_voxel_m` | 0.15 | voxel of the merged map |
+| `max_map_points` | 200000 | upper bound of the merged map |
+| `scan_context` | 30 rings, 90 sectors, `max_radius` 15, height band 0.15 - 3.0, `search_ratio` 0.1, `ring_blur` 0.25 | descriptor parameters, the same the global search uses; copied into `MapBundle::params` |
+| `query_voxel_m` | 0.2 | highest-point voxel of the keyframe scan, like `global_reloc.query_voxel_size` |
+| `height_offset` | 0.0 | height of `base_link` above the floor (`baseHeightAboveGround()`), same meaning as in `buildQueryPoints` |
+| `ground_z` | 0.0 | map z of the floor, written to `MapBundle::ground_z` |
+| `sensor_height` | 0.0 | informational, `MapBundle::sensor_height` |
+
+### Snapshot
+
+`snapshot()` returns an immutable copy: `bundle` (`augment_count` 1, `augment_offset` 0, empty `map_pcd_path`, the keyframes in the map frame; it passes `validateMapBundle()` as soon as there is one keyframe, an empty builder gives an empty bundle that does not), `map_points` (voxel centroids in the map frame), `version`, `keyframe_count`, `dropped_voxels`. The same `shared_ptr` is returned until a keyframe is added or a non-empty builder is reset, so it is cheap to poll; building a new one copies the descriptors and points (about 4 ms for 600 keyframes / 200k points). `reset()` clears everything, keeps the version increasing and restarts keyframe ids at 0. Map points are in insertion order, so identical input gives an identical snapshot.
+
+### Contracts
+
+- The builder only sees MAP-frame data and stores no odom-frame data. After a `map->odom` change (LIO restart, relocalization jump) the caller passes the scans that follow in the new map frame; older keyframes and points keep the map-frame coordinates they were added with. Nothing to do inside the builder. The caller must add scans only while its map->base pose is trustworthy: a scan registered with a wrong `map->odom` puts a second copy of the walls into the map.
+- Search: the bundle works unchanged with `searchCandidates`, `searchLocalThenGlobal` and `PositionPrior` (keyframe `xy` in the map frame).
+- Keyframes have one real descriptor each and sit on the driven path (1 m apart at most in the sense of the criterion), so a query stands somewhere between them.
+
+### Measured (synthetic 28 x 15 m arena with boxes and an L wall, drive of 90 m, scan every 0.3 m, 10 % dropout, 2 cm noise; `test_self_map`)
+
+- 304 scans give 83 keyframes and 18.3k map points. Off-path poses (random, 1 - 2 m from the nearest keyframe, random yaw, 150 queries): top-15 contains a candidate within 2.5 m and 3 sectors for 91 % (95 % for the position alone), top-1 38 %. Poses 0.2 - 0.7 m from a keyframe: top-1 98 %, top-15 100 %. With a 4 m `PositionPrior` top-1 rises from 37 % to 75 %. So the list is what counts: the node verifies it with GICP and the yaw sweep, as for a prior bundle.
+- The nearest-neighbour inlier ratio (0.15 m) of the query against the snapshot map is 1.0 at the true pose and 0.04 on average (max 0.21) at a wrong pose.
+- A rigid change of the fed frame halfway through (2 cm / 0.1 deg registration error) leaves the map consistent: 18.6k points (reference 18.3k), south wall thickness 8 cm (reference 5 cm); a 0.5 m / 3 deg inconsistent feed gives 26.6k points and a 63 cm thick wall.
+- 600 keyframes x 1500 points: `addScan` 0.3 ms each (0.19 s total, Release build); snapshot of 200k points 4 ms.
+
+Limitations: no loop closure or pose graph (the self map is as good as the poses it is fed, drift is not corrected); no dynamic object removal; the map is never pruned (it stops growing at `max_keyframes` / `max_map_points`); keyframe descriptors are not augmented, so search from a pose far from the driven path is weaker than from a prior bundle.
 
 ## Dependencies
 

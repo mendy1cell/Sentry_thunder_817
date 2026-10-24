@@ -314,11 +314,12 @@ def validate_referee(root: JsonMap) -> tuple[str, ...]:
 
 def _validate_relocalization(root: JsonMap, errors: list[str]) -> None:
     base = "relocalization"
-    _keys(root, base, frozenset(("allowed", "default", "backend_world_frame", "prior_map_required", "map_to_odom_owners")), errors)
+    _keys(root, base, frozenset(("allowed", "default", "backend_world_frame", "prior_map_required", "self_map_replaces_prior_map", "map_to_odom_owners")), errors)
     _expect(root, f"{base}.allowed", list(RELOCALIZATION_ALLOWED), errors)
     _expect(root, f"{base}.default", "none", errors)
     _expect(root, f"{base}.backend_world_frame", "odom", errors)
     _expect(root, f"{base}.prior_map_required", True, errors)
+    _expect(root, f"{base}.self_map_replaces_prior_map", True, errors)
     _keys(root, f"{base}.map_to_odom_owners", frozenset(RELOCALIZATION_OWNERS), errors)
     for name, owners in RELOCALIZATION_OWNERS.items():
         _expect(root, f"{base}.map_to_odom_owners.{name}", list(owners), errors)

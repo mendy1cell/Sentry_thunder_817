@@ -101,6 +101,9 @@ ros2 launch hero2025_nav_bringup rviz_launch.py
 #   relocalization:=small_gicp prior_map:=<PCD路径>
 #                               导航模式叠加 small_gicp 重定位；
 #                               仓库不再内置先验 PCD，需先用建图模式生成
+#   relocalization:=small_gicp self_map:=true
+#                               没有先验 PCD：map 坐标系 = 出发时的 LIO odom 系，
+#                               节点自建地图用于 LIO 重启后找回位置（不传 prior_map）
 ```
 
 **场地切换**（`world:=` 可选值，建图/导航模式通用）：
@@ -236,6 +239,8 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   prior_map:=/data/maps/prior.pcd
 ```
 
+没有任何先验地图时用 `relocalization:=small_gicp self_map:=true`（不传 `prior_map`；map 坐标系 = 出发时的 LIO odom 系，节点边走边建图，LIO 重启后靠这张图找回位置；不修正漂移，详见 `docs/deployment/relocalization.md`）。
+
 当前 `relocalization` 只支持 `none` 与 `small_gicp`。**全局重定位（零初值）
 暂时不可用**：旧的 shinji 全局重定位与 auto 梯度升级已移除，计划改用基于
 Scan Context 的全局重定位。在此之前初值来自 `init_pose`/出生点先验，或 RViz
@@ -244,7 +249,7 @@ Scan Context 的全局重定位。在此之前初值来自 `init_pose`/出生点
 **含义**：所有模式下后端 odometry 都在 `odom` 帧（统一链路
 `map→odom→base_link`，task 6）；`relocalization:=none`（默认）时由
 bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独占
-`map→odom`。`prior_map` 缺省时启动即拒绝。细节见
+`map→odom`。`prior_map` 缺省时启动即拒绝（`self_map:=true` 除外）。细节见
 `docs/deployment/relocalization.md`。
 
 ## 3. 参数速查
@@ -272,7 +277,8 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 | `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / vision_standalone / disabled | disabled | 启动模式 |
 | `backend` | super_lio / small_point_lio | small_point_lio | hardware_smoke/replay 用的后端 |
 | `relocalization` | none / small_gicp | none | 冷启动重定位选择 |
-| `prior_map` | 路径 | 空 | 重定位必需（单个 PCD 文件） |
+| `prior_map` | 路径 | 空 | 重定位必需（单个 PCD 文件），`self_map:=true` 时不传 |
+| `self_map` | true/false | false | `relocalization:=small_gicp` 无先验地图模式；与 `prior_map` / `map_bundle` 互斥 |
 | `device_path` | /dev/pts/N | 空 | bench_loopback / vision_standalone；无回退 |
 | `vision_targets` | true/false | false | 定位模式可选；组合 target_adapter + autoaim_tracker |
 | `decision` | true/false | false | bench_loopback / hardware_smoke 可选；组合决策层 |
