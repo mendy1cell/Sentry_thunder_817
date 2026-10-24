@@ -327,6 +327,8 @@ colcon test --packages-select target_adapter
 colcon test --packages-select bt
 ```
 
+跑完导航想看图：`scripts/nav_record.sh` 录 bag，`python3 scripts/nav_report.py <bag> --map ...` 生成单文件 HTML 报告（轨迹、速度、定位状态带、重定位事件），见 `docs/deployment/nav_visualization.md`。
+
 ## 5. 停止与回退
 
 - 停一切：`ros2 launch hero2025_nav_bringup sentry_bringup.launch.py`

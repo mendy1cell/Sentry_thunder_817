@@ -9,6 +9,28 @@
   - 方案：全图搜索被判为歧义后，以最后可信的 map→base 为中心、半个场地为半径建一个 `PositionPrior`，重新验证一次，选离它更近的那个对称位姿。只要机器人被搬动的距离小于它到对称点的距离，就能选对。
   - 触发条件：实测或比赛中遇到描述子歧义导致无法恢复时再做。UWB 的 `gate` 模式接入后也能解决这个问题，届时可以二选一。
 
+## 2026-10-24 导航运行可视化：bag → 单文件 HTML 报告
+
+### 起因
+- 回放分析和验收门禁只给数字，看不出轨迹、丢定位的位置和重定位把位姿拉了多远。需要一个能在仿真和实车上同样使用的可视化层。
+
+### 改动
+- `scripts/nav_record.sh`：录标准话题（`/tf`、`/localization/*`、目标、`/plan`、三个速度指令话题、action 状态、`/rosout`），有 mcap 插件用 mcap，否则 sqlite3；`-d` 定时、`-o` 目录、`--no-rosout`、`--extra`；结束时打印要跑的 `nav_report` 命令。
+- `scripts/nav_report.py BAG_DIR [-o] [--map] [--prior-pcd] [--json-out] [--from-json] [--title] [--max-plot-points]`：生成自包含 HTML（内联 SVG + 少量 JS，无外部请求），并写 `*.summary.json`（关键指标，供回归比较）。坏 bag 退出码 2。
+- `scripts/nav_viz/`：`model`（纯数据 + 指标 + 日志解析）、`extract`（rosbag2 → 数据，延迟导入 ROS，打开 bag 复用 `verification/nav_bag_reader.open_reader`）、`map_layers`（pgm/yaml 与 PCD 俯视，纯 Python）、`charts`/`trajectory`/`render`/`assets`（SVG 与页面）。
+- 报告内容：摘要卡片、map 系轨迹（按速度着色、目标编号与结果与位置来源、SUSPECT/LOST/重定位/LIO 重启标记、悬停与缩放）、共用时间轴的联动时间线（速度实际 vs 指令、偏航率、定位状态带 + pose_trusted、map→odom 修正、配准 mean_error、到目标距离）、事件表、页脚（数据源、被丢弃的样本）。每个图都有表格视图，浅色/深色可选。
+- 调色板用 dataviz 参考调色板（分类色只用前三个槽位），已用 `validate_palette.js` 校验；速度单色渐变 5 级（`--ordinal` 在浅色/深色都通过），状态色固定并配图标和文字。
+- 真实仿真 bag 的修正（同日）：真实跑导航时目标走 `navigate_to_pose` action，bag 里没有 `/goal_pose`，原先报告里目标位置未知、轨迹没有目标标记、距离面板为空。现在：
+  - 目标位置优先 `/goal_pose`，没有就取 **planned goal**（该 action 目标被接受后收到的第一条 `/plan` 的最后一个位姿），来源写在说明行、悬停提示和事件文字里；
+  - “到当前目标的距离”优先用 `/navigate_to_pose/_action/feedback` 的 `distance_remaining`（每个目标内抽样到 0.1 s，丢掉 nav2 在路径算出来之前发的 0.0），没有 feedback 的目标退回到直线距离；
+  - 新增“目标与结果”时间线面板（SUCCEEDED / ABORTED / CANCELED / UNFINISHED，图标 + 文字）；轨迹上位置重合的标记按屏幕像素错开；
+  - 摘要卡片“最大 map→odom 跳变”下面和悬停提示里加了发生时间，`summary.json` 增加 `max_map_odom_jump_at_s`。
+- 文档：`docs/deployment/nav_visualization.md`；`STARTUP.md` 第 4 节和 `scripts/verification/README.md` 加了指向。`.gitignore` 加 `reports/nav/`。
+
+### 验证
+- 新增测试：模型指标（手算例子）、地图/PCD 加载（含 100 万点限时）、渲染（章节、无外链、转义 `<script>`、全缺数据、单样本、NaN、20 万点的抽稀与体积）、合成 sqlite3 bag 的抽取与 CLI、`nav_record.sh`（假 `ros2`）。没有 ROS 环境时 bag 相关测试自动跳过。
+- 没有改动 `analyze_nav_bag.py`、`check_nav_acceptance.py`、`verify_replay.sh` 等现有验证脚本的行为。
+
 ## 2026-10-24 重定位：自建地图模式接入节点（Phase 3B-2）
 
 ### 起因

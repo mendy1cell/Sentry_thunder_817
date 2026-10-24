@@ -29,6 +29,8 @@ bags/
 
 # Generated acceptance/replay reports (from former Sentry27 .gitignore, task 3)
 reports/replay/
+# Generated navigation run reports (scripts/nav_report.py)
+reports/nav/
 
 # Simulation build artifacts (regenerable: livox SDK lib, obstacle plugins)
 # (from former Sentry27 .gitignore, task 3)

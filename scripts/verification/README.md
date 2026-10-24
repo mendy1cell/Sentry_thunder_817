@@ -13,6 +13,12 @@ scripts/verification/verify_acceptance.sh <bag> \
 报告含：backend 标签、里程计接收间隔 timing、里程计 (frame→child) 对、
 命令安全统计（非有限数/峰值/跳变）。坏 bag/坏报告干净拒绝（exit 2）。
 
+## 可视化报告
+
+回放分析给数字，想看图（轨迹、速度、定位状态带、重定位事件）用可视化层：
+`scripts/nav_record.sh` 录 bag，`python3 scripts/nav_report.py <bag> --map ...` 生成单文件 HTML。
+详见 `docs/deployment/nav_visualization.md`。
+
 ## 运行时门禁（提交前一键全跑）
 
 ```bash
