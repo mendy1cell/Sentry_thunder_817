@@ -79,8 +79,10 @@ LocalizationStateMachine suspectMachine()
 LocalizationStateMachine lostMachine()
 {
   LocalizationStateMachine m = suspectMachine();
-  m.onRecoveryAttempt(false);
-  m.onRecoveryAttempt(false);
+  // The default is 6 failures (3 before the field kidnap of 5.2 m).
+  for (int i = 1; i < LocalizationStateMachineParams().suspect_failures_before_lost; ++i) {
+    EXPECT_FALSE(m.onRecoveryAttempt(false)) << i;
+  }
   EXPECT_TRUE(m.onRecoveryAttempt(false));
   EXPECT_EQ(m.state(), S::LOST);
   return m;
@@ -534,26 +536,49 @@ TEST(StateMachine, SuspectRecoverySuccessGoesNormal)
   EXPECT_EQ(m.recoveryFailures(), 0);
 }
 
-TEST(StateMachine, SuspectThreeConsecutiveFailuresGoLost)
+TEST(StateMachine, SuspectDefaultIsSixFailuresBeforeLost)
+{
+  EXPECT_EQ(LocalizationStateMachineParams().suspect_failures_before_lost, 6);
+}
+
+TEST(StateMachine, SuspectSixConsecutiveFailuresGoLost)
 {
   LocalizationStateMachine m = suspectMachine();
-  EXPECT_FALSE(m.onRecoveryAttempt(false));
-  EXPECT_FALSE(m.onRecoveryAttempt(false));
-  EXPECT_EQ(m.state(), S::SUSPECT);
+  for (int i = 1; i <= 5; ++i) {
+    EXPECT_FALSE(m.onRecoveryAttempt(false)) << i;
+    EXPECT_EQ(m.state(), S::SUSPECT) << i;
+    EXPECT_EQ(m.recoveryFailures(), i);
+  }
   EXPECT_TRUE(m.onRecoveryAttempt(false));
   EXPECT_EQ(m.state(), S::LOST);
+  EXPECT_NE(m.lastTransition().reason.find("6 consecutive recovery failures"), std::string::npos);
   EXPECT_FALSE(m.hasRecoverySeedHint());  // lost by failures, not by a restart
+}
+
+TEST(StateMachine, SuspectFailureLimitIsConfigurable)
+{
+  LocalizationStateMachineParams p;
+  p.suspect_failures_before_lost = 3;
+  LocalizationStateMachine m(p);
+  ASSERT_TRUE(m.onObservation(passing()));
+  ASSERT_TRUE(m.onLioFault(LioFault::kVelocity));
+  EXPECT_FALSE(m.onRecoveryAttempt(false));
+  EXPECT_FALSE(m.onRecoveryAttempt(false));
+  EXPECT_TRUE(m.onRecoveryAttempt(false));
+  EXPECT_EQ(m.state(), S::LOST);
 }
 
 TEST(StateMachine, SuspectFailureCountIsConsecutive)
 {
   LocalizationStateMachine m = suspectMachine();
-  m.onRecoveryAttempt(false);
-  m.onRecoveryAttempt(false);
+  for (int i = 0; i < 5; ++i) {
+    m.onRecoveryAttempt(false);  // one short of the default limit (6)
+  }
   EXPECT_TRUE(m.onRecoveryAttempt(true));  // success leaves SUSPECT entirely
   EXPECT_TRUE(m.onLioFault(LioFault::kVelocity));
-  EXPECT_FALSE(m.onRecoveryAttempt(false));  // a new episode starts at zero
-  EXPECT_FALSE(m.onRecoveryAttempt(false));
+  for (int i = 0; i < 5; ++i) {
+    EXPECT_FALSE(m.onRecoveryAttempt(false)) << i;  // a new episode starts at zero
+  }
   EXPECT_EQ(m.state(), S::SUSPECT);
 }
 

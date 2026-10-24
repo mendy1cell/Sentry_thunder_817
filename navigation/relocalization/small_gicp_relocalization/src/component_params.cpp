@@ -182,6 +182,9 @@ GlobalRelocParams declareGlobalRelocParams(rclcpp::Node & node)
   p.suspect_global_fallback_candidates = declareInt(
     node, "global_reloc.suspect_global_fallback_candidates",
     defaults.suspect_global_fallback_candidates);
+  p.lost_radius = declareDouble(node, "global_reloc.lost_radius", defaults.lost_radius);
+  p.lost_unrestricted_after_s = declareDouble(
+    node, "global_reloc.lost_unrestricted_after_s", defaults.lost_unrestricted_after_s);
   p.search.top_k = declareInt(node, "global_reloc.top_k", defaults.search.top_k);
   p.search.distance_threshold = declareDouble(
     node, "global_reloc.distance_threshold", defaults.search.distance_threshold);
@@ -214,6 +217,8 @@ GlobalRelocParams declareGlobalRelocParams(rclcpp::Node & node)
   requireNonNegative(
     "global_reloc.suspect_global_fallback_candidates",
     static_cast<double>(p.suspect_global_fallback_candidates));
+  requirePositive("global_reloc.lost_radius", p.lost_radius);
+  requireNonNegative("global_reloc.lost_unrestricted_after_s", p.lost_unrestricted_after_s);
   requireAtLeastOne("global_reloc.top_k", p.search.top_k);
   requirePositive("global_reloc.distance_threshold", p.search.distance_threshold);
   if (!std::isfinite(p.search.yaw_gate_sigmas)) {

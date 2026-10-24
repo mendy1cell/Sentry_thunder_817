@@ -13,6 +13,10 @@
 
 #include <unistd.h>
 
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -37,6 +41,7 @@
 #include "pcl/io/pcd_io.h"
 #include "pcl_conversions/pcl_conversions.h"
 #include "rclcpp/rclcpp.hpp"
+#include "rcutils/logging.h"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "small_gicp_relocalization/bundle_builder.hpp"
 #include "small_gicp_relocalization/map_bundle.hpp"
@@ -658,7 +663,7 @@ TEST_F(RelocalizationNodeTest, DeclaresComponentParamsWithComponentDefaults)
   EXPECT_DOUBLE_EQ(
     node_->get_parameter("estimator.max_correction_translation_m").as_double(), 1.5);
   EXPECT_EQ(node_->get_parameter("state_machine.conflicts_before_suspect").as_int(), 7);
-  EXPECT_EQ(node_->get_parameter("state_machine.suspect_failures_before_lost").as_int(), 3);
+  EXPECT_EQ(node_->get_parameter("state_machine.suspect_failures_before_lost").as_int(), 6);
   EXPECT_DOUBLE_EQ(node_->get_parameter("lio_health.max_linear_speed").as_double(), 6.0);
   EXPECT_EQ(node_->get_parameter("lio_health.velocity_confirm_samples").as_int(), 2);
   EXPECT_DOUBLE_EQ(node_->get_parameter("lio_health.stale_timeout_s").as_double(), 1.0);
@@ -671,6 +676,8 @@ TEST_F(RelocalizationNodeTest, RejectsInvalidComponentParams)
   EXPECT_THROW(startNode({{"estimator.nis_tail_probability", 1.0}}), std::invalid_argument);
   EXPECT_THROW(startNode({{"estimator.q_xy_per_s", -1.0}}), std::invalid_argument);
   EXPECT_THROW(startNode({{"state_machine.conflicts_before_suspect", 0}}), std::invalid_argument);
+  EXPECT_THROW(
+    startNode({{"state_machine.suspect_failures_before_lost", 0}}), std::invalid_argument);
   EXPECT_THROW(startNode({{"lio_health.max_linear_speed", 0.0}}), std::invalid_argument);
   EXPECT_THROW(startNode({{"lio_health.velocity_confirm_samples", 0}}), std::invalid_argument);
   EXPECT_THROW(startNode({{"pose_trusted_topic", ""}}), std::invalid_argument);
@@ -907,6 +914,63 @@ TEST_F(RelocalizationNodeTest, LongRunOfWeakSparseScansStaysDegradedNeverSuspect
 // Global relocalization (map_bundle): Scan Context candidates verified by GICP.
 // ---------------------------------------------------------------------------
 
+// Captures the node's log lines (all severities) while it lives; the lines still go to the
+// previous output handler.
+class LogCapture
+{
+public:
+  LogCapture()
+  {
+    active_ = this;
+    previous_ = rcutils_logging_get_output_handler();
+    rcutils_logging_set_output_handler(&LogCapture::handle);
+  }
+
+  ~LogCapture()
+  {
+    rcutils_logging_set_output_handler(previous_);
+    active_ = nullptr;
+  }
+
+  LogCapture(const LogCapture &) = delete;
+  LogCapture & operator=(const LogCapture &) = delete;
+
+  bool contains(const std::string & needle) const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::any_of(
+      lines_.begin(), lines_.end(),
+      [&needle](const std::string & line) {return line.find(needle) != std::string::npos;});
+  }
+
+private:
+  static void handle(
+    const rcutils_log_location_t * location, int severity, const char * name,
+    rcutils_time_point_value_t timestamp, const char * format, va_list * args)
+  {
+    LogCapture * self = active_;
+    if (self != nullptr) {
+      char buffer[1024];
+      va_list copy;
+      va_copy(copy, *args);
+      std::vsnprintf(buffer, sizeof(buffer), format, copy);
+      va_end(copy);
+      std::lock_guard<std::mutex> lock(self->mutex_);
+      self->lines_.emplace_back(buffer);
+    }
+    if (self != nullptr && self->previous_ != nullptr) {
+      self->previous_(location, severity, name, timestamp, format, args);
+    }
+  }
+
+  static LogCapture * active_;
+  rcutils_logging_output_handler_t previous_{nullptr};
+  mutable std::mutex mutex_;
+  std::vector<std::string> lines_;
+};
+
+LogCapture * LogCapture::active_ = nullptr;
+
 // A synthetic world with its bundle (built once per test suite).
 struct World
 {
@@ -952,6 +1016,15 @@ World buildWorld(
   saveMapBundle(bundle, world.bundle_dir);
   return world;
 }
+
+// The synthetic room fits a wall almost perfectly even from a wrong pose
+// (mean error 0.04 against 0.002 on the truth), so the mean error limit is
+// scaled down to put a kidnapped scan on the wrong side of it, as the 1.4 vs 0.5
+// of the simulation did.
+constexpr double kMismatchTestMaxMeanError = 0.02;
+// Global acceptance stays below the tracking gate, as in the real setup
+// (0.35 against 0.5); the true pose fits at ~0.002 in the synthetic room.
+constexpr double kMismatchTestMaxAcceptMeanError = 0.015;
 
 class GlobalRelocalizationNodeTest : public RelocalizationNodeTest
 {
@@ -1068,6 +1141,45 @@ protected:
     return result.future.get();
   }
 
+  // The limits of the kidnap tests (the synthetic room fits a wrong place at 0.04 and the
+  // true pose at 0.002), a short seed budget so that a wrong restart seed is dropped fast.
+  std::vector<rclcpp::Parameter> lostTestParams(std::vector<rclcpp::Parameter> extra = {}) const
+  {
+    std::vector<rclcpp::Parameter> params{
+      {"max_registration_mean_error", kMismatchTestMaxMeanError},
+      {"global_reloc.max_accept_mean_error", kMismatchTestMaxAcceptMeanError},
+      {"seed_max_attempts", 2},
+    };
+    params.insert(params.end(), extra.begin(), extra.end());
+    return params;
+  }
+
+  // Starts the node and a fake LIO whose odom->base is `odom_to_base`, with the robot
+  // truly at `start` (map frame); waits for NORMAL at that pose.
+  void startNormalAt(
+    const Eigen::Isometry3d & start, const Eigen::Isometry3d & odom_to_base,
+    std::vector<rclcpp::Parameter> extra)
+  {
+    extra.emplace_back(
+      "spawn_prior.enabled", true);
+    extra.emplace_back(
+      "spawn_prior.red", std::vector<double>{start.translation().x(), start.translation().y(),
+        yawOf(start)});
+    startGlobalNode(std::move(extra));
+    startDynamicLio(odom_to_base);
+    world_map_to_odom_ = start * odom_to_base.inverse();
+    ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(world_map_to_odom_);},
+      30s)) << last_state_message_;
+    spinUntil([] {return false;}, 1000ms);
+  }
+
+  // The LIO restarts with the robot at `pose` (odom->base back to the origin).
+  void restartLioAt(const Eigen::Isometry3d & pose)
+  {
+    odom_to_base_ = Eigen::Isometry3d::Identity();
+    world_map_to_odom_ = pose;
+  }
+
   static std::string suite_dir_;
   static std::unique_ptr<World> asymmetric_;
   static std::unique_ptr<World> symmetric_;
@@ -1100,7 +1212,9 @@ TEST_F(GlobalRelocalizationNodeTest, DeclaresGlobalRelocParamsWithDocumentedDefa
   EXPECT_EQ(i("sweep_count"), 6);
   EXPECT_EQ(i("max_hypotheses"), 60);
   EXPECT_DOUBLE_EQ(d("max_time_s"), 3.0);
-  EXPECT_DOUBLE_EQ(d("ambiguity_ratio"), 1.1);
+  EXPECT_DOUBLE_EQ(d("ambiguity_ratio"), 1.5);
+  EXPECT_DOUBLE_EQ(d("lost_radius"), 8.0);
+  EXPECT_DOUBLE_EQ(d("lost_unrestricted_after_s"), 5.0);
   // Stricter than the tracking gate (0.5 in the test setup).
   EXPECT_DOUBLE_EQ(d("max_accept_mean_error"), 0.35);
   EXPECT_LT(d("max_accept_mean_error"), node_->get_parameter("max_registration_mean_error").as_double());
@@ -1125,6 +1239,14 @@ TEST_F(GlobalRelocalizationNodeTest, RejectsInvalidBundleAndGlobalParams)
     std::invalid_argument);
   EXPECT_THROW(startGlobalNode({{"global_reloc.retry_period_s", 0.0}}), std::invalid_argument);
   EXPECT_THROW(startGlobalNode({{"global_reloc.ambiguity_ratio", 0.9}}), std::invalid_argument);
+  EXPECT_THROW(startGlobalNode({{"global_reloc.lost_radius", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(startGlobalNode({{"global_reloc.lost_radius", -1.0}}), std::invalid_argument);
+  EXPECT_THROW(startGlobalNode({{"global_reloc.lost_radius", std::nan("")}}), std::invalid_argument);
+  EXPECT_THROW(
+    startGlobalNode({{"global_reloc.lost_unrestricted_after_s", -0.1}}), std::invalid_argument);
+  EXPECT_THROW(
+    startGlobalNode({{"global_reloc.lost_unrestricted_after_s", std::nan("")}}),
+    std::invalid_argument);
   EXPECT_THROW(startGlobalNode({{"global_reloc.top_k", 0}}), std::invalid_argument);
   EXPECT_THROW(startGlobalNode({{"global_reloc.max_hypotheses", 0}}), std::invalid_argument);
   EXPECT_THROW(startGlobalNode({{"global_reloc.distance_threshold", -1.0}}), std::invalid_argument);
@@ -1405,15 +1527,6 @@ TEST_F(GlobalRelocalizationNodeTest, SuspectFallsBackToLocalSearchAfterFailedRec
 // node escalates to SUSPECT (pose_trusted false) instead of sitting in
 // OBS_DEGRADED, and the local search around the last trusted pose finds the
 // robot. Returns the seconds from the kidnap to SUSPECT.
-// The synthetic room fits a wall almost perfectly even from a wrong pose
-// (mean error 0.04 against 0.002 on the truth), so the mean error limit is
-// scaled down to put a kidnapped scan on the wrong side of it, as the 1.4 vs 0.5
-// of the simulation did.
-constexpr double kMismatchTestMaxMeanError = 0.02;
-// Global acceptance stays below the tracking gate, as in the real setup
-// (0.35 against 0.5); the true pose fits at ~0.002 in the synthetic room.
-constexpr double kMismatchTestMaxAcceptMeanError = 0.015;
-
 class KidnapScenario
 {
 public:
@@ -1536,6 +1649,232 @@ TEST_F(GlobalRelocalizationNodeTest, KidnapInSymmetricArenaIsResolvedByLocalPrio
   const Eigen::Isometry3d twin = planar(12.0, 8.0, M_PI) * k.true_end;
   EXPECT_GT(mapToBaseError(twin).first, 3.0) << "settled on the twin place";
   EXPECT_FALSE(sawStateMessage("ambiguous"));
+}
+
+// ---------------------------------------------------------------------------
+// LOST: the last trusted pose is the first prior (restricted search), the whole map only
+// later, and never for an ambiguous restricted answer.
+//
+// The twin of a map->base pose p in the point symmetric arena is (12, 8) - p with yaw + pi.
+// The LIO restarts with the robot moved by more than the 2 m correction limit, so the
+// restart seed from the last trusted pose is rejected and the LOST search decides.
+// ---------------------------------------------------------------------------
+
+TEST_F(GlobalRelocalizationNodeTest, LostParamsAreOverridable)
+{
+  startGlobalNode({
+      {"global_reloc.lost_radius", 3.5},
+      {"global_reloc.lost_unrestricted_after_s", 0.0},
+      {"global_reloc.ambiguity_ratio", 2.0},
+      {"state_machine.suspect_failures_before_lost", 2},
+    });
+  EXPECT_DOUBLE_EQ(node_->get_parameter("global_reloc.lost_radius").as_double(), 3.5);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("global_reloc.lost_unrestricted_after_s").as_double(), 0.0);
+  EXPECT_DOUBLE_EQ(node_->get_parameter("global_reloc.ambiguity_ratio").as_double(), 2.0);
+  EXPECT_EQ(node_->get_parameter("state_machine.suspect_failures_before_lost").as_int(), 2);
+}
+
+// Displaced by 2.6 m (well under half of the 7.6 m twin distance of the last trusted pose):
+// with a radius that excludes the twin of the true place the restricted search is not
+// ambiguous and picks the near one.
+TEST_F(GlobalRelocalizationNodeTest, LostRestrictedSearchPicksTheNearerTwinInASymmetricArena)
+{
+  useWorld(*symmetric_);
+  const Eigen::Isometry3d last = planar(2.5, 5.5, 0.4);   // twin (9.5, 2.5)
+  const Eigen::Isometry3d truth = planar(4.5, 7.2, 1.4);  // 2.6 m away, twin (7.5, 0.8)
+  startNormalAt(last, planar(1.0, 1.0, 0.3), lostTestParams({{"global_reloc.lost_radius", 4.0}}));
+
+  restartLioAt(truth);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST") && stateIs("NORMAL");}, 30s))
+    << last_state_message_;
+  EXPECT_TRUE(settlesAt(truth)) << mapToBaseError(truth).first << " m, "
+                               << mapToBaseError(truth).second << " rad";
+  const Eigen::Isometry3d twin = planar(12.0, 8.0, M_PI) * truth;
+  EXPECT_GT(mapToBaseError(twin).first, 3.0) << "settled on the twin place";
+  EXPECT_TRUE(sawStateMessage("searching (lost restricted (r=4.0 m))")) << last_state_message_;
+  EXPECT_TRUE(sawStateMessage("global relocalization accepted: candidate kf="));
+  EXPECT_TRUE(sawStateMessage("mode=lost, restricted"));
+  EXPECT_FALSE(sawStateMessage("lost unrestricted"));
+  EXPECT_FALSE(sawStateMessage("ambiguous"));
+  EXPECT_EQ(trusted_log_, (std::vector<bool>{false, true, false, true}));
+  EXPECT_EQ(
+    statesWithoutDegraded(),
+    (std::vector<std::string>{"INITIALIZING", "NORMAL", "LOST", "NORMAL"}));
+}
+
+// The true place and its twin are equally far from the last trusted pose (4.3 m each, both
+// inside the 8 m radius): the arena cannot tell them apart, so the node refuses and stays
+// LOST and untrusted. The ambiguous restricted answer does not escalate to the unrestricted
+// search, although lost_unrestricted_after_s is short here.
+TEST_F(GlobalRelocalizationNodeTest, LostRestrictedSearchRefusesTwinsEquallyNearTheLastPose)
+{
+  useWorld(*symmetric_);
+  const Eigen::Isometry3d last = planar(6.79, 5.84, 1.2);  // on the bisector of truth and twin
+  const Eigen::Isometry3d truth = planar(2.5, 5.5, 0.4);   // twin (9.5, 2.5)
+  startNormalAt(last, planar(1.0, 1.0, 0.3), lostTestParams({
+      {"global_reloc.lost_radius", 8.0},
+      {"global_reloc.lost_unrestricted_after_s", 2.0},
+    }));
+
+  restartLioAt(truth);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  ASSERT_TRUE(spinUntil([&] {return sawStateMessage("lost restricted (r=8.0 m): ambiguous");},
+    30s)) << last_state_message_;
+  // Several more retries (every 2 s): still ambiguous, never escalated, never a pose.
+  spinUntil([] {return false;}, 8000ms);
+  EXPECT_TRUE(stateIs("LOST")) << last_state_message_;
+  EXPECT_FALSE(sawStateMessage("lost unrestricted"));
+  EXPECT_FALSE(sawStateMessage("global relocalization accepted"));
+  EXPECT_NE(last_state_message_.find("[global: "), std::string::npos) << last_state_message_;
+  EXPECT_FALSE(trusted_log_.empty());
+  EXPECT_FALSE(trusted_log_.back());
+  EXPECT_EQ(
+    statesWithoutDegraded(), (std::vector<std::string>{"INITIALIZING", "NORMAL", "LOST"}));
+}
+
+// The truth is outside the restricted radius (4.1 m from the last trusted pose, radius 3 m):
+// the restricted search ends without a pose; the unrestricted one waits for
+// lost_unrestricted_after_s of LOST time, then runs and is ambiguous in the symmetric arena
+// (no usable prior): the node still refuses.
+TEST_F(GlobalRelocalizationNodeTest, LostUnrestrictedFallbackWaitsAndIsAmbiguousInASymmetricArena)
+{
+  useWorld(*symmetric_);
+  const double after_s = 6.0;
+  const Eigen::Isometry3d last = planar(2.5, 5.5, 0.4);
+  const Eigen::Isometry3d truth = planar(6.5, 6.5, 1.4);  // 4.1 m away, twin (5.5, 1.5)
+  startNormalAt(last, planar(1.0, 1.0, 0.3), lostTestParams({
+      {"global_reloc.lost_radius", 3.0},
+      {"global_reloc.lost_unrestricted_after_s", after_s},
+    }));
+
+  restartLioAt(truth);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  const auto lost_at = std::chrono::steady_clock::now();
+  ASSERT_TRUE(spinUntil([&] {return sawStateMessage("lost restricted (r=3.0 m): ");}, 20s))
+    << last_state_message_;
+  EXPECT_FALSE(sawStateMessage("lost restricted (r=3.0 m): ambiguous"));
+  EXPECT_FALSE(sawStateMessage("lost unrestricted"));
+
+  ASSERT_TRUE(spinUntil([&] {return sawStateMessage("lost unrestricted");}, 30s))
+    << last_state_message_;
+  const double waited_s =
+    std::chrono::duration<double>(std::chrono::steady_clock::now() - lost_at).count();
+  std::cout << "[ INFO ] unrestricted LOST search started " << waited_s << " s into LOST"
+            << std::endl;
+  EXPECT_GT(waited_s, after_s - 0.3);
+
+  ASSERT_TRUE(spinUntil([&] {return sawStateMessage("lost unrestricted: ambiguous");}, 30s))
+    << last_state_message_;
+  spinUntil([] {return false;}, 3000ms);
+  EXPECT_TRUE(stateIs("LOST")) << last_state_message_;
+  EXPECT_FALSE(sawStateMessage("global relocalization accepted"));
+  EXPECT_FALSE(trusted_log_.back());
+}
+
+// ~/relocalize is an explicit unrestricted search: it finds a robot that is farther than the
+// LOST radius at once, without waiting for lost_unrestricted_after_s (60 s here).
+TEST_F(GlobalRelocalizationNodeTest, RelocalizeServiceStaysUnrestrictedInLost)
+{
+  const Eigen::Isometry3d odom_to_base = planar(1.0, 1.0, 0.3);
+  const Eigen::Isometry3d last = planar(1.9, 1.6, 0.4);
+  const Eigen::Isometry3d truth = planar(8.5, 2.0, 2.0);  // 6.6 m away
+  startNormalAt(last, odom_to_base, lostTestParams({
+      {"global_reloc.lost_radius", 3.0},
+      {"global_reloc.lost_unrestricted_after_s", 60.0},
+    }));
+
+  restartLioAt(truth);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  ASSERT_TRUE(spinUntil([&] {return sawStateMessage("lost restricted (r=3.0 m): ");}, 20s))
+    << last_state_message_;
+  EXPECT_TRUE(stateIs("LOST"));
+  EXPECT_FALSE(sawStateMessage("lost unrestricted"));
+
+  const auto response = callRelocalize();
+  ASSERT_NE(response, nullptr);
+  ASSERT_TRUE(response->success) << response->message;
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL");}, 30s)) << last_state_message_;
+  EXPECT_TRUE(settlesAt(truth)) << mapToBaseError(truth).first << " m";
+  EXPECT_TRUE(sawStateMessage("mode=global"));
+  EXPECT_FALSE(sawStateMessage("mode=lost"));
+}
+
+// Default radius (8 m): a robot carried 6.6 m in an asymmetric room is found by the restricted
+// search alone, and the status / log text says which mode ran.
+TEST_F(GlobalRelocalizationNodeTest, LostRestrictedSearchRecoversAndNamesTheMode)
+{
+  const Eigen::Isometry3d last = planar(1.9, 1.6, 0.4);
+  const Eigen::Isometry3d truth = planar(8.5, 2.0, 2.0);  // 6.6 m away, radius 8
+  startNormalAt(last, planar(1.0, 1.0, 0.3), lostTestParams());
+
+  restartLioAt(truth);
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 5s));
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST") && stateIs("NORMAL");}, 30s))
+    << last_state_message_;
+  EXPECT_TRUE(settlesAt(truth));
+  EXPECT_TRUE(sawStateMessage("searching (lost restricted (r=8.0 m))"));
+  EXPECT_TRUE(sawStateMessage("mode=lost, restricted"));
+  EXPECT_FALSE(sawStateMessage("lost unrestricted"));
+}
+
+// SUSPECT first: a kidnap beyond suspect_radius (6.1 m against 5.0 m) is not found by the
+// local search, which says so with the radius; after the failures the node is LOST and the
+// restricted LOST search (radius 8 m around the last trusted pose) finds the robot. The
+// SUSPECT -> LOST step takes the configured 6 failures.
+TEST_F(GlobalRelocalizationNodeTest, KidnapBeyondSuspectRadiusEndsInLostAndRestrictedSearchRecovers)
+{
+  LogCapture log;
+  KidnapScenario k;
+  k.true_start = planar(1.5, 5.0, 0.4);
+  k.true_end = planar(7.5, 6.0, 0.4);  // 6.1 m away
+  startGlobalNode(lostTestParams({
+      {"spawn_prior.enabled", true},
+      {"spawn_prior.red", std::vector<double>{1.5, 5.0, 0.4}},
+    }));
+  startDynamicLio(k.odom_to_base);
+  world_map_to_odom_ = k.start_map_to_odom();
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(k.start_map_to_odom());},
+    20s)) << last_state_message_;
+  spinUntil([] {return false;}, 1000ms);
+
+  world_map_to_odom_ = k.end_map_to_odom();  // the odom frame stays, the scan changes
+  ASSERT_TRUE(spinUntil([&] {return sawState("SUSPECT");}, 10s)) << last_state_message_;
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 30s)) << last_state_message_;
+  EXPECT_TRUE(sawStateMessage("6 consecutive recovery failures")) << last_state_message_;
+  EXPECT_TRUE(log.contains("SUSPECT local search: no candidate verified within 5.0 m"));
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST") && stateIs("NORMAL");}, 40s))
+    << last_state_message_;
+  EXPECT_TRUE(settlesAt(k.true_end)) << mapToBaseError(k.true_end).first << " m, "
+                                    << mapToBaseError(k.true_end).second << " rad";
+  EXPECT_TRUE(sawStateMessage("mode=lost, restricted"));
+  EXPECT_FALSE(sawStateMessage("lost unrestricted"));
+  EXPECT_EQ(
+    statesWithoutDegraded(),
+    (std::vector<std::string>{"INITIALIZING", "NORMAL", "SUSPECT", "LOST", "NORMAL"}));
+}
+
+// The failure count of SUSPECT is configurable and named in the reason.
+TEST_F(GlobalRelocalizationNodeTest, SuspectFailureCountIsConfigurable)
+{
+  KidnapScenario k;
+  k.true_start = planar(1.5, 5.0, 0.4);
+  k.true_end = planar(7.5, 6.0, 0.4);
+  startGlobalNode(lostTestParams({
+      {"spawn_prior.enabled", true},
+      {"spawn_prior.red", std::vector<double>{1.5, 5.0, 0.4}},
+      {"state_machine.suspect_failures_before_lost", 2},
+    }));
+  startDynamicLio(k.odom_to_base);
+  world_map_to_odom_ = k.start_map_to_odom();
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(k.start_map_to_odom());},
+    20s)) << last_state_message_;
+  spinUntil([] {return false;}, 1000ms);
+
+  world_map_to_odom_ = k.end_map_to_odom();
+  ASSERT_TRUE(spinUntil([&] {return sawState("LOST");}, 30s)) << last_state_message_;
+  EXPECT_TRUE(sawStateMessage("2 consecutive recovery failures")) << last_state_message_;
+  EXPECT_FALSE(sawStateMessage("6 consecutive recovery failures"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1993,6 +2332,8 @@ TEST_F(SelfMapNodeTest, LioRestartAfterMovingTheRobotIsRelocalizedInTheSelfMap)
   RecordProperty("self_map_moved_recovery_seconds", std::to_string(recovery_s));
 
   EXPECT_TRUE(sawStateMessage("global relocalization accepted: candidate kf="));
+  // The restricted LOST search (around the last trusted pose, 6.8 m < 8 m) found it.
+  EXPECT_TRUE(sawStateMessage("mode=lost, restricted"));
   EXPECT_TRUE(settlesAt(moved)) << mapToBaseError(moved).first << " m, "
                                << mapToBaseError(moved).second << " rad";
   EXPECT_EQ(

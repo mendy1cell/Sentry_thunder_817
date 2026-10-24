@@ -4,10 +4,42 @@
 
 ## 待办（已记录，暂不实施）
 
-- **LOST 下用大半径先验消除对称歧义**（2026-10-24 记录）
-  - 背景：RMUL 场地是点对称的。在 LOST 状态下无先验做全图搜索时，真值和对称位姿的误差几乎一样（仿真里是 0.2402 对 0.2412），搜索会被拒为歧义，节点会一直停在 LOST，直到有人手动给 `/initialpose`。
-  - 方案：全图搜索被判为歧义后，以最后可信的 map→base 为中心、半个场地为半径建一个 `PositionPrior`，重新验证一次，选离它更近的那个对称位姿。只要机器人被搬动的距离小于它到对称点的距离，就能选对。
-  - 触发条件：实测或比赛中遇到描述子歧义导致无法恢复时再做。UWB 的 `gate` 模式接入后也能解决这个问题，届时可以二选一。
+- ~~**LOST 下用大半径先验消除对称歧义**（2026-10-24 记录）~~ **已完成**（同日，见下面“LOST 先用最后可信位姿做限制搜索”一条）。实现时没有采用“全图搜索被判歧义后再重新验证”，而是反过来：`LOST` 先做以最后可信位姿为中心的限制搜索，限制搜索歧义就直接拒绝，不升级到全图搜索。UWB 的 `gate` 模式接入后仍可作为对称点的另一种消歧手段。
+- **LIO 重启时 map->base 有一个周期（<=50 ms）的瞬态错误**（2026-10-24 记录）
+  - 现象：LIO 重启时 `odom->base` 被重置，而 `map->odom` 仍是旧值，节点要到下一次 20 Hz 轮询才冻结输出；导航侧在该窗口内读 TF 会看到约 5 m 的瞬移，可视化报告里表现为一条直线和错位的 LIO RESTART/LOST 标记（真实 bag 证据：路径样本 t=97.99 s 的 map 位置 (0.01, 0.05) 夹在 (5.10, 0.62) 的样本之间）。
+  - 方向：在 `publishTransform` 里发布前先检查本周期的 `odom->base` 是否是重启特征，或者让输出在同一次轮询里先判断再发布。需要改的是节点的发布路径，不是状态机。
+  - 触发条件：导航侧或可视化报告被这个瞬移误导时再做。
+
+## 2026-10-24 重定位：LOST 先用最后可信位姿做限制搜索，歧义比值 1.1 → 1.5
+
+### 起因
+- 真实 RMUL 仿真（点对称场地，先验地图包，真实 LIO 扫描；真值上的跟踪 `mean_error` 稳态 0.23 - 0.26）里机器人被搬动约 5.2 m。最后可信 `map->base` 约 (3.8, 0.6)，真值 (0.0, -3.0)，点对称的对称点约 (-0.4, -1.6, yaw+180°)，离最后可信位姿 4.8 m，比真值更近。
+- `SUSPECT` 局部搜索（半径 5 m，先验为最后可信位姿）找到 2 个候选地点，一个都没验证上（`no candidate verified (2 candidates, 14 hypotheses)`）；3 次恢复失败在约 1.5 s 内把 `SUSPECT` 送进 `LOST`。
+- `LOST` 里无限制的全图搜索（13 个不同地点）接受了对称点，`mean_error` 0.1798（yaw -179.9°），`pose_trusted` 保持 true，节点错了 6.4 m。歧义检查（对手在最优的 1.1 倍内）没触发：真值误差约 0.24，是对称点的 1.33 倍。这对地图上 `mean_error` 分不出一个地点和它的对称点（10% 以内）。更早的对称点对比值是 1.004 和 1.05。
+- 策略：场地分不出位置时，宁可拒绝并停在 `LOST` / 不可信，也不静默选一个。
+
+### 改动
+- `global_reloc.ambiguity_ratio` 默认 1.1 → 1.5（`GlobalRelocParams` 和 `VerificationParams` 一起）。
+- `LOST` 的自动搜索先限制：`PositionPrior(xy = 最后可信 map->base, radius = global_reloc.lost_radius = 8.0 m)`，不带朝向先验；精配准后的位姿用现有的位姿先验门槛（和 `SUSPECT` 局部搜索同一机制）。新 `GlobalMode::kLostLocal`。
+  - 限制搜索没有位姿时，等 `LOST` 持续满 `global_reloc.lost_unrestricted_after_s`（5.0 s）才做无限制全图搜索（新 `kLostGlobal`，行为同以前，用 1.5 的比值）。没有任何可信位姿时直接全图搜索。
+  - 限制搜索报“歧义”不升级到全图搜索（会更歧义），保持失败，按 `retry_period_s` 重试限制搜索。
+  - `~/relocalize` 仍然是显式的无限制搜索，不受上面顺序和延迟影响。自建地图模式同样走这条路径。
+  - 状态文本：`[global: searching (lost restricted (r=8.0 m))]`、`[global: lost restricted (r=8.0 m): ambiguous: ...]`、`[global: lost unrestricted: ...]`；接受消息末尾加 `mode=lost, restricted` 等。
+- `state_machine.suspect_failures_before_lost` 默认 3 → 6。`SUSPECT` 搜索以 “no candidate verified” 结束时日志写出半径（`SUSPECT local search: no candidate verified within 5.0 m of the last trusted pose`），搬动得比 `suspect_radius`（仍是 5.0）远的情形可以从日志认出来。
+- 新参数 `global_reloc.lost_radius`（8.0，> 0）、`global_reloc.lost_unrestricted_after_s`（5.0，>= 0）在 `component_params` 声明并校验，写进 `config/hero_normalized.yaml`（带注释）和包 README（状态表、触发表、参数表、“Symmetric arenas” 一节）。`docs/deployment/relocalization.md` 新增“对称场地”一节（含 `LOST` 不动时操作员怎么办）。
+
+### 要知道的
+- 限制搜索靠“对称点在半径外”消歧。默认 8 m 比场地里很多地点的对称点距离大，所以上面的实测情形（真值 5.2 m，对称点 4.8 m，都在 8 m 内，误差比 1.33）会被拒绝，而不是选对：这是想要的策略。想让它在“只被搬动一小段”时选近的那个，需要把 `lost_radius` 设得比最后可信位姿的对称点距离小。
+
+### 测试
+- 单元：用实测数字（最优 0.1798，对手 0.24，同质量同秩）在 1.5 下为歧义、1.1 下接受，对手差 1.6 倍时接受；`LOST` 搜索顺序（从未可信、延迟、歧义不升级）；`suspect_failures_before_lost` 默认 6、可配置。
+- 节点（合成对称 / 非对称场地）：限制搜索在位移远小于对称点距离时选近的那个并回到 `NORMAL`；真值和对称点等距时拒绝（保持 `LOST`、`pose_trusted` 为 false、状态文本写歧义、不升级）；无限制搜索等 `lost_unrestricted_after_s` 之后才开始，在对称场地里被判歧义；`~/relocalize` 仍是无限制搜索；搬动超过 `suspect_radius`：`SUSPECT` → 6 次失败 → `LOST` → 限制搜索恢复，日志有半径；新参数默认值、校验、覆盖。
+- 受影响的旧测试：`PosePriorRejectsRefinedPosesOutsideThePrior`（钉住 `ambiguity_ratio = 1.1`，它测的是位姿门槛）、状态机里数失败次数的 `lostMachine()` 和 `SuspectThreeConsecutiveFailuresGoLost`（改为 6）、`SuspectFailureCountIsConsecutive`（加强到 5 次）、节点默认值测试（1.5 / 6 / 新参数）。
+- 结果见最终报告：`colcon test` 340 个全过（原 325 + 新增 15）。
+
+### 限制
+- “从未可信就直接全图搜索”只在纯函数里测了；节点里一旦 `NORMAL` 过就有最后可信位姿，构造不出这个情形。
+- 限制搜索的半径是圆，不看朝向；`ambiguity_ratio` 1.5 只由一组实测（1.33）支撑。
 
 ## 2026-10-24 导航运行可视化：bag → 单文件 HTML 报告
 

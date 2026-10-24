@@ -137,6 +137,25 @@ bool poseWithinPrior(
   return true;
 }
 
+LostSearchChoice chooseLostSearch(
+  bool has_last_trusted, LostPhase phase, double time_in_lost_s, double unrestricted_after_s)
+{
+  if (!has_last_trusted) {
+    return LostSearchChoice::kUnrestricted;
+  }
+  switch (phase) {
+    case LostPhase::kNotTried:
+    case LostPhase::kRestrictedAmbiguous:
+      return LostSearchChoice::kRestricted;
+    case LostPhase::kRestrictedFailed:
+      return time_in_lost_s >= unrestricted_after_s ?
+             LostSearchChoice::kUnrestricted : LostSearchChoice::kRestricted;
+    case LostPhase::kUnrestricted:
+      return LostSearchChoice::kUnrestricted;
+  }
+  return LostSearchChoice::kUnrestricted;
+}
+
 VerificationResult verifyCandidates(
   const std::vector<Candidate> & candidates, const VerificationParams & params,
   const HypothesisEvaluator & evaluator, const std::function<bool()> & should_abort)

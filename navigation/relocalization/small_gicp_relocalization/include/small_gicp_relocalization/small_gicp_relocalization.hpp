@@ -130,10 +130,15 @@ private:
   {
     kGlobal,        // whole bundle, no prior
     kSpawnPrior,    // only candidates around the spawn prior (no fallback)
-    kSuspectLocal   // around the last trusted map->base, plus a few global ones
+    kSuspectLocal,  // around the last trusted map->base, plus a few global ones
+    kLostLocal,     // LOST: only around the last trusted map->base (lost_radius, no yaw prior)
+    kLostGlobal     // LOST: whole bundle, no prior (the restricted search ended without a pose)
   };
 
   static const char * modeName(GlobalMode mode);
+  // "lost restricted (r=8.0 m)" / "lost unrestricted" for the two automatic LOST
+  // modes, empty for the others. Prefix of the global status text.
+  static std::string lostModeLabel(GlobalMode mode, const std::optional<PositionPrior> & prior);
 
   struct BufferedScan
   {
@@ -415,6 +420,9 @@ private:
   double scan_buffer_start_s_{0.0};
   double next_global_allowed_s_{0.0};
   bool force_global_requested_{false};
+  // How the automatic LOST search went in the current LOST episode (reset on
+  // entering LOST, see handleStateChange).
+  LostPhase lost_phase_{LostPhase::kNotTried};
   bool init_wait_started_{false};
   double init_wait_start_s_{0.0};
   // Bumped whenever a result re-initializes the estimator (seed, recovery,

@@ -44,6 +44,27 @@ spawn-point prior or from RViz `/initialpose`, and a lost lock is recovered
 by re-publishing `/initialpose`. A Scan Context based global relocalization
 is planned.
 
+## 对称场地（RMUL 点对称）：LOST 的搜索顺序和“宁可拒绝”
+
+有 `map_bundle`（或自建地图）时，`LOST` 状态每 `retry_period_s`（2 s）自动搜索一次。场地是点对称的，一个位置和它的对称点从 `mean_error` 上几乎分不出来，所以顺序和策略是：
+
+1. **先以最后可信的 `map->base` 为中心做限制搜索**（`global_reloc.lost_radius`，默认 8 m，不限制朝向）。精配准后的位姿必须落在这个半径内才算数。状态文本 `[global: searching (lost restricted (r=8.0 m))]`，结束后是 `[global: lost restricted (r=8.0 m): ...]`。机器人被搬动的距离比“对称点到最后可信位姿的距离”小得多时，对称点在半径外，搜索不会有歧义，会选对。
+2. **限制搜索结束但没有位姿，且不是歧义**，等 `LOST` 持续满 `global_reloc.lost_unrestricted_after_s`（默认 5 s）再做全图搜索（`[global: lost unrestricted: ...]`）。从来没有可信位姿时没有可限制的东西，直接做全图搜索。
+3. **歧义不升级**：限制搜索如果报 `ambiguous`（真值和对称点都在半径里，且 `mean_error` 相差不到 `global_reloc.ambiguity_ratio`，默认 1.5），不会再去做全图搜索（那只会更歧义），按 `retry_period_s` 重试限制搜索。
+4. `~/relocalize` 永远是显式的全图搜索，不受上面的顺序和延迟影响。
+
+实测教训（RMUL 仿真，真实 LIO 扫描，先验地图包）：机器人被搬动约 5.2 m，最后可信 `(3.8, 0.6)`，真值 `(0.0, -3.0)`，点对称的对称点约 `(-0.4, -1.6)` 偏航差 180°，离最后可信位姿 4.8 m，比真值更近。真值的 `mean_error` 约 0.24，对称点 0.1798，比值 1.33，旧默认 1.1 挡不住，全图搜索接受了对称点，`pose_trusted` 保持 true，位置错了 6.4 m。现在比值默认 1.5，同样的情形会被判歧义并拒绝。注意：这种情形下真值（5.2 m）比对称点（4.8 m）还远，靠“离最后位姿近”也选不出真值，所以结果是**拒绝**而不是选对，这是有意的策略：场地分不出位置时，宁可停在 `LOST`、`pose_trusted=false`，也不静默选一个。
+
+`SUSPECT` 的局部搜索半径是 `global_reloc.suspect_radius`（5 m）。搜索以 `no candidate verified` 结束时日志会写 `SUSPECT local search: no candidate verified within 5.0 m of the last trusted pose`：看到它说明机器人可能被搬得比半径远。`state_machine.suspect_failures_before_lost` 从 3 提到 6，给局部搜索更多机会（约 3 s）；失败够数后进 `LOST`，由上面的 `lost_radius` 搜索接手。
+
+**节点一直停在 `LOST` 时操作员怎么办**（状态文本里是 `ambiguous` 或 `no candidate`）：
+
+- 在 RViz 里用 `2D Pose Estimate` 发 `/initialpose`，给机器人真实位置和朝向。先停车，等第一次接受后再走。这是现在唯一可靠的办法。
+- 或者用 `ros2 service call /small_gicp_relocalization/relocalize std_srvs/srv/Trigger`，只在场地不对称的位置才可能成功；对称场地里同样会报歧义。
+- 以后：UWB 的 `gate` 模式接入后，可以用 UWB 位置在两个对称点里选一个（还没实现，见 `docs/CHANGELOG.md` 待办）。
+
+参数都在 `config/hero_normalized.yaml` 的 `global_reloc.*` 和 `state_machine.*` 里，说明见包 README。
+
 ## 没有先验地图：自建地图（`self_map:=true`）
 
 比赛完全没有先验地图（现场建图也来不及）时：
@@ -59,7 +80,7 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
 - **不做跟踪配准**：地图是同一个 LIO 自己建的，没有漂移信息，所以 `map->odom` 一直是初值，漂移不会被修正。状态只会因 LIO 健康事件（速度异常、发散、重启）离开 `NORMAL`。
 - 节点用 `NORMAL` 期间的扫描在线建图（每 2 Hz 一次，状态文本里的 `[self map: kf=N pts=M]` 是关键帧数和点数），后台每 3 s 重建一次配准目标和地图包。LIO 重启后：机器人没动，用内部种子（最后可信的 `map->base`）对当前自建地图配准恢复；机器人被搬动，种子被拒，再用自建地图做全图搜索，接受后 `map->odom` 变成新值，之后的扫描仍进同一张图。
 - 自建地图少于 3 个关键帧（`self_map.min_keyframes_for_search`）时不能搜索：状态文本是 `LOST: ... [global: self map too small (N of 3 keyframes installed)]`，`~/relocalize` 返回 `success: false`。开局先让机器人走一小段（几米，至少 3 个关键帧），再指望重启恢复。这时只能靠 `/initialpose` 手动给位姿（只在地图覆盖过的地方才验证得过）。
-- 限制：不修正漂移；`NORMAL` 里 LIO 慢漂也会进图（墙变厚）；对称场地（RMUL 点对称）下 `LOST` 的全图搜索会因歧义被拒，要手动 `/initialpose`；内部重启种子没有歧义检查，只靠严格的 `mean_error` 上限，上限要按场地标定（见包 README 的 “Self map mode”）；地图只含走过的地方。
+- 限制：不修正漂移；`NORMAL` 里 LIO 慢漂也会进图（墙变厚）；对称场地（RMUL 点对称）下 `LOST` 的搜索会因歧义被拒（先限制搜索，见上一节），要手动 `/initialpose`；内部重启种子没有歧义检查，只靠严格的 `mean_error` 上限，上限要按场地标定（见包 README 的 “Self map mode”）；地图只含走过的地方。
 
 ## 现场建图（适应性训练）
 

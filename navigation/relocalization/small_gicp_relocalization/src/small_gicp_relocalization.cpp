@@ -792,6 +792,10 @@ void SmallGicpRelocalizationNode::handleStateChange(
   if (state_machine_.trusted()) {
     global_status_.clear();
   }
+  if (state_machine_.state() == LocalizationState::LOST) {
+    // A new LOST episode starts with the restricted search again.
+    lost_phase_ = LostPhase::kNotTried;
+  }
   publishPoseTrusted(false);
   publishState();
 }
@@ -1298,8 +1302,26 @@ const char * SmallGicpRelocalizationNode::modeName(GlobalMode mode)
       return "spawn prior";
     case GlobalMode::kSuspectLocal:
       return "suspect, local then global";
+    case GlobalMode::kLostLocal:
+      return "lost, restricted";
+    case GlobalMode::kLostGlobal:
+      return "lost, unrestricted";
   }
   return "?";
+}
+
+std::string SmallGicpRelocalizationNode::lostModeLabel(
+  GlobalMode mode, const std::optional<PositionPrior> & prior)
+{
+  if (mode == GlobalMode::kLostLocal) {
+    char label[64];
+    std::snprintf(label, sizeof(label), "lost restricted (r=%.1f m)", prior ? prior->radius : 0.0);
+    return label;
+  }
+  if (mode == GlobalMode::kLostGlobal) {
+    return "lost unrestricted";
+  }
+  return std::string();
 }
 
 void SmallGicpRelocalizationNode::bumpLioEpoch()
@@ -1396,11 +1418,28 @@ SmallGicpRelocalizationNode::globalTrigger(double now_s)
         }
         return trigger;
       }
-    case LocalizationState::LOST:
-      if (pending_seed_.pending()) {
-        return std::nullopt;
+    case LocalizationState::LOST: {
+        if (pending_seed_.pending()) {
+          return std::nullopt;
+        }
+        // The last trusted pose is the best prior there is: search around it
+        // first (a place and its point symmetric twin are told apart by
+        // distance), the whole map only when that ended without a pose.
+        state_machine_.advanceTime(now_s);
+        const LostSearchChoice choice = chooseLostSearch(
+          has_last_trusted_, lost_phase_, state_machine_.timeInState(),
+          global_params_.lost_unrestricted_after_s);
+        if (choice == LostSearchChoice::kRestricted) {
+          PositionPrior prior;
+          prior.xy = last_trusted_map_base_.translation().head<2>();
+          prior.radius = global_params_.lost_radius;  // no yaw prior
+          trigger.mode = GlobalMode::kLostLocal;
+          trigger.prior = prior;
+        } else {
+          trigger.mode = GlobalMode::kLostGlobal;
+        }
+        return trigger;
       }
-      return trigger;
     case LocalizationState::SUSPECT: {
         // The cheap recovery from the last trusted map->odom goes first; the
         // search starts once that failed.
@@ -1481,7 +1520,10 @@ bool SmallGicpRelocalizationNode::launchGlobalSearch(const GlobalTrigger & trigg
     return false;
   }
   force_global_requested_ = false;
-  setGlobalStatus(forced ? "searching (requested)" : "searching");
+  const std::string label = lostModeLabel(mode, trigger.prior);
+  setGlobalStatus(
+    forced ? "searching (requested)" :
+    label.empty() ? "searching" : "searching (" + label + ")");
   RCLCPP_INFO(
     this->get_logger(), "Global relocalization search started (%s%s, state %s, %zu scans)",
     modeName(mode), forced ? ", requested" : "",
@@ -1596,10 +1638,11 @@ void SmallGicpRelocalizationNode::applyGlobalResult(const GlobalSearchResult & r
     std::snprintf(
       text, sizeof(text),
       "global relocalization accepted: candidate kf=%d dist=%.3f yaw=%.1fdeg mean_error=%.4f "
-      "hypotheses=%d time=%.2fs pose=(%.2f, %.2f) candidates=%zu",
+      "hypotheses=%d time=%.2fs pose=(%.2f, %.2f) candidates=%zu mode=%s",
       result.candidate.keyframe_id, result.candidate.distance,
       result.map_to_base.yaw * kRadToDeg, result.mean_error, result.hypotheses,
-      result.elapsed_s, result.map_to_base.x, result.map_to_base.y, result.candidate_count);
+      result.elapsed_s, result.map_to_base.x, result.map_to_base.y, result.candidate_count,
+      modeName(job.mode));
     RCLCPP_INFO(this->get_logger(), "%s", text);
     global_status_.clear();
     handleStateChange(state_machine_.onSeedAccepted(), text);
@@ -1627,6 +1670,10 @@ void SmallGicpRelocalizationNode::applyGlobalResult(const GlobalSearchResult & r
       if (job.mode == GlobalMode::kSpawnPrior && job.prior) {
         std::snprintf(
           text, sizeof(text), "no candidate within %.1f m of the spawn prior", job.prior->radius);
+      } else if (job.mode == GlobalMode::kLostLocal && job.prior) {
+        std::snprintf(
+          text, sizeof(text), "no candidate within %.1f m of the last trusted pose",
+          job.prior->radius);
       } else {
         std::snprintf(text, sizeof(text), "no matching candidate");
       }
@@ -1644,7 +1691,33 @@ void SmallGicpRelocalizationNode::applyGlobalResult(const GlobalSearchResult & r
     this->get_logger(),
     "Global relocalization failed (%s, state %s): %s [%.2fs]", modeName(job.mode),
     toString(current), text, result.elapsed_s);
-  setGlobalStatus(text);
+  if (job.mode == GlobalMode::kSuspectLocal && job.prior &&
+    (result.outcome == GlobalOutcome::kNoValidHypothesis ||
+    result.outcome == GlobalOutcome::kNoCandidates))
+  {
+    // A kidnap farther than the radius cannot be found by this search.
+    RCLCPP_INFO(
+      this->get_logger(),
+      "SUSPECT local search: no candidate verified within %.1f m of the last trusted pose "
+      "(global_reloc.suspect_radius); a robot moved farther than that is not found by this search",
+      job.prior->radius);
+  }
+  // Which LOST search ran, for the next trigger and for the status text.
+  std::string status = text;
+  const std::string label = lostModeLabel(job.mode, job.prior);
+  if (!label.empty()) {
+    status = label + ": " + status;
+    if (result.outcome != GlobalOutcome::kInsufficientPoints) {
+      if (job.mode == GlobalMode::kLostGlobal) {
+        lost_phase_ = LostPhase::kUnrestricted;
+      } else if (current == LocalizationState::LOST) {
+        // Ambiguous: the unrestricted search would only have more rivals.
+        lost_phase_ = result.outcome == GlobalOutcome::kAmbiguous ?
+          LostPhase::kRestrictedAmbiguous : LostPhase::kRestrictedFailed;
+      }
+    }
+  }
+  setGlobalStatus(status);
   if (result.outcome == GlobalOutcome::kInsufficientPoints) {
     next_global_allowed_s_ = now_s + 0.5;
     return;
@@ -1751,9 +1824,11 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
   std::vector<Candidate> candidates;
   switch (job.mode) {
     case GlobalMode::kGlobal:
+    case GlobalMode::kLostGlobal:
       candidates = searchCandidates(bundle, descriptor, pool, std::nullopt);
       break;
     case GlobalMode::kSpawnPrior:
+    case GlobalMode::kLostLocal:
       candidates = searchCandidates(bundle, descriptor, pool, job.prior);
       break;
     case GlobalMode::kSuspectLocal:
@@ -1844,6 +1919,7 @@ SmallGicpRelocalizationNode::GlobalSearchResult SmallGicpRelocalizationNode::run
   // filter only gates the descriptor yaw seed, the sweep and GICP do not. Not
   // applied when SUSPECT deliberately appends unrestricted candidates.
   const bool local_only = job.mode == GlobalMode::kSpawnPrior ||
+    job.mode == GlobalMode::kLostLocal ||
     (job.mode == GlobalMode::kSuspectLocal &&
     global_params_.suspect_global_fallback_candidates == 0);
   if (job.prior && local_only) {

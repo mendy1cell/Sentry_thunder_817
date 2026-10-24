@@ -64,8 +64,10 @@ struct LocalizationStateMachineParams
   // Consecutive conflicts (innovation fails while quality_ok and informative,
   // or a gross registration mismatch) before NORMAL / OBS_DEGRADED -> SUSPECT.
   int conflicts_before_suspect = 7;
-  // Consecutive failed recovery attempts in SUSPECT before -> LOST.
-  int suspect_failures_before_lost = 3;
+  // Consecutive failed recovery attempts in SUSPECT before -> LOST. Field case
+  // (kidnap of 5.2 m): 3 failures took SUSPECT to LOST in ~1.5 s, before the
+  // local search had more than two tries; 6 gives it a few seconds.
+  int suspect_failures_before_lost = 6;
 };
 
 struct StateTransition

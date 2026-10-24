@@ -319,6 +319,87 @@ TEST(VerifyCandidates, RatioBoundaryIsInclusiveAndConfigurable)
   EXPECT_EQ(verifyCandidates(cands, p, evaluator).verdict, VerificationVerdict::kAccepted);
 }
 
+// Field case (RMUL, point symmetric arena, real LIO scans): the twin fits at 0.1798, the
+// true pose at ~0.24, a ratio of 1.33. The old default 1.1 accepted the twin; 1.5 refuses.
+TEST(VerifyCandidates, FieldTwinPairAtRatio1p33IsAmbiguousWithTheDefaultAndAcceptedWith1p1)
+{
+  const std::vector<Candidate> cands{candidate(0, 0.4, -1.6, 0.0), candidate(1, 0.0, -3.0, 0.0)};
+  const auto evaluator = [](const Candidate & c, double) {
+      // Same quality and rank (outcome() is acceptable with 500 inliers), far apart.
+      return c.keyframe_id == 0 ? outcome(-0.4, -1.6, kPi, 0.1798) :
+             outcome(0.0, -3.0, 0.0, 0.2400);
+    };
+  EXPECT_DOUBLE_EQ(GlobalRelocParams().ambiguity_ratio, 1.5);
+  EXPECT_DOUBLE_EQ(VerificationParams().ambiguity_ratio, 1.5);
+
+  VerificationParams p = params();
+  p.ambiguity_ratio = GlobalRelocParams().ambiguity_ratio;
+  const auto refused = verifyCandidates(cands, p, evaluator);
+  EXPECT_EQ(refused.verdict, VerificationVerdict::kAmbiguous);
+  ASSERT_GE(refused.best_index, 0);
+  EXPECT_NEAR(
+    refused.records[static_cast<std::size_t>(refused.best_index)].outcome.mean_error, 0.1798,
+    1e-12);
+
+  p.ambiguity_ratio = 1.1;
+  const auto accepted = verifyCandidates(cands, p, evaluator);
+  ASSERT_EQ(accepted.verdict, VerificationVerdict::kAccepted);
+  EXPECT_NEAR(
+    accepted.records[static_cast<std::size_t>(accepted.best_index)].outcome.map_to_base.x, -0.4,
+    1e-9);  // the wrong twin wins at 1.1
+}
+
+TEST(VerifyCandidates, RivalSixtyPercentWorseIsAcceptedWithTheDefaultRatio)
+{
+  const std::vector<Candidate> cands{candidate(0, 0.4, -1.6, 0.0), candidate(1, 0.0, -3.0, 0.0)};
+  const auto evaluator = [](const Candidate & c, double) {
+      return c.keyframe_id == 0 ? outcome(-0.4, -1.6, kPi, 0.1798) :
+             outcome(0.0, -3.0, 0.0, 1.6 * 0.1798);
+    };
+  VerificationParams p = params();
+  p.ambiguity_ratio = GlobalRelocParams().ambiguity_ratio;
+  EXPECT_EQ(verifyCandidates(cands, p, evaluator).verdict, VerificationVerdict::kAccepted);
+}
+
+// LOST search order: restricted first, unrestricted only after a non-ambiguous failure and
+// the delay, at once without a last trusted pose.
+TEST(ChooseLostSearch, NeverTrustedRunsUnrestrictedAtOnce)
+{
+  for (const LostPhase phase :
+    {LostPhase::kNotTried, LostPhase::kRestrictedFailed, LostPhase::kRestrictedAmbiguous,
+      LostPhase::kUnrestricted})
+  {
+    EXPECT_EQ(chooseLostSearch(false, phase, 0.0, 5.0), LostSearchChoice::kUnrestricted);
+  }
+}
+
+TEST(ChooseLostSearch, RestrictedFirstThenUnrestrictedAfterTheDelay)
+{
+  EXPECT_EQ(chooseLostSearch(true, LostPhase::kNotTried, 0.0, 5.0), LostSearchChoice::kRestricted);
+  // Even long in LOST: the restricted search has not ended yet.
+  EXPECT_EQ(
+    chooseLostSearch(true, LostPhase::kNotTried, 60.0, 5.0), LostSearchChoice::kRestricted);
+  EXPECT_EQ(
+    chooseLostSearch(true, LostPhase::kRestrictedFailed, 4.9, 5.0), LostSearchChoice::kRestricted);
+  EXPECT_EQ(
+    chooseLostSearch(true, LostPhase::kRestrictedFailed, 5.0, 5.0),
+    LostSearchChoice::kUnrestricted);
+  EXPECT_EQ(
+    chooseLostSearch(true, LostPhase::kRestrictedFailed, 0.0, 0.0),
+    LostSearchChoice::kUnrestricted);
+  EXPECT_EQ(
+    chooseLostSearch(true, LostPhase::kUnrestricted, 0.0, 5.0), LostSearchChoice::kUnrestricted);
+}
+
+TEST(ChooseLostSearch, AmbiguousRestrictedSearchNeverEscalates)
+{
+  for (const double t : {0.0, 5.0, 1000.0}) {
+    EXPECT_EQ(
+      chooseLostSearch(true, LostPhase::kRestrictedAmbiguous, t, 5.0),
+      LostSearchChoice::kRestricted);
+  }
+}
+
 TEST(VerifyCandidates, YawOnlyDifferenceBeyondThresholdIsAmbiguous)
 {
   const std::vector<Candidate> cands{candidate(0, 2.0, 2.0, 0.0), candidate(1, 2.0, 2.0, 0.5)};
@@ -609,6 +690,9 @@ TEST(VerifyCandidates, PosePriorRejectsRefinedPosesOutsideThePrior)
              outcome(2.53, 0.03, 0.0, 0.23);
     };
   VerificationParams p = params();
+  // 0.20 vs 0.23 is a ratio of 1.15: pinned to the old 1.1 so that without the pose prior the
+  // wrong pose wins on error (with the default 1.5 it would be an ambiguity instead).
+  p.ambiguity_ratio = 1.1;
   // Without the pose prior the wrong pose wins on error.
   const auto ungated = verifyCandidates(cands, p, evaluator);
   ASSERT_EQ(ungated.verdict, VerificationVerdict::kAccepted);

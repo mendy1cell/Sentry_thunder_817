@@ -46,6 +46,17 @@ struct GlobalRelocParams
   // 0: SUSPECT searches only near the last trusted pose. Unrestricted
   // candidates re-introduce the twin pose of a point-symmetric arena (RMUL).
   int suspect_global_fallback_candidates = 0;
+  // LOST: the automatic search is first restricted to a PositionPrior around
+  // the last trusted map->base (radius [m], no yaw prior), refined poses gated
+  // with the pose prior gate like SUSPECT local. A place and its point
+  // symmetric twin are told apart by distance only when the twin is outside
+  // this radius; inside, both rival and the search is refused as ambiguous.
+  double lost_radius = 8.0;
+  // The unrestricted search (whole map, no prior) starts only after the node
+  // was this long [s] in LOST and the restricted search ended without an
+  // accepted pose and without being ambiguous. Without a last trusted pose the
+  // unrestricted search runs at once.
+  double lost_unrestricted_after_s = 5.0;
 
   // Candidate search (SearchParams). top_k counts distinct places: the search
   // looks at kCandidatePoolFactor * top_k descriptors and keeps the best ones
@@ -83,7 +94,11 @@ struct GlobalRelocParams
   double max_accept_mean_error = 0.35;
   // The second best pose (different by more than the distance / yaw below)
   // within this factor of the best mean error makes the search ambiguous.
-  double ambiguity_ratio = 1.1;
+  // Field evidence (RMUL, point symmetric arena, real LIO scans): the true pose
+  // fits at 0.24 and its twin at 0.1798, a ratio of 1.33, so mean_error cannot
+  // rank a place against its twin within 10 %. Earlier twin pairs were 1.004 and
+  // 1.05. 1.5 refuses such pairs; a rival 1.5x worse or more is not a rival.
+  double ambiguity_ratio = 1.5;
   double ambiguity_distance_m = 1.0;
   double ambiguity_yaw_rad = 0.3490658503988659;  // 20 deg
 
@@ -93,6 +108,31 @@ struct GlobalRelocParams
 };
 
 constexpr int kCandidatePoolFactor = 8;
+
+// How the automatic LOST search of the current LOST episode went so far.
+enum class LostPhase
+{
+  kNotTried,            // no automatic LOST search finished yet
+  kRestrictedFailed,    // the restricted search ended without a pose (not ambiguous)
+  kRestrictedAmbiguous, // the restricted search found rivals: a bigger search is worse
+  kUnrestricted         // the unrestricted search was tried
+};
+
+enum class LostSearchChoice
+{
+  kRestricted,    // PositionPrior(last trusted map->base, lost_radius), pose prior gate
+  kUnrestricted   // whole map, no prior
+};
+
+// Which search the automatic LOST trigger runs next.
+//  - no last trusted pose: unrestricted at once (nothing to restrict to);
+//  - restricted not tried yet, or it was ambiguous: restricted (ambiguous results
+//    never escalate: the unrestricted search would only have more rivals; the
+//    restricted one is retried on the normal retry period);
+//  - restricted failed otherwise: restricted again until the node was
+//    `unrestricted_after_s` in LOST, then unrestricted for the rest of the episode.
+LostSearchChoice chooseLostSearch(
+  bool has_last_trusted, LostPhase phase, double time_in_lost_s, double unrestricted_after_s);
 
 // Greedy non-maximum suppression over candidates sorted best first: a
 // candidate is dropped when an earlier kept one is within `radius` (planar).
@@ -153,7 +193,8 @@ struct VerificationParams
   // The best hypothesis must have at most this mean error (else
   // kAboveMaxError). The default accepts everything.
   double max_accept_mean_error = std::numeric_limits<double>::infinity();
-  double ambiguity_ratio = 1.1;
+  // Same default as GlobalRelocParams::ambiguity_ratio (see there).
+  double ambiguity_ratio = 1.5;
   double ambiguity_distance_m = 1.0;
   double ambiguity_yaw_rad = 0.3490658503988659;
   // The search prior, applied to the REFINED pose of every hypothesis. The

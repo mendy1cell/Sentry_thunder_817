@@ -67,7 +67,10 @@
     # Localization state machine (events are 2 Hz registration cycles).
     state_machine:
       conflicts_before_suspect: 7  # consecutive innovation conflicts -> SUSPECT
-      suspect_failures_before_lost: 3  # failed recoveries in SUSPECT -> LOST
+      # Failed recoveries in SUSPECT -> LOST (2 Hz recovery attempts plus failed local searches).
+      # Field kidnap of 5.2 m: 3 took SUSPECT to LOST in ~1.5 s, before the local search had a
+      # real chance; 6 gives it a few seconds.
+      suspect_failures_before_lost: 6
     # Watchdog on odom->base_link (sampled at 20 Hz).
     lio_health:
       max_linear_speed: 6.0  # [m/s] velocity fault -> SUSPECT
@@ -96,9 +99,25 @@
       init_timeout_s: 3.0  # [s] INITIALIZING: init_pose alignment gets this long, then search
       spawn_prior_radius: 3.0  # [m] INITIALIZING with spawn_prior: search only this close to it
       spawn_prior_yaw_sigma: 0.3  # [rad]
-      suspect_radius: 5.0  # [m] SUSPECT: local candidates around the last trusted map->base
+      # SUSPECT: local candidates around the last trusted map->base. A robot moved farther than
+      # this is not found by the SUSPECT search (it logs "no candidate verified within R m");
+      # the node then goes LOST and the LOST search below covers lost_radius.
+      suspect_radius: 5.0  # [m]
       suspect_yaw_sigma: 0.5  # [rad]
       suspect_global_fallback_candidates: 0  # unrestricted candidates added in SUSPECT; >0 breaks symmetry rejection on RMUL
+      # LOST (automatic search): first restricted to a PositionPrior around the last trusted
+      # map->base (radius lost_radius, no yaw prior), refined poses gated like SUSPECT local.
+      # A place and its point symmetric twin are told apart by distance only when the twin is
+      # farther than lost_radius from the last trusted pose; with both inside, the search is
+      # ambiguous and refused (the node stays LOST: /initialpose or a future UWB gate resolves
+      # it). RMUL field case: truth 5.2 m, twin 4.8 m from the last trusted pose -> refused.
+      lost_radius: 8.0  # [m]
+      # The unrestricted search (whole map) starts only after this much LOST time, and only when
+      # the restricted search ended without a pose and was NOT ambiguous (an ambiguous restricted
+      # answer would only be more ambiguous unrestricted: it is retried every retry_period_s).
+      # Without any last trusted pose the unrestricted search runs at once. ~/relocalize is always
+      # an explicit unrestricted search and ignores this.
+      lost_unrestricted_after_s: 5.0  # [s]
       # Candidate search (SearchParams).
       top_k: 15  # distinct places to verify
       distance_threshold: 0.8  # Scan Context distance above which candidates are dropped
@@ -115,7 +134,11 @@
       # error of the RMUL prior map). Map and sensor dependent: calibrate per map, about 1.4x the
       # mean error logged by "GICP accepted" on the true pose, below max_registration_mean_error.
       max_accept_mean_error: 0.35
-      ambiguity_ratio: 1.1  # a distinct pose within this factor of the best mean error: reject
+      # A distinct pose within this factor of the best mean error: reject (ambiguous). Field
+      # evidence (RMUL, point symmetric, real LIO scans): the twin fit at 0.1798, the true pose
+      # at ~0.24, a ratio of 1.33; earlier twin pairs were 1.004 and 1.05. mean_error cannot rank
+      # a place against its twin within 10 % on this map pair, hence 1.5 (was 1.1).
+      ambiguity_ratio: 1.5
       num_threads: 2  # GICP threads of the worker
     # Self map mode (launch argument self_map:=true): no prior map at all. The map
     # frame is the LIO odom frame at the start (map->odom = init_pose, or the spawn
