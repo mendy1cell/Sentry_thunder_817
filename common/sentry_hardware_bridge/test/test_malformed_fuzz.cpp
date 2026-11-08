@@ -184,6 +184,24 @@ TEST(Malformed, RejectsReservedBoolNanAndInfinityAfterValidCrc) {
             sentry_hardware_bridge::ProtocolErrorCode::nonfinite_value);
 }
 
+TEST(Malformed, RejectsReservedFlagBitsInRobotControlAfterValidCrc) {
+  // Given: the golden robot_control frame with reserved flag bit 2 set and a
+  // repaired CRC.
+  const auto container = fixtures();
+  std::vector<std::uint8_t> control(container.begin() + 206,
+                                    container.begin() + 214);
+  control[1] |= 0x04U;
+  finish_crc(control);
+
+  // When: the structurally complete frame crosses the decoder boundary.
+  const auto bad_flags = rejected(control);
+
+  // Then: it is a typed reserved-bits error, not a silently accepted frame.
+  EXPECT_EQ(bad_flags.code,
+            sentry_hardware_bridge::ProtocolErrorCode::reserved_bits_set);
+  EXPECT_EQ(bad_flags.field, "flags");
+}
+
 TEST(Fuzz, DeterministicFramesNeverThrowAndAcceptedTxReencodeExactly) {
   // Given: deterministic random bytes, all lengths through max plus sixteen,
   // and mixed versions.

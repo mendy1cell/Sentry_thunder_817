@@ -112,6 +112,9 @@ if(BUILD_TESTING)
     test/test_reset_concurrency.cpp
     TIMEOUT 300)
   target_link_libraries(test_reset_concurrency ${PROJECT_NAME})
+
+  ament_add_gtest(test_twist_body_frame test/test_twist_body_frame.cpp)
+  target_link_libraries(test_twist_body_frame Eigen3::Eigen)
   ament_target_dependencies(test_reset_concurrency
     rclcpp
     sensor_msgs

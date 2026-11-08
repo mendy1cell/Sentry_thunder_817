@@ -43,17 +43,28 @@
       init_map_size: 20
       h_batch_threads: 4
 
-      # lidar->imu extrinsic, source-proven from the actual-car config
-      # (matches the Sentry27 profile transforms evidence).
+      # lidar origin in the IMU frame (point_imu = R * point_lidar + T).
+      # The Mid-360 is mounted inverted; the driver's roll 180 install
+      # attitude rotates both the cloud and the IMU (the IMU reads +1 g on +z
+      # dome-down), so the lever arm is in that rotated frame too: the
+      # datasheet value [-0.011, -0.02329, 0.04412] with y and z negated.
+      # The upright sim model passes the datasheet value (sim_launch.py).
       extrinsic_est_en: false
-      extrinsic_T: [-0.011, -0.02329, 0.04412]
+      extrinsic_T: [-0.011, 0.02329, -0.04412]
       extrinsic_R: [1.0, 0.0, 0.0,
                     0.0, 1.0, 0.0,
                     0.0, 0.0, 1.0]
 
       laser_point_cov: 0.01
       imu_meas_acc_cov: 0.01
-      imu_meas_omg_cov: 0.01
+      # Gyro measurement variance (rad/s)^2. The car's gimbal spins the lidar+IMU
+      # at ~58 deg/s all the time. With 0.01 (std 0.1 rad/s, far noisier than the
+      # real Livox gyro) the filter let lidar registration win and LIO under-rotated:
+      # on a static car it fell from 98.4% to 94.7% of the true rotation within 100 s,
+      # the heading offset to the gimbal grew 163 deg and the position wandered 1.5 m.
+      # With 1e-4: ratio stays 0.99+, offset 6.9 deg, wander 0.12 m (offline replay of
+      # ~/spin_raw, 2026-11-08). Do not go to 1e-6 (worse again: 57 deg offset).
+      imu_meas_omg_cov: 0.0001
       velocity_cov: 20.0
       acceleration_cov: 500.0
       omg_cov: 1000.0

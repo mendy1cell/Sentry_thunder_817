@@ -2,7 +2,10 @@
 <!-- Sentry27 robot description generated from the Task 23 profile static
      transforms (navigation_config evidence):
        base_link -> lidar_link  [0, 0, 0.66]
-       base_link -> imu_link    [-0.011, -0.02329, 0.70412]
+       base_link -> imu_link    [0.011, -0.02329, 0.70412]
+     The Mid-360 is mounted inverted (driver install attitude roll 180): the
+     IMU sits at the datasheet offset [0.011, 0.02329, -0.04412] from the
+     optical centre, rotated to [0.011, -0.02329, 0.04412] in lidar_link.
      robot_state_publisher publishes ONLY these static transforms on
      /tf_static. The selected localization backend alone owns the dynamic
      map -> base_link transform. -->
@@ -20,6 +23,6 @@
   <joint name="base_to_imu" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
-    <origin xyz="-0.011 -0.02329 0.70412" rpy="0 0 0"/>
+    <origin xyz="0.011 -0.02329 0.70412" rpy="0 0 0"/>
   </joint>
 </robot>

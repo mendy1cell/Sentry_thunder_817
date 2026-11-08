@@ -35,11 +35,13 @@
     lio.sensor.imu_nba: 0.0001
     lio.sensor.imu_nbg: 0.0001
 
-    # Static source-proven extrinsics from the actual-car
-    # super_lio_mid360_real.yaml (Task 23 profile). odom_robo identity means
-    # the estimator robot output equals the IMU frame, matching the real-car
-    # convention.
-    lio.extrinsic.lidar_imu: [-0.011, -0.02329, 0.04412,
+    # Static extrinsics of the actual car. odom_robo identity means the
+    # estimator robot output equals the IMU frame, matching the real-car
+    # convention. lidar_imu is the lidar origin in the IMU frame for the
+    # inverted Mid-360: the driver's roll 180 install attitude rotates the
+    # cloud and the IMU, so the datasheet lever arm [-0.011, -0.02329,
+    # 0.04412] has y and z negated (same as small_point_lio).
+    lio.extrinsic.lidar_imu: [-0.011, 0.02329, -0.04412,
                               1.0, 0.0, 0.0,
                               0.0, 1.0, 0.0,
                               0.0, 0.0, 1.0]
@@ -48,7 +50,7 @@
     # URDF base_link -> imu_link origin. Odometry, TF and clouds are published
     # for base_link (floor at z ~ 0) instead of the IMU 0.70 m up, which hid
     # every obstacle below ~0.7 m from dog_map. Keep equal to sentry27.urdf.
-    lio.extrinsic.base_imu: [-0.011, -0.02329, 0.70412, 0.0, 0.0, 0.0]
+    lio.extrinsic.base_imu: [0.011, -0.02329, 0.70412, 0.0, 0.0, 0.0]
 
     lio.map.save_map: true
     lio.map.if_filter: true

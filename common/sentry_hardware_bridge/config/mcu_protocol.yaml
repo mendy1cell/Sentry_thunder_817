@@ -1299,7 +1299,7 @@ packets:
   - name: stop_gimbal_scan
     offset: 1
     width: 1
-    type: bool
+    type: bitfield
     signed: false
     endian: not_applicable
     scale: 1.0
@@ -1311,6 +1311,41 @@ packets:
     source:
       symbol: rm_serial_driver::SendPacketRobotControl.stop_gimbal_scan
       path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+    bit_offset: 0
+    bit_width: 1
+  - name: chassis_spin_mode
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: enum
+    validity:
+      allowed:
+      - 0
+      - 1
+    source:
+      symbol: rm_serial_driver::SendPacketRobotControl.chassis_spin_mode
+      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+    bit_offset: 1
+    bit_width: 1
+  - name: reserved
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 0
+    source:
+      symbol: rm_serial_driver::SendPacketRobotControl.reserved
+      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+    bit_offset: 2
+    bit_width: 6
   - name: chassis_spin_vel
     offset: 2
     width: 4
@@ -1481,6 +1516,7 @@ fixtures:
     sha256: be86112d795930bc167b25f7e632a812a4770feab05d69090b06a96eb9afea50
     expected:
       stop_gimbal_scan: 1
+      chassis_spin_mode: 0
       chassis_spin_vel: 2.5
   - name: chassis_twist_watchdog
     packet: chassis_twist

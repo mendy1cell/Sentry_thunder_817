@@ -55,6 +55,7 @@ bool BridgeCore::handle_command(const ChassisTwist &command,
   if (dispatch_encoded(
           encode(command, config_.command_limits, config_.schema_version))) {
     last_command_ = now;
+    watchdog_expired_ = false;
     return true;
   }
   return false;
@@ -118,9 +119,24 @@ void BridgeCore::tick(const TimePoint now) {
     return;
   }
   handle_packets(parser_.push(std::get<std::vector<std::uint8_t>>(read)));
-  if (now - last_command_ >= config_.watchdog_timeout) {
-    safe_stop(StopReason::watchdog, true);
+  if (!watchdog_expired_ && now - last_command_ >= config_.watchdog_timeout) {
+    expire_watchdog();
   }
+}
+
+// A silent command source must stop the robot, but it must not take the whole
+// link down: send one zero twist and keep the port open so the next command
+// resumes motion. Faults (write/read errors, rejected commands) still latch.
+void BridgeCore::expire_watchdog() {
+  ++counters_.watchdog_trips;
+  ++counters_.safety_zero_attempts;
+  const auto frame = zero_frame(config_.schema_version);
+  if (!frame || transport_->write_frame(*frame, kWriteTimeout)) {
+    ++counters_.transport_faults;
+    safe_stop(StopReason::command_write, false);
+    return;
+  }
+  watchdog_expired_ = true;
 }
 
 void BridgeCore::shutdown() {
@@ -137,7 +153,7 @@ void BridgeCore::set_packet_observer(PacketObserver observer) {
 
 BridgeSnapshot BridgeCore::snapshot() const {
   return {state_,       stop_reason_,  counters_, parser_.counters(),
-          game_status_, robot_status_, team_hp_};
+          game_status_, robot_status_, team_hp_,  watchdog_expired_};
 }
 
 void BridgeCore::safe_stop(const StopReason reason, const bool attempt_zero) {

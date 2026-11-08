@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <vector>
 
@@ -130,15 +131,99 @@ TEST(WarmStart, RejectsImplausibleMeasuredSpeedAndKeepsProjection) {
     EXPECT_TRUE(nan_measured.velocity.isApprox(projected));
 }
 
+TEST(PositionVelocity, ParkedRobotWithPositionJitterReadsNearZero) {
+    // 静止录包水平：位置抖动 ±1 cm，37 Hz。差分速度必须远小于 0.2 m/s 死区。
+    std::deque<pb_minco::PositionSample> history;
+    unsigned int seed = 12345U;
+    auto jitter = [&seed]() {
+        seed = seed * 1664525U + 1013904223U;
+        return (static_cast<double>(seed >> 8) / 16777216.0 - 0.5) * 0.02;
+    };
+    double worst = 0.0;
+    for (int i = 0; i < 400; ++i) {
+        const double t = i / 37.0;
+        history.push_back({t, jitter(), jitter()});
+        while (!history.empty() && t - history.front().time > 0.6) {
+            history.pop_front();
+        }
+        worst = std::max(worst,
+                         pb_minco::velocityFromPositions(history).norm());
+    }
+    EXPECT_LT(worst, 0.1);
+}
+
+TEST(PositionVelocity, ConstantMotionIsRecovered) {
+    std::deque<pb_minco::PositionSample> history;
+    for (int i = 0; i < 30; ++i) {
+        const double t = i / 37.0;
+        history.push_back({t, 0.3 * t, -0.1 * t});
+    }
+    const Eigen::Vector2d v = pb_minco::velocityFromPositions(history);
+    EXPECT_NEAR(v.x(), 0.3, 1e-9);
+    EXPECT_NEAR(v.y(), -0.1, 1e-9);
+}
+
+TEST(PositionVelocity, TooLittleHistoryMeansNoVelocity) {
+    std::deque<pb_minco::PositionSample> history;
+    EXPECT_TRUE(pb_minco::velocityFromPositions(history).isZero());
+    history.push_back({0.0, 0.0, 0.0});
+    EXPECT_TRUE(pb_minco::velocityFromPositions(history).isZero());
+    history.push_back({0.1, 0.5, 0.0});  // only 0.1 s span: not enough
+    EXPECT_TRUE(pb_minco::velocityFromPositions(history).isZero());
+}
+
 TEST(WarmStart, StaleProjectionFallsBackToPlausibleMeasurement) {
-    // 目标完成后已停稳：投影仍报 0.6 m/s，实测 0.02 m/s。
+    // 投影报 0.9 m/s，实测 0.4 m/s（超过死区，是真实的运动）：采用实测。
     const pb_minco::WarmStart warm = pb_minco::selectWarmStart(
-        Eigen::Vector2d(0.6, 0.0), Eigen::Vector2d(0.5, 0.0),
-        Eigen::Vector2d(0.02, 0.0), 0.6, 0.8);
+        Eigen::Vector2d(0.9, 0.0), Eigen::Vector2d(0.5, 0.0),
+        Eigen::Vector2d(0.4, 0.0), 0.6, 0.8);
     EXPECT_TRUE(warm.used_measured);
     EXPECT_FALSE(warm.measured_rejected);
-    EXPECT_TRUE(warm.velocity.isApprox(Eigen::Vector2d(0.02, 0.0)));
+    EXPECT_TRUE(warm.velocity.isApprox(Eigen::Vector2d(0.4, 0.0)));
     EXPECT_TRUE(warm.acceleration.isZero());
+}
+
+TEST(WarmStart, StoppedRobotStartsFromRestInsteadOfNoise) {
+    // 目标完成后已停稳：投影仍报 0.6 m/s，实测只剩 LIO 静止噪声
+    // （0.02~0.19 m/s，方向随意）。起点速度必须是零，而不是噪声。
+    for (const Eigen::Vector2d &noise :
+         {Eigen::Vector2d(0.02, 0.0), Eigen::Vector2d(-0.1, 0.08),
+          Eigen::Vector2d(0.0, -0.19), Eigen::Vector2d(-0.13, -0.13)}) {
+        const pb_minco::WarmStart warm = pb_minco::selectWarmStart(
+            Eigen::Vector2d(0.6, 0.0), Eigen::Vector2d(0.5, 0.0), noise, 0.6,
+            0.8);
+        EXPECT_TRUE(warm.used_measured);
+        EXPECT_TRUE(warm.velocity.isZero());
+        EXPECT_TRUE(warm.acceleration.isZero());
+    }
+}
+
+TEST(WarmStart, DeadbandBoundaryAndCustomValue) {
+    const Eigen::Vector2d projected(0.9, 0.0);
+    const Eigen::Vector2d acc(0.0, 0.0);
+    // 刚好在死区外：保留实测。
+    const pb_minco::WarmStart outside = pb_minco::selectWarmStart(
+        projected, acc, Eigen::Vector2d(0.0, 0.21), 0.6, 0.8);
+    EXPECT_TRUE(outside.velocity.isApprox(Eigen::Vector2d(0.0, 0.21)));
+    // 调大死区后同一个值被吃掉。
+    const pb_minco::WarmStart widened = pb_minco::selectWarmStart(
+        projected, acc, Eigen::Vector2d(0.0, 0.21), 0.6, 0.8, 0.3);
+    EXPECT_TRUE(widened.velocity.isZero());
+    // 死区为 0 即关闭：与旧行为一致。
+    const pb_minco::WarmStart off = pb_minco::selectWarmStart(
+        projected, acc, Eigen::Vector2d(0.02, 0.0), 0.6, 0.8, 0.0);
+    EXPECT_TRUE(off.velocity.isApprox(Eigen::Vector2d(0.02, 0.0)));
+}
+
+TEST(WarmStart, DeadbandDoesNotHideAProjectionTheRobotIsActuallyFollowing) {
+    // 投影 0.15 m/s，实测噪声 0.1 m/s：死区后实测为 0，与投影只差 0.15
+    // （< 0.3 的失效阈值），仍沿用投影的完整速度/加速度。
+    const pb_minco::WarmStart warm = pb_minco::selectWarmStart(
+        Eigen::Vector2d(0.15, 0.0), Eigen::Vector2d(0.4, 0.0),
+        Eigen::Vector2d(-0.05, 0.09), 0.6, 0.8);
+    EXPECT_FALSE(warm.used_measured);
+    EXPECT_TRUE(warm.velocity.isApprox(Eigen::Vector2d(0.15, 0.0)));
+    EXPECT_TRUE(warm.acceleration.isApprox(Eigen::Vector2d(0.4, 0.0)));
 }
 
 TEST(WarmStart, AgreeingProjectionKeepsContinuityWithBoundedAcceleration) {

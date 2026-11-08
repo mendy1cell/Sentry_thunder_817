@@ -56,7 +56,13 @@ controller_server:
     FollowPath:
       plugin: "hero_mpc_controller::HeroMpcController"
       minco_trajectory_topic: "smoother_server/minco_polynomial_trajectory"
-      max_velocity: 2.2
+      # Keep equal to the real chassis cap (robot profile chassis.max_linear_speed,
+      # sentry27_onsite.yaml = 0.5 m/s). The MPC feeds its own previous command back
+      # as the next initial velocity; if this is larger than what fake_vel_transform
+      # lets through, the stored command winds up (~1 m/s seen on the car) and then
+      # snaps back, which shows up as wheel jitter. Raise it together with the
+      # profile cap (design value for the final car: 2.2).
+      max_velocity: 0.5
       max_omega: 1.5
       max_acceleration: 3.0
       max_alpha: 1.0
@@ -103,6 +109,12 @@ global_costmap:
       update_frequency: 10.0 # 5->10
       publish_frequency: 6.0 # 2->6
       global_frame: map
+      # Explicit extent for runs without a static layer (with one, the layer resizes the
+      # grid to its map): 30 x 30 m around the start pose.
+      width: 30
+      height: 30
+      origin_x: -15.0
+      origin_y: -15.0
       robot_base_frame: base_link
       robot_radius: 0.37  # circumcircle of the 0.50 x 0.54 m chassis; base_link yaws with the gimbal, so the footprint must be orientation-free
       resolution: 0.025
@@ -197,7 +209,11 @@ smoother_server:
       mean_time_lower_bound: 0.9      # T_i 下界 = avg_T * 0.9
       mean_time_upper_bound: 1.1      # T_i 上界 = avg_T * 1.1
       # ========== 动力学约束 ==========
-      max_vel: 2.2                 # 最大速度 (m/s)
+      # 与实车底盘上限一致（robot profile chassis.max_linear_speed，sentry27_onsite
+      # = 0.5 m/s），和 FollowPath.max_velocity 同步调整。规划速度高于底盘实际
+      # 能走的速度时，轨迹会远远跑在车前面，热启动的"投影速度"也会和车速差很多。
+      # 最终车体设计值为 2.2。
+      max_vel: 0.5                 # 最大速度 (m/s)
       max_acc: 3.0                 # 最大加速度 (m/s²)
       safe_distance: 0.3           # 安全距离 (m)
       # ========== 路径处理参数 ==========
@@ -259,13 +275,17 @@ waypoint_follower:
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
-    smoothing_frequency: 20.0
+    # 50 Hz matches controller_frequency, so the smoother adds no extra
+    # 50 ms sampling delay between the MPC and the chassis.
+    smoothing_frequency: 50.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
     max_velocity: [3.0, 3.0, 3.5]
     min_velocity: [-3.0, -3.0, -3.5]
-    max_accel: [4.5, 4.5, 5.0]
-    max_decel: [-4.5, -4.5, -5.0]
+    # 2.0 m/s^2 (was 4.5): limits how fast the commanded velocity vector can
+    # change, so swerve modules are not asked to flip direction on path jitter.
+    max_accel: [2.0, 2.0, 5.0]
+    max_decel: [-2.0, -2.0, -5.0]
     odom_topic: /localization/odometry
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

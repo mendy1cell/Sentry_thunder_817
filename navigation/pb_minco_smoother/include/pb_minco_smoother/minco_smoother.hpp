@@ -21,6 +21,7 @@
 #include <tf2_ros/buffer.h>
 
 #include <algorithm>
+#include <deque>
 #include <Eigen/Core>
 #include <memory>
 #include <nav2_core/smoother.hpp>
@@ -43,6 +44,7 @@
 #include "gcopter/trajectory.hpp"
 #include "pb_minco_smoother/costmap_esdf_adapter.hpp"
 #include "pb_minco_smoother/minco_optimizer.hpp"
+#include "pb_minco_smoother/warm_start.hpp"
 
 namespace pb_minco {
 
@@ -88,6 +90,9 @@ struct MincoSmootherParams {
               ///< (m)，机器人距轨迹投影点小于此值时使用投影点边界
     double projection_search_resolution =
         0.02;  ///< 投影点搜索时间分辨率 (s)，越小越精确但计算量越大
+    double warm_start_velocity_deadband =
+        0.2;  ///< 热启动实测速度死区 (m/s)：模长低于此值按静止处理，
+              ///< 避免 LIO 静止噪声给轨迹开头带一个随机方向的钩子
 
     // ========== 输出参数 ==========
     double output_dt = 0.1;            ///< 输出轨迹采样间隔 (s)
@@ -342,7 +347,8 @@ class MincoSmoother : public nav2_core::Smoother {
     Eigen::Vector2d current_robot_pos_2d_{0.0, 0.0};
     /// 当前机器人 2D 速度（世界坐标系，里程计 twist 旋转到位姿航向）
     /// 热启动起始速度的真值来源；轨迹投影速度仅作位置/加速度连续性参考
-    Eigen::Vector2d current_robot_vel_2d_{0.0, 0.0};
+    Eigen::Vector2d current_robot_vel_2d_{0.0, 0.0};  ///< 位置差分速度 (map 系)
+    std::deque<PositionSample> robot_pos_history_;     ///< 最近 ~0.6 s 的位置
     double robot_pos_timestamp_ = 0.0;  ///< 位置更新时间戳
     std::mutex robot_pos_2d_mutex_;     ///< 保护 2D 位置数据的互斥锁
 

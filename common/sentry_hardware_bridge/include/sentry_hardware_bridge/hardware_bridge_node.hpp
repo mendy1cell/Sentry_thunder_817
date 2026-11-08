@@ -22,6 +22,7 @@
 #include <visualization_msgs/msg/marker.hpp>
 
 #include "sentry_hardware_bridge/bridge_core.hpp"
+#include "sentry_hardware_bridge/chassis_calibration.hpp"
 
 namespace sentry_hardware_bridge {
 
@@ -71,8 +72,10 @@ private:
   rclcpp::CallbackGroup::SharedPtr callback_group_;
   std::chrono::steady_clock::time_point last_diagnostics_{};
   double timestamp_offset_{0.0};
+  ChassisCalibration calibration_;
   bool stop_logged_{false};
   bool stop_diagnostics_published_{false};
+  bool watchdog_logged_{false};
 };
 
 } // namespace sentry_hardware_bridge

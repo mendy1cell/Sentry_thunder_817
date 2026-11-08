@@ -106,8 +106,14 @@ EncodeResult encode(const RobotControl &packet,
   if (!detail::finite(packet.chassis_spin_velocity.value)) {
     return nonfinite_error(kind, "chassis_spin_vel");
   }
+  if (packet.chassis_spin_mode > kChassisSpinModeConstant) {
+    return detail::encode_error(ProtocolErrorCode::out_of_range, kind,
+                                "chassis_spin_mode",
+                                "spin mode must be 0 (sine) or 1 (constant)");
+  }
   auto bytes = detail::frame_for(kind);
-  bytes[1] = packet.stop_gimbal_scan ? 1U : 0U;
+  bytes[1] = static_cast<std::uint8_t>((packet.stop_gimbal_scan ? 1U : 0U) |
+                                       (packet.chassis_spin_mode << 1U));
   detail::write_f32(bytes, 2U, packet.chassis_spin_velocity.value);
   return detail::finish(std::move(bytes));
 }

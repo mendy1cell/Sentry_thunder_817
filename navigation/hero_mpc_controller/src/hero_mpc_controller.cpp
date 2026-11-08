@@ -149,6 +149,20 @@ void HeroMpcController::configure(
             std::clamp(lookahead_stage_, 0, MpcWrapper::get_horizon_steps());
     }
 
+    // 实测速度与上一周期指令偏差超过该值才放弃"以上一指令为初始速度"
+    // （见 initial_velocity.hpp）。调小会让底盘跟不上指令时更早回到实测。
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".initial_velocity_divergence_threshold",
+        rclcpp::ParameterValue(kMeasuredDivergenceThreshold));
+    node->get_parameter(plugin_name_ + ".initial_velocity_divergence_threshold",
+                        initial_velocity_divergence_threshold_);
+    // 用到实测速度时的死区 [m/s]：低于它按静止处理。
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".initial_velocity_deadband",
+        rclcpp::ParameterValue(kMeasuredVelocityDeadband));
+    node->get_parameter(plugin_name_ + ".initial_velocity_deadband",
+                        initial_velocity_deadband_);
+
     // TF 容差
     double transform_tolerance = 0.1;
     declare_parameter_if_not_declared(node,
@@ -247,6 +261,7 @@ void HeroMpcController::cleanup() {
 
 void HeroMpcController::activate() {
     RCLCPP_INFO(logger_, "[%s] 激活", plugin_name_.c_str());
+    has_last_command_ = false;
     predicted_path_pub_->on_activate();
     reference_path_pub_->on_activate();
     carrot_pose_pub_->on_activate();
@@ -254,6 +269,7 @@ void HeroMpcController::activate() {
 
 void HeroMpcController::deactivate() {
     RCLCPP_INFO(logger_, "[%s] 停用", plugin_name_.c_str());
+    has_last_command_ = false;
     predicted_path_pub_->on_deactivate();
     reference_path_pub_->on_deactivate();
     carrot_pose_pub_->on_deactivate();
@@ -329,9 +345,15 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     double yaw = tf2::getYaw(robot_pose_map.pose.orientation);
 
     // 步骤 3: 设置 MPC 初始状态
-    // 与 MINCO smoother 保持一致，使用 Nav2 当前周期传入的实测机体系
-    // 速度，而不是跨轨迹/跨实例保留的上一条 MPC 指令。转换到 map 世界系
-    // 后再注入 MPC，避免目标切换时继承已经失效的速度。
+    // 位置/航向用实测值（位置误差仍闭环修正）；速度默认沿用上一周期自己
+    // 发出的指令，而不是 LIO 实测速度：实测速度在静止时也有 ~0.05 m/s
+    // 标准差的噪声，作为初始状态会被 MPC 原样输出（约 0.05 s 前瞻），形成
+    // 速度噪声 → 指令 → 舵轮抖动 → 噪声的正反馈。
+    // 无历史指令、指令过期（控制中断过）时回到实测，避免继承已经失效的速度；
+    // 用到实测时先过死区和合理性检查（噪声、尖峰按静止处理）。底盘跟得慢
+    // （起步、限幅）时不回退，让指令继续积累推动底盘。
+    // initial_velocity_divergence_threshold > 0 可重新打开"大幅偏离回退"，
+    // 默认关闭。规则见 initial_velocity.hpp。
     double vx_world = std::cos(yaw) * velocity.linear.x -
                       std::sin(yaw) * velocity.linear.y;
     double vy_world = std::sin(yaw) * velocity.linear.x +
@@ -347,7 +369,28 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
         vy_world = 0.0;
         omega = 0.0;
     }
-    mpc_wrapper_->set_state(x, y, yaw, vx_world, vy_world, omega);
+    const rclcpp::Time now_time = clock_->now();
+    // 不按"轨迹是否更换"回退：MINCO 约每 0.22 s 重规划一次，若每次换轨迹都
+    // 改用实测速度，噪声会每秒重新进入控制环约 4 次并延续到之后的周期。
+    // 目标之间控制器空闲，指令自然过期（kCommandHistoryTimeout）后回到实测。
+    const InitialVelocity initial = selectInitialVelocity(
+        PlanarVelocity{vx_world, vy_world, omega}, has_last_command_,
+        last_command_world_,
+        has_last_command_ ? (now_time - last_command_time_).seconds() : 0.0,
+        initial_velocity_divergence_threshold_, initial_velocity_deadband_,
+        kMeasuredSpeedPlausibilityFactor * max_vel_);
+    if (initial.source == InitialVelocitySource::measured_diverged) {
+        RCLCPP_INFO_THROTTLE(
+            logger_, *clock_, 1000,
+            "[%s] 实测速度 (%.2f, %.2f) 与上一指令 (%.2f, %.2f) 偏差过大，"
+            "MPC 初始速度改用实测",
+            plugin_name_.c_str(), vx_world, vy_world, last_command_world_.vx,
+            last_command_world_.vy);
+    }
+    // 本周期若求解失败/提前返回，不保留旧指令作为下一周期初始速度。
+    has_last_command_ = false;
+    mpc_wrapper_->set_state(x, y, yaw, initial.velocity.vx,
+                            initial.velocity.vy, initial.velocity.omega);
 
     // 步骤 4: 计算轨迹相对时间并采样参考轨迹
     const double t_current = (clock_->now() - traj->start_time).seconds();
@@ -441,6 +484,14 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     cmd_vel.twist.linear.x = vx_cmd_body;
     cmd_vel.twist.linear.y = vy_cmd_body;
     cmd_vel.twist.angular.z = omega_cmd;
+
+    // 记录实际发出的（限幅后的）指令，换算回世界系，作为下一周期的
+    // MPC 初始速度（见步骤 3）。只有成功求解到这里才记录。
+    last_command_world_ = PlanarVelocity{
+        std::cos(yaw) * vx_cmd_body - std::sin(yaw) * vy_cmd_body,
+        std::sin(yaw) * vx_cmd_body + std::cos(yaw) * vy_cmd_body, omega_cmd};
+    last_command_time_ = now_time;
+    has_last_command_ = true;
 
     // 步骤 7: 发布可视化信息
     publishPredictedPath(mpc_wrapper_->get_predicted_states());

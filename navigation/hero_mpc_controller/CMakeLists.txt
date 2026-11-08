@@ -177,6 +177,12 @@ if(BUILD_TESTING)
   # 函数为 header-only inline，无需链接本包库（也就不引入 acados 运行时依赖）
   # =============================================================================
   find_package(ament_cmake_gtest REQUIRED)
+  # 初始速度选择（切断里程计速度噪声回路），同样是 header-only 纯函数
+  ament_add_gtest(test_initial_velocity test/test_initial_velocity.cpp)
+  target_include_directories(test_initial_velocity PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
   ament_add_gtest(test_mpc_clamp test/test_mpc_clamp.cpp)
   target_include_directories(test_mpc_clamp PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

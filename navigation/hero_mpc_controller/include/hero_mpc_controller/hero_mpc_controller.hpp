@@ -101,6 +101,7 @@
 #include "interfaces/msg/minco_trajectory.hpp"
 
 // MPC Wrapper
+#include "hero_mpc_controller/initial_velocity.hpp"
 #include "hero_mpc_controller/mpc_wrapper.hpp"
 #include "hero_mpc_controller/visibility_control.h"
 
@@ -469,6 +470,16 @@ class HeroMpcController : public nav2_core::Controller {
     std::shared_ptr<const MincoTrajectoryData> traj_;
 
     // =========================================================================
+    // 上一周期指令（世界系），作为下一周期 MPC 初始速度，切断里程计速度噪声
+    // 进入控制环的正反馈。只在控制线程（computeVelocityCommands）读写。
+    // 见 initial_velocity.hpp。
+    // =========================================================================
+
+    bool has_last_command_{false};
+    PlanarVelocity last_command_world_{0.0, 0.0, 0.0};
+    rclcpp::Time last_command_time_{0, 0, RCL_ROS_TIME};
+
+    // =========================================================================
     // 参数
     // =========================================================================
 
@@ -490,6 +501,16 @@ class HeroMpcController : public nav2_core::Controller {
     /// MPC 前瞻级数：取第 N 级预测状态的速度作为指令 ≈ 0.05*(N-1)s 前瞻
     /// （MPC 步长 dt = 0.05 s；默认 3 与历史硬编码行为一致）
     int lookahead_stage_{3};
+
+    /// 实测速度与上一指令偏差超过此值才回到实测作为 MPC 初始速度 [m/s]；
+    /// <= 0 关闭（默认）
+    double initial_velocity_divergence_threshold_{kMeasuredDivergenceThreshold};
+
+    /// 用到实测速度时的死区 [m/s]
+    double initial_velocity_deadband_{kMeasuredVelocityDeadband};
+
+    /// 实测线速度超过 max_vel 的该倍数视为 LIO 尖峰（与 MINCO 一致）
+    static constexpr double kMeasuredSpeedPlausibilityFactor = 1.5;
 
     /// nav2 绝对线速度限制（m/s；0 = 不限）
     double speed_limit_{0.0};

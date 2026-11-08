@@ -72,7 +72,7 @@ class SmallPointLioNormalizationTests(unittest.TestCase):
             "publish_odom_path: false",
             "publish_marker: false",
             "acc_norm: 1.0",
-            "extrinsic_T: [-0.011, -0.02329, 0.04412]",
+            "extrinsic_T: [-0.011, 0.02329, -0.04412]",
         ):
             self.assertIn(needle, config)
 

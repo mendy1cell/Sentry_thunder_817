@@ -706,9 +706,17 @@ struct SmallPointLIO::Impl {
             odom_msg.pose.pose.orientation.y = odometry.orientation.y();
             odom_msg.pose.pose.orientation.z = odometry.orientation.z();
             odom_msg.pose.pose.orientation.w = odometry.orientation.w();
-            odom_msg.twist.twist.linear.x = odometry.velocity.x();
-            odom_msg.twist.twist.linear.y = odometry.velocity.y();
-            odom_msg.twist.twist.linear.z = odometry.velocity.z();
+            // nav_msgs/Odometry twist is expressed in child_frame_id (base_link).
+            // The ESKF velocity state is world-frame (position += velocity * dt),
+            // so rotate it into the body frame. Consumers (MPC, MINCO) rotate the
+            // twist back to the world with the pose yaw; publishing the raw world
+            // velocity made them rotate it twice, which swung the command with the
+            // gimbal-mounted base_link. Angular velocity (kf.x.omg) is already body.
+            const Eigen::Vector3d velocity_body =
+                odometry.orientation.conjugate() * odometry.velocity;
+            odom_msg.twist.twist.linear.x = velocity_body.x();
+            odom_msg.twist.twist.linear.y = velocity_body.y();
+            odom_msg.twist.twist.linear.z = velocity_body.z();
             odom_msg.twist.twist.angular.x = odometry.angular_velocity.x();
             odom_msg.twist.twist.angular.y = odometry.angular_velocity.y();
             odom_msg.twist.twist.angular.z = odometry.angular_velocity.z();
@@ -729,10 +737,12 @@ struct SmallPointLIO::Impl {
         linear_v_marker.id = 1;
         linear_v_marker.points.clear();
         linear_v_marker.points.emplace_back(odom_msg.pose.pose.position);
+        // The marker is drawn in the world frame, so use the world-frame
+        // velocity (odom_msg.twist is body-frame).
         geometry_msgs::msg::Point arrow_end = odom_msg.pose.pose.position;
-        arrow_end.x += odom_msg.twist.twist.linear.x;
-        arrow_end.y += odom_msg.twist.twist.linear.y;
-        arrow_end.z += odom_msg.twist.twist.linear.z;
+        arrow_end.x += odometry.velocity.x();
+        arrow_end.y += odometry.velocity.y();
+        arrow_end.z += odometry.velocity.z();
         linear_v_marker.points.emplace_back(arrow_end);
         visualization_msgs::msg::MarkerArray marker_array;
         marker_array.markers.push_back(linear_v_marker);

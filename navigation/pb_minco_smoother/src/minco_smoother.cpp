@@ -185,6 +185,9 @@ void MincoSmoother::loadParameters() {
     declare_parameter_if_not_declared(
         node, plugin_name_ + ".projection_search_resolution",
         rclcpp::ParameterValue(0.02));
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".warm_start_velocity_deadband",
+        rclcpp::ParameterValue(kMeasuredVelocityDeadband));
 
     // 轨迹有效期（热启动投影的使用窗口，smooth() 中实际使用；此前从未
     // 声明，yaml 配置会被静默吞掉——nav-stack-repair Todo 10 补齐）
@@ -257,6 +260,8 @@ void MincoSmoother::loadParameters() {
                         params_.trajectory_continuity_threshold);
     node->get_parameter(plugin_name_ + ".projection_search_resolution",
                         params_.projection_search_resolution);
+    node->get_parameter(plugin_name_ + ".warm_start_velocity_deadband",
+                        params_.warm_start_velocity_deadband);
 
     // 读取轨迹有效期参数
     node->get_parameter(plugin_name_ + ".trajectory_validity_duration",
@@ -423,14 +428,16 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
         // 实测速度并从零加速度起步；实测速度不可信（LIO 尖峰）时保留投影。
         if (use_projection) {
             std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
-            const WarmStart warm =
-                selectWarmStart(head_vel, head_acc, current_robot_vel_2d_,
-                                params_.max_vel, params_.max_acc);
+            const WarmStart warm = selectWarmStart(
+                head_vel, head_acc, current_robot_vel_2d_, params_.max_vel,
+                params_.max_acc, params_.warm_start_velocity_deadband);
             if (warm.used_measured) {
                 RCLCPP_INFO(
                     logger_,
-                    "热起始速度采用实测 %.2f m/s（投影值 %.2f m/s 已失效）",
-                    current_robot_vel_2d_.norm(), head_vel.norm());
+                    "热起始速度采用实测 %.2f m/s（原始 %.2f m/s，死区 %.2f；"
+                    "投影值 %.2f m/s 已失效）",
+                    warm.velocity.norm(), current_robot_vel_2d_.norm(),
+                    params_.warm_start_velocity_deadband, head_vel.norm());
             } else if (warm.measured_rejected) {
                 RCLCPP_WARN_THROTTLE(
                     logger_, *clock_, 1000,
@@ -1592,20 +1599,31 @@ void MincoSmoother::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg) {
     }
 
     // 更新 2D 位置与速度缓存（供轨迹投影与热起始速度计算使用）。
-    // twist 位于机体系（child_frame_id），旋到世界系后缓存；
-    // 热启动的起始速度以这份实测值为准。
-    const double yaw = tf2::getYaw(map_pose.pose.orientation);
-    const Eigen::Vector2d vel_body(msg->twist.twist.linear.x,
-                                   msg->twist.twist.linear.y);
-    const Eigen::Vector2d vel_map =
-        Eigen::Rotation2Dd(yaw) * vel_body;
+    // 速度由位置差分得到，不使用里程计 twist：LIO twist 在车静止时就有
+    // ~0.05 m/s 的噪声、运动时有 0.5~1.2 m/s 的尖峰（见 warm_start.hpp）。
+    const double now_sec = clock_->now().seconds();
+    const double px = map_pose.pose.position.x;
+    const double py = map_pose.pose.position.y;
 
     {
         std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
-        current_robot_pos_2d_.x() = map_pose.pose.position.x;
-        current_robot_pos_2d_.y() = map_pose.pose.position.y;
-        current_robot_vel_2d_ = vel_map;
-        robot_pos_timestamp_ = clock_->now().seconds();
+        // 位置突变（重定位、被搬动）：历史不再代表连续运动，清空。
+        constexpr double kPositionJumpReset = 1.0;  // m
+        if (!robot_pos_history_.empty() &&
+            std::hypot(px - robot_pos_history_.back().x,
+                       py - robot_pos_history_.back().y) > kPositionJumpReset) {
+            robot_pos_history_.clear();
+        }
+        robot_pos_history_.push_back({now_sec, px, py});
+        while (!robot_pos_history_.empty() &&
+               now_sec - robot_pos_history_.front().time >
+                   kVelocityWindow + 0.1) {
+            robot_pos_history_.pop_front();
+        }
+        current_robot_pos_2d_.x() = px;
+        current_robot_pos_2d_.y() = py;
+        current_robot_vel_2d_ = velocityFromPositions(robot_pos_history_);
+        robot_pos_timestamp_ = now_sec;
     }
 }
 

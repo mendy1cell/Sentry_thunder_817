@@ -90,26 +90,67 @@ std::vector<std::uint8_t> fixture() {
           std::istreambuf_iterator<char>()};
 }
 
-TEST(BridgeCore, StartsWithZeroForwardsCommandAndStopsAtExactDeadline) {
+TEST(BridgeCore, WatchdogSendsOneZeroKeepsLinkOpenAndResumesOnNextCommand) {
   // Given: a bridge with a deterministic writable transport.
   auto transport = std::make_unique<RecordingTransport>();
   auto *recording = transport.get();
   BridgeCore core(bench_config(), std::move(transport));
   const BridgeCore::TimePoint start{};
 
-  // When: startup, a valid command, and the exact stale deadline occur.
+  // When: startup, a valid command, and the exact stale deadline occur, with a
+  // second tick that must not repeat the zero.
   ASSERT_TRUE(core.start(start));
   ASSERT_TRUE(core.handle_command(command(0.25F), start));
+  core.tick(start + std::chrono::milliseconds(99));
+  const auto before_deadline = recording->writes.size();
   core.tick(start + std::chrono::milliseconds(100));
-  core.handle_command(command(0.2F), start + std::chrono::milliseconds(101));
+  core.tick(start + std::chrono::milliseconds(150));
 
-  // Then: startup and watchdog are exact zeros and no later command is written.
+  // Then: exactly one watchdog zero is written and the link stays open.
+  ASSERT_EQ(before_deadline, 2U);
   ASSERT_EQ(recording->writes.size(), 3U);
   EXPECT_EQ(recording->writes.front(), watchdog_frame());
   EXPECT_NE(recording->writes[1], watchdog_frame());
   EXPECT_EQ(recording->writes.back(), watchdog_frame());
+  EXPECT_EQ(core.snapshot().state, BridgeState::active);
+  EXPECT_EQ(core.snapshot().stop_reason, StopReason::none);
+  EXPECT_TRUE(core.snapshot().watchdog_expired);
+  EXPECT_EQ(core.snapshot().bridge.watchdog_trips, 1U);
+  EXPECT_TRUE(recording->open);
+
+  // When: the command source comes back and later goes silent again.
+  EXPECT_TRUE(
+      core.handle_command(command(0.2F), start + std::chrono::milliseconds(151)));
+  EXPECT_FALSE(core.snapshot().watchdog_expired);
+  core.tick(start + std::chrono::milliseconds(251));
+
+  // Then: the command is forwarded and the watchdog re-arms for a second trip.
+  ASSERT_EQ(recording->writes.size(), 5U);
+  EXPECT_NE(recording->writes[3], watchdog_frame());
+  EXPECT_EQ(recording->writes.back(), watchdog_frame());
+  EXPECT_EQ(core.snapshot().bridge.watchdog_trips, 2U);
+  EXPECT_EQ(core.snapshot().state, BridgeState::active);
+}
+
+TEST(BridgeCore, WatchdogZeroWriteFailureStopsPermanently) {
+  // Given: a transport whose watchdog zero write (the third write) fails.
+  auto transport = std::make_unique<RecordingTransport>();
+  transport->fail_write_number = 3U;
+  auto *recording = transport.get();
+  BridgeCore core(bench_config(), std::move(transport));
+  const BridgeCore::TimePoint start{};
+  ASSERT_TRUE(core.start(start));
+  ASSERT_TRUE(core.handle_command(command(0.25F), start));
+
+  // When: the watchdog expires.
+  core.tick(start + std::chrono::milliseconds(100));
+  core.handle_command(command(0.1F), start + std::chrono::milliseconds(101));
+
+  // Then: a failed safety write is a transport fault that latches the stop.
   EXPECT_EQ(core.snapshot().state, BridgeState::stopped);
-  EXPECT_EQ(core.snapshot().stop_reason, StopReason::watchdog);
+  EXPECT_EQ(core.snapshot().stop_reason, StopReason::command_write);
+  EXPECT_FALSE(recording->open);
+  EXPECT_EQ(recording->writes.size(), 3U);
 }
 
 TEST(BridgeCore, InvalidOrFailedCommandAttemptsOneZeroAndStopsPermanently) {

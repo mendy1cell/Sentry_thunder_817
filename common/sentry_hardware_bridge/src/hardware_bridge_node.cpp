@@ -160,8 +160,37 @@ checked_rune_command(const auto_aim_interfaces::msg::GimbalCmd &message) {
 
 HardwareBridgeNode::HardwareBridgeNode(const rclcpp::NodeOptions &options)
     : Node("hardware_bridge", options) {
-  auto config = runtime_config(*this);
+  auto base_config = runtime_config(*this);
   timestamp_offset_ = declare_parameter<double>("timestamp_offset", 0.0);
+
+  // Optional compensation for the MCU firmware's chassis conventions (see chassis_calibration.hpp).
+  // Identity by default; both are explicit opt-in and must go back to 1.0 / 0.0 once the firmware is fixed.
+  calibration_.linear_gain = declare_parameter<double>("chassis_linear_gain", 1.0);
+  calibration_.rotation_rad =
+      declare_parameter<double>("chassis_axis_rotation_deg", 0.0) * M_PI / 180.0;
+  if (!valid(calibration_)) {
+    throw std::runtime_error(
+        "hardware bridge configuration rejected: chassis_linear_gain must be in [0.1, 6] "
+        "and chassis_axis_rotation_deg in [-180, 180]");
+  }
+  const auto &lim = base_config.command_limits;
+  RuntimeConfig config{
+      base_config.mode,
+      base_config.device_path,
+      base_config.watchdog_timeout,
+      CommandLimits{scaled(lim.linear_x, calibration_.linear_gain),
+                    scaled(lim.linear_y, calibration_.linear_gain),
+                    scaled(lim.linear_z, calibration_.linear_gain), lim.angular_x,
+                    lim.angular_y, lim.angular_z},
+      base_config.schema_version,
+      base_config.identity};
+  if (!calibration_.is_identity()) {
+    RCLCPP_WARN(get_logger(),
+                "chassis calibration ACTIVE: linear gain %.2f, axis rotation %.1f deg. This compensates "
+                "the firmware (0.2x auto-mode scale, vx=left/vy=back axes). Reset to 1.0 / 0.0 after "
+                "the firmware is fixed, or the car will move 5x too fast / sideways.",
+                calibration_.linear_gain, calibration_.rotation_rad * 180.0 / M_PI);
+  }
   auto opened = open_posix_serial(config);
   if (std::holds_alternative<TransportError>(opened)) {
     throw std::runtime_error("hardware bridge serial open rejected");
@@ -249,7 +278,8 @@ void HardwareBridgeNode::command_callback(
     const geometry_msgs::msg::Twist &message) {
   const auto command = checked_command(message);
   if (command) {
-    core_->handle_command(*command, std::chrono::steady_clock::now());
+    core_->handle_command(calibrate(*command, calibration_),
+                          std::chrono::steady_clock::now());
   } else {
     const auto invalid = std::numeric_limits<float>::quiet_NaN();
     core_->handle_command(
@@ -286,11 +316,12 @@ void HardwareBridgeNode::robot_control_callback(
   const auto spin = detail::checked_float(message.chassis_spin_vel);
   if (spin) {
     core_->handle_robot_control(
-        RobotControl{message.stop_gimbal_scan, {*spin}},
+        RobotControl{message.stop_gimbal_scan, {*spin},
+                     message.chassis_spin_mode},
         std::chrono::steady_clock::now());
   } else {
     const auto invalid = std::numeric_limits<float>::quiet_NaN();
-    core_->handle_robot_control(RobotControl{false, {invalid}},
+    core_->handle_robot_control(RobotControl{false, {invalid}, 0U},
                                 std::chrono::steady_clock::now());
   }
   log_stop_transition(core_->snapshot());
@@ -425,18 +456,24 @@ void HardwareBridgeNode::publish_diagnostics(const BridgeSnapshot &snapshot) {
   diagnostic_msgs::msg::DiagnosticStatus status;
   status.name = "hardware_bridge";
   status.hardware_id = "sentry_mcu";
-  status.level = snapshot.state == BridgeState::active
-                     ? diagnostic_msgs::msg::DiagnosticStatus::OK
-                     : diagnostic_msgs::msg::DiagnosticStatus::ERROR;
-  status.message = snapshot.state == BridgeState::active ? "active" : "stopped";
+  if (snapshot.state != BridgeState::active) {
+    status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+    status.message = "stopped";
+  } else if (snapshot.watchdog_expired) {
+    status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+    status.message = "active, chassis command watchdog expired (zero sent)";
+  } else {
+    status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+    status.message = "active";
+  }
   status.values = {
       value("link_status",
             snapshot.state == BridgeState::active ? "active" : "closed"),
       value("codec_status",
             snapshot.parser.malformed_frames == 0U ? "ok" : "errors_observed"),
-      value("watchdog_status", snapshot.stop_reason == StopReason::watchdog
-                                   ? "expired_stopped"
-                                   : "armed"),
+      value("watchdog_status",
+            snapshot.watchdog_expired ? "expired_idle" : "armed"),
+      value("watchdog_trips", std::to_string(snapshot.bridge.watchdog_trips)),
       value("referee_publication", "rm_decision_interfaces"),
       value("rx_frames", std::to_string(snapshot.parser.rx_frames)),
       value("malformed_frames",
@@ -454,6 +491,16 @@ void HardwareBridgeNode::publish_diagnostics(const BridgeSnapshot &snapshot) {
 }
 
 void HardwareBridgeNode::log_stop_transition(const BridgeSnapshot &snapshot) {
+  if (snapshot.watchdog_expired && !watchdog_logged_) {
+    RCLCPP_WARN(get_logger(),
+                "chassis command watchdog expired: sent zero twist, link kept "
+                "open and will resume on the next command (trips=%lu)",
+                static_cast<unsigned long>(snapshot.bridge.watchdog_trips));
+    watchdog_logged_ = true;
+  } else if (!snapshot.watchdog_expired && watchdog_logged_) {
+    RCLCPP_INFO(get_logger(), "chassis command stream resumed");
+    watchdog_logged_ = false;
+  }
   if (snapshot.state == BridgeState::stopped && !stop_logged_) {
     RCLCPP_ERROR(get_logger(), "hardware bridge permanently stopped reason=%u",
                  static_cast<unsigned int>(snapshot.stop_reason));

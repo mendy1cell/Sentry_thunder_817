@@ -78,12 +78,19 @@ struct SendPacketRune {
   uint16_t checksum = 0;
 } __attribute__((packed));
 
+// Byte 1 matches the MCU's ReceivedPacketScanStatus_s flags byte:
+// bit0 stop_gimbal_scan, bit1 chassis_spin_mode (0 sine, 1 constant).
 struct SendPacketRobotControl {
   uint8_t header = 0xA3;
-  bool stop_gimbal_scan;
+  uint8_t stop_gimbal_scan : 1;  // bit-fields: set explicitly (C++14)
+  uint8_t chassis_spin_mode : 1;
+  uint8_t reserved : 6;
   float chassis_spin_vel;
   uint16_t checksum = 0;
 } __attribute__((packed));
+
+static_assert(sizeof(SendPacketRobotControl) == 8,
+              "SendPacketRobotControl size changed");
 
 struct ReceivePacketAllRobotHP {
   uint8_t header = 0x5B;

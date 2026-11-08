@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1414" viewBox="0 0 1400 1414" font-family="'Noto Sans CJK SC', 'Noto Sans', sans-serif">
+<defs>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
+</defs>
+<rect width="1400" height="1414" fill="#ffffff"/>
+<text x="700.0" y="44" text-anchor="middle" font-size="24" font-weight="600" fill="#1f2328">哨兵导航架构</text>
+<text x="700.0" y="70" text-anchor="middle" font-size="13" fill="#57606a">实车链路 · 虚线 = 仿真替代或可选 · 红色虚线 = 尚未接入</text>
+<rect x="26" y="92" width="1348" height="116" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="40" y="114" font-size="14" font-weight="600" fill="#57606a">传感器 · 离线输入</text>
+<rect x="26" y="286" width="1348" height="116" rx="10" fill="#eef5ff" stroke="#b6d4fe"/>
+<text x="40" y="308" font-size="14" font-weight="600" fill="#57606a">定位</text>
+<rect x="26" y="480" width="1348" height="116" rx="10" fill="#effbf3" stroke="#b4e6c4"/>
+<text x="40" y="502" font-size="14" font-weight="600" fill="#57606a">环境建图 · 决策</text>
+<rect x="26" y="674" width="1348" height="384" rx="10" fill="#f5f0ff" stroke="#d8c6fb"/>
+<text x="40" y="696" font-size="14" font-weight="600" fill="#57606a">Nav2 导航栈</text>
+<rect x="26" y="1136" width="1348" height="116" rx="10" fill="#fff1f1" stroke="#f5c2c2"/>
+<text x="40" y="1158" font-size="14" font-weight="600" fill="#57606a">底盘控制</text>
+<text x="394.0" y="698" font-size="12" fill="#57606a">规划 → 跟踪</text>
+<text x="1074.0" y="698" font-size="12" fill="#57606a">任务 → 输出</text>
+<polyline points="232.5,190.0 232.5,320.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="1210.0,190.0 1210.0,320.0" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ag)"/>
+<polyline points="425.0,352.0 550.0,352.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="190.0,384.0 190.0,514.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="670.0,384.0 670.0,446.0 580.0,446.0 580.0,514.0" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#ab)"/>
+<polyline points="1210.0,384.0 1210.0,514.0" fill="none" stroke="#cf222e" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<polyline points="340.0,546.0 380.0,546.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="720.0,546.0 680.0,546.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="530.0,578.0 530.0,708.0" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-dasharray="2 3" marker-end="url(#ag)"/>
+<polyline points="420.0,578.0 420.0,622.0 190.0,622.0 190.0,1008.0 380.0,1008.0" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-dasharray="2 3" marker-end="url(#ag)"/>
+<polyline points="530.0,772.0 530.0,842.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="530.0,906.0 530.0,976.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="1210.0,578.0 1210.0,708.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="1210.0,772.0 1210.0,842.0" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-dasharray="2 3" marker-end="url(#ag)"/>
+<polyline points="1210.0,906.0 1210.0,976.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="1060.0,740.0 680.0,740.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="680.0,1008.0 1060.0,1008.0" fill="none" stroke="#8c959f" stroke-width="1.4" marker-end="url(#ag)"/>
+<polyline points="1210.0,1040.0 1210.0,1170.0" fill="none" stroke="#cf222e" stroke-width="2.2" marker-end="url(#ar)"/>
+<polyline points="1060.0,1202.0 680.0,1202.0" fill="none" stroke="#cf222e" stroke-width="2.2" marker-end="url(#ar)"/>
+<polyline points="1100.0,1040.0 1100.0,1088.0 190.0,1088.0 190.0,1170.0" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ag)"/>
+<rect x="40.0" y="126.0" width="385.0" height="64" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+<text x="232.5" y="152.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Livox MID-360</text>
+<text x="232.5" y="173.0" text-anchor="middle" font-size="12" fill="#57606a">livox_ros_driver2</text>
+<rect x="1060.0" y="126.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1210.0" y="152.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">先验地图</text>
+<text x="1210.0" y="173.0" text-anchor="middle" font-size="12" fill="#57606a">prior.pcd + map_bundle/</text>
+<rect x="40.0" y="320.0" width="385.0" height="64" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
+<text x="232.5" y="346.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">LIO 前端</text>
+<text x="232.5" y="367.0" text-anchor="middle" font-size="12" fill="#57606a">small_point_lio | super_lio · TF odom→base_link</text>
+<rect x="550.0" y="320.0" width="810.0" height="64" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="2.4"/>
+<text x="955.0" y="346.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">small_gicp_relocalization</text>
+<text x="955.0" y="367.0" text-anchor="middle" font-size="12" fill="#57606a">3-DoF GICP 跟踪 · 状态机 · Scan Context 全局重定位 · 自建地图 · TF map→odom</text>
+<rect x="40.0" y="514.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
+<text x="190.0" y="540.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">dog_map_node</text>
+<text x="190.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">实时占据 → /rog_map/inf_occ</text>
+<rect x="380.0" y="514.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
+<text x="530.0" y="540.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">global / local costmap</text>
+<text x="530.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">static + fast + inflation</text>
+<rect x="720.0" y="514.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
+<text x="870.0" y="540.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">map_server</text>
+<text x="870.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">静态栅格 → /map</text>
+<rect x="1060.0" y="514.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
+<text x="1210.0" y="540.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">行为树决策</text>
+<text x="1210.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">decision/bt (RMUL.xml)</text>
+<rect x="380.0" y="708.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
+<text x="530.0" y="734.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">planner_server</text>
+<text x="530.0" y="755.0" text-anchor="middle" font-size="12" fill="#57606a">SmacPlanner2D (2D A*)</text>
+<rect x="1060.0" y="708.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
+<text x="1210.0" y="734.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">bt_navigator</text>
+<text x="1210.0" y="755.0" text-anchor="middle" font-size="12" fill="#57606a">NavigateToPose action</text>
+<rect x="380.0" y="842.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
+<text x="530.0" y="868.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">smoother_server</text>
+<text x="530.0" y="889.0" text-anchor="middle" font-size="12" fill="#57606a">pb_minco/MincoSmoother</text>
+<rect x="1060.0" y="842.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
+<text x="1210.0" y="868.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">behavior_server</text>
+<text x="1210.0" y="889.0" text-anchor="middle" font-size="12" fill="#57606a">BackUpFreeSpace / DriveOnHeading</text>
+<rect x="380.0" y="976.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
+<text x="530.0" y="1002.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">controller_server</text>
+<text x="530.0" y="1023.0" text-anchor="middle" font-size="12" fill="#57606a">HeroMpcController (MPC)</text>
+<rect x="1060.0" y="976.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
+<text x="1210.0" y="1002.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">velocity_smoother</text>
+<text x="1210.0" y="1023.0" text-anchor="middle" font-size="12" fill="#57606a">Nav2 速度平滑</text>
+<rect x="40.0" y="1170.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="190.0" y="1196.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">仿真：Gazebo 底盘</text>
+<text x="190.0" y="1217.0" text-anchor="middle" font-size="12" fill="#57606a">/cmd_vel_chassis</text>
+<rect x="380.0" y="1170.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#cf222e" stroke-width="1.5"/>
+<text x="530.0" y="1196.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">sentry_hardware_bridge</text>
+<text x="530.0" y="1217.0" text-anchor="middle" font-size="12" fill="#57606a">串口 → 下位机 MCU</text>
+<rect x="1060.0" y="1170.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#cf222e" stroke-width="1.5"/>
+<text x="1210.0" y="1196.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">fake_vel_transform</text>
+<text x="1210.0" y="1217.0" text-anchor="middle" font-size="12" fill="#57606a">限幅 · 超时停车 · 小陀螺</text>
+<text x="242.5" y="242.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">/sensors/lidar · /sensors/imu</text>
+<text x="1220.0" y="242.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">prior_pcd · map_bundle</text>
+<text x="200.0" y="428.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">/localization/cloud_registered</text>
+<text x="590.0" y="462.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#0969da" stroke="#ffffff" stroke-width="4" paint-order="stroke">TF map→odom</text>
+<text x="1220.0" y="428.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#cf222e" stroke="#ffffff" stroke-width="4" paint-order="stroke">pose_trusted / state</text>
+<text x="540.0" y="630.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">global costmap</text>
+<text x="200.0" y="807.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">local costmap</text>
+<text x="540.0" y="811.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">/plan</text>
+<text x="540.0" y="945.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">minco trajectory</text>
+<text x="1220.0" y="630.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">NavigateToPose</text>
+<text x="1220.0" y="811.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">恢复行为</text>
+<text x="1220.0" y="945.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">cmd_vel_controller</text>
+<text x="870.0" y="731.0" text-anchor="middle" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">ComputePathToPose</text>
+<text x="870.0" y="999.0" text-anchor="middle" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">cmd_vel_controller</text>
+<text x="1220.0" y="1092.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#cf222e" stroke="#ffffff" stroke-width="4" paint-order="stroke">/control/nav_cmd_vel</text>
+<text x="870.0" y="1193.0" text-anchor="middle" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#cf222e" stroke="#ffffff" stroke-width="4" paint-order="stroke">/control/chassis_cmd_vel</text>
+<text x="200.0" y="1080.0" text-anchor="start" font-size="11.5" font-family="'DejaVu Sans Mono', monospace" fill="#57606a" stroke="#ffffff" stroke-width="4" paint-order="stroke">仿真：relay /control/nav_cmd_vel</text>
+<line x1="40" y1="1270" x2="1360" y2="1270" stroke="#d0d7de"/>
+<text x="40" y="1294" font-size="13" font-weight="600" fill="#57606a">里程计</text>
+<text x="120" y="1294" font-size="13" fill="#1f2328">/localization/odometry → controller_server, fake_vel_transform</text>
+<text x="40" y="1320" font-size="13" font-weight="600" fill="#57606a">离线工具</text>
+<text x="120" y="1320" font-size="13" fill="#1f2328">onsite_map / prepare_map → prior.pcd + map_bundle/ ；nav_record.sh + nav_report.py → 单文件 HTML 报告</text>
+<text x="40" y="1346" font-size="13" font-weight="600" fill="#57606a">TF 链</text>
+<text x="120" y="1346" font-size="13" fill="#1f2328">map →(small_gicp_relocalization 或静态恒等)→ odom →(LIO)→ base_link</text>
+</svg>

@@ -110,7 +110,7 @@ protected:
   static void TearDownTestSuite() { rclcpp::shutdown(); }
 };
 
-TEST_F(HardwareBridgePty, RunsCommandAndWatchdogEndToEndOnPty) {
+TEST_F(HardwareBridgePty, WatchdogZerosThenResumesAndInvalidCommandStillLatches) {
   // Given: a ROS bridge on a real PTY and one reliable command publisher.
   PtyPair pty;
   ASSERT_GE(pty.master, 0);
@@ -143,15 +143,29 @@ TEST_F(HardwareBridgePty, RunsCommandAndWatchdogEndToEndOnPty) {
   const auto command_frame = read_frame(pty.master, 100ms);
   spin_for(executor, 120ms);
   const auto stale_frame = read_frame(pty.master, 100ms);
+  const auto idle_state = bridge->bridge_snapshot();
+  EXPECT_EQ(idle_state.state, sentry_hardware_bridge::BridgeState::active);
+  EXPECT_TRUE(idle_state.watchdog_expired);
+
+  // The stream comes back: the same link carries the next command.
+  publisher->publish(command);
+  spin_for(executor, 30ms);
+  const auto resumed_frame = read_frame(pty.master, 100ms);
+  EXPECT_FALSE(bridge->bridge_snapshot().watchdog_expired);
+
+  // An out-of-limit command is still a latched, fail-closed fault.
   command.linear.x = std::numeric_limits<double>::max();
   publisher->publish(command);
   spin_for(executor, 30ms);
+  const auto fault_frame = read_frame(pty.master, 100ms);
 
-  // Then: ownership and bytes match the runtime contract permanently.
+  // Then: ownership and bytes match the runtime contract.
   EXPECT_EQ(publisher->get_subscription_count(), 1U);
   EXPECT_EQ(bridge->count_publishers("/control/chassis_cmd_vel"), 1U);
   EXPECT_EQ(command_frame, encoded_command_frame());
   EXPECT_EQ(stale_frame, zero_frame());
+  EXPECT_EQ(resumed_frame, encoded_command_frame());
+  EXPECT_EQ(fault_frame, zero_frame());
   EXPECT_TRUE(read_frame(pty.master, 30ms).empty());
   ASSERT_NE(diagnostics, nullptr);
   const auto &values = diagnostics->status.front().values;
@@ -163,6 +177,56 @@ TEST_F(HardwareBridgePty, RunsCommandAndWatchdogEndToEndOnPty) {
   EXPECT_EQ(referee->value, "rm_decision_interfaces");
   EXPECT_EQ(bridge->bridge_snapshot().state,
             sentry_hardware_bridge::BridgeState::stopped);
+  EXPECT_EQ(bridge->bridge_snapshot().stop_reason,
+            sentry_hardware_bridge::StopReason::rejected_command);
+}
+
+TEST_F(HardwareBridgePty, ChassisCalibrationRotatesAndScalesTheCommandOnTheWire) {
+  // Given: a bridge configured for the sentry27 firmware (gain 5x, axes rotated -90 deg) and a profile
+  // cap of 0.4 m/s. A ROS "forward 0.2 m/s" must reach the MCU as vx=0, vy=-1.0 (= forward after the
+  // firmware's 0.2 auto-mode scale), and the cap must still bind the uncompensated command.
+  PtyPair pty;
+  ASSERT_GE(pty.master, 0);
+  auto node_options = options(pty, 1.0);
+  node_options.append_parameter_override("chassis_linear_gain", 5.0);
+  node_options.append_parameter_override("chassis_axis_rotation_deg", -90.0);
+  auto bridge = std::make_shared<sentry_hardware_bridge::HardwareBridgeNode>(node_options);
+  auto source = std::make_shared<rclcpp::Node>("test_calibration_source");
+  auto publisher = source->create_publisher<geometry_msgs::msg::Twist>(
+      "/control/chassis_cmd_vel", rclcpp::QoS(10).reliable());
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(bridge);
+  executor.add_node(source);
+  EXPECT_EQ(read_frame(pty.master, 100ms), zero_frame());
+
+  // When: forward 0.2 m/s is published.
+  geometry_msgs::msg::Twist command;
+  command.linear.x = 0.2;
+  command.angular.z = 0.2;
+  publisher->publish(command);
+  spin_for(executor, 30ms);
+  const auto frame = read_frame(pty.master, 100ms);
+
+  // Then: the wire frame equals the encoding of (vx=0, vy=-1.0).
+  const sentry_hardware_bridge::ChassisTwist expected{{0.0F}, {-1.0F}, {0.0F},
+                                                      {0.0F}, {0.0F},  {0.2F}};
+  const sentry_hardware_bridge::ComponentLimit wide{-2.0F, 2.0F};
+  const sentry_hardware_bridge::CommandLimits limits{
+      wide, wide, wide, {-0.8F, 0.8F}, {-0.8F, 0.8F}, {-0.8F, 0.8F}};
+  EXPECT_EQ(frame, std::get<sentry_hardware_bridge::EncodedFrame>(
+                       sentry_hardware_bridge::encode(
+                           expected, limits,
+                           sentry_hardware_bridge::kSupportedSchemaVersion))
+                       .bytes);
+  EXPECT_EQ(bridge->bridge_snapshot().state, sentry_hardware_bridge::BridgeState::active);
+
+  // And: an intent above the 0.4 m/s cap is still rejected as before (permanent stop).
+  command.linear.x = 0.45;
+  publisher->publish(command);
+  spin_for(executor, 30ms);
+  EXPECT_EQ(bridge->bridge_snapshot().state, sentry_hardware_bridge::BridgeState::stopped);
+  EXPECT_EQ(bridge->bridge_snapshot().stop_reason,
+            sentry_hardware_bridge::StopReason::rejected_command);
 }
 
 TEST_F(HardwareBridgePty, ParsesFragmentedRxAndStopsOnUnplugWithoutReopen) {

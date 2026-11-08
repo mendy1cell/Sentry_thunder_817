@@ -882,8 +882,20 @@ void RMSerialDriver::sendRobotControl(
     return;
   }
   try {
+    if (msg->chassis_spin_mode !=
+            rm_decision_interfaces::msg::RobotControl::CHASSIS_SPIN_MODE_SINE &&
+        msg->chassis_spin_mode !=
+            rm_decision_interfaces::msg::RobotControl::CHASSIS_SPIN_MODE_CONSTANT) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                           "ignoring robot_control with unknown "
+                           "chassis_spin_mode=%u",
+                           static_cast<unsigned int>(msg->chassis_spin_mode));
+      return;
+    }
     SendPacketRobotControl packet;
-    packet.stop_gimbal_scan = msg->stop_gimbal_scan;
+    packet.stop_gimbal_scan = msg->stop_gimbal_scan ? 1U : 0U;
+    packet.chassis_spin_mode = msg->chassis_spin_mode;
+    packet.reserved = 0U;
     packet.chassis_spin_vel = msg->chassis_spin_vel;
 
     crc16::Append_CRC16_Check_Sum(reinterpret_cast<uint8_t *>(&packet),
@@ -904,7 +916,9 @@ void RMSerialDriver::sendCmdSpin(
   }
   try {
     SendPacketRobotControl packet;
-    packet.stop_gimbal_scan = false;
+    packet.stop_gimbal_scan = 0U;
+    packet.chassis_spin_mode = 0U;  // /cmd_spin carries no mode: keep sine
+    packet.reserved = 0U;
     packet.chassis_spin_vel = msg->data;
     crc16::Append_CRC16_Check_Sum(reinterpret_cast<uint8_t *>(&packet),
                                   sizeof(packet));

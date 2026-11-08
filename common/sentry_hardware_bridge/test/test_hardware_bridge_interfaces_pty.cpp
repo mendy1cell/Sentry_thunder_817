@@ -245,14 +245,18 @@ TEST_F(HardwareBridgeInterfacesPty, VisionTrafficDoesNotRefreshTheWatchdog) {
     target_pub->publish(golden_target());
     spin_for(executor, 50ms);
   }
-  const auto trailing = read_exact(pty.master, 256U, 400ms);
+  const auto received = read_exact(pty.master, 1024U, 400ms);
 
-  // Then: the watchdog zero arrives and the bridge stops permanently despite
-  // the vision stream.
-  EXPECT_EQ(std::vector<std::uint8_t>(trailing.end() - 27, trailing.end()),
-            fixture_slice(214U, 27U));
-  EXPECT_EQ(bridge->bridge_snapshot().stop_reason,
-            sentry_hardware_bridge::StopReason::watchdog);
+  // Then: the chassis watchdog zero was written even though vision frames kept
+  // flowing, and the bridge stays active (idle) instead of latching a stop.
+  const auto zero = fixture_slice(214U, 27U);
+  EXPECT_NE(std::search(received.begin(), received.end(), zero.begin(),
+                        zero.end()),
+            received.end());
+  const auto snapshot = bridge->bridge_snapshot();
+  EXPECT_EQ(snapshot.state, sentry_hardware_bridge::BridgeState::active);
+  EXPECT_EQ(snapshot.stop_reason, sentry_hardware_bridge::StopReason::none);
+  EXPECT_TRUE(snapshot.watchdog_expired);
 }
 
 TEST_F(HardwareBridgeInterfacesPty, RepublishesUplinkPacketsFieldByField) {

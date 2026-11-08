@@ -34,6 +34,7 @@ struct BridgeCounters {
   std::uint64_t safety_zero_attempts{0U};
   std::uint64_t command_frames{0U};
   std::uint64_t rejected_commands{0U};
+  std::uint64_t watchdog_trips{0U};
   std::uint64_t transport_faults{0U};
   std::uint64_t hp_unavailable{0U};
 };
@@ -46,6 +47,9 @@ struct BridgeSnapshot {
   const std::optional<GameStatusPatch> game_status;
   const std::optional<RobotStatusPatch> robot_status;
   const std::optional<TeamHpPatch> team_hp;
+  // True while the chassis watchdog has expired and a zero twist was sent.
+  // The bridge stays active and clears this on the next valid chassis command.
+  const bool watchdog_expired;
 };
 
 class BridgeCore {
@@ -72,6 +76,7 @@ private:
   bool dispatch_encoded(const EncodeResult &encoded);
   void safe_stop(StopReason reason, bool attempt_zero);
   void handle_packets(const std::vector<Packet> &packets);
+  void expire_watchdog();
 
   RuntimeConfig config_;
   std::unique_ptr<FrameTransport> transport_;
@@ -80,6 +85,7 @@ private:
   StopReason stop_reason_{StopReason::none};
   BridgeCounters counters_;
   TimePoint last_command_{};
+  bool watchdog_expired_{false};
   std::optional<TeamColor> team_color_;
   std::optional<GameStatusPatch> game_status_;
   std::optional<RobotStatusPatch> robot_status_;

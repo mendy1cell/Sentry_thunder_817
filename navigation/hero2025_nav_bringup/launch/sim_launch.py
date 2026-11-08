@@ -204,6 +204,9 @@ def generate_launch_description():
             # real-robot g defaults in hero_normalized.yaml unchanged.
             'imu_acc_norm': '9.81',
             'imu_satu_acc': '29.43',
+            # The sim model's Mid-360 is upright: keep the datasheet lever
+            # arm (the real-car default is the inverted-mount value).
+            'imu_extrinsic_T': '[-0.011, -0.02329, 0.04412]',
             'use_sim_time': use_sim_time,
             'world_frame': world_frame_value,
             # Sim mapping produces the prior map, so /localization/save_map
@@ -300,6 +303,13 @@ def generate_launch_description():
         ),
     )
 
+    static_map_yaml = PythonExpression(
+        ["'", os.path.join(bringup_pkg, 'maps'), "/' + '", world, "' + '.yaml'"])
+    world_has_static_map = PythonExpression(
+        ["'true' if os.path.isfile('", os.path.join(bringup_pkg, 'maps'),
+         "/' + '", world, "' + '.yaml') else 'false'"],
+        python_modules=['os'])
+
     # nav2 stack + dog_map costmap; velocity_smoother output lands on
     # /control/nav_cmd_vel, relayed below onto the gz chassis input.
     # Sim params variant drops the unported update_static_layer plugin.
@@ -315,6 +325,12 @@ def generate_launch_description():
             'world': world,
             'params_file': os.path.join(
                 bringup_pkg, 'config', 'nav2_params_sim.yaml'),
+            # Worlds with a generated traversability map (maps/<world>.yaml,
+            # scripts/stl_to_nav_map.py) get it as the costmap static layer;
+            # the others keep the live-only costmap. Looked up by world name.
+            'static_map_yaml': static_map_yaml,
+            'use_static_layer': world_has_static_map,
+            'use_map_server': world_has_static_map,
         }.items(),
         condition=IfCondition(navigation_condition),
     )

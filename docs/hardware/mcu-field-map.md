@@ -8,7 +8,7 @@ This contract freezes the owner-approved deployed source implementation schema. 
 
 - Manifest: `docs/hardware/actual-robot-source-manifest.json` (Task 22)
 - Authoritative Git commit: `f7997ba6f686869810d1fec0e13cf92ede226f88`
-- Owner assertion: sentry_526night (副本) is the actual deployed car implementation and is equivalent to the authoritative Git tree at f7997ba
+- Owner assertion: sentry_526night (副本) (archived) is the actual deployed car implementation and is equivalent to the authoritative Git tree at f7997ba
 - `packet.hpp` SHA-256: `e53e9c4911a03324c6083f4de1173a22995e987c7f8efe476824634c91a953e7`
 - `crc.cpp` SHA-256: `5fcf054a699858723cddb9be3848e273378dff9ea69e3fabe7736fba0cde9a8c`
 - `rm_serial_driver.cpp` SHA-256: `2983c43412ec519a519c516c129c5f172c12fc616ba2e37d66c9afdc8fff58ff`
@@ -152,7 +152,9 @@ This contract freezes the owner-approved deployed source implementation schema. 
 | Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
 |---|---:|---:|---|---|---|---:|---|---|---|
 | `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[163] | `rm_serial_driver::SendPacketRobotControl.header` |
-| `stop_gimbal_scan` | 1 | 1 B | `bool` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::SendPacketRobotControl.stop_gimbal_scan` |
+| `stop_gimbal_scan` | 1 | bits 0..0 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::SendPacketRobotControl.stop_gimbal_scan` |
+| `chassis_spin_mode` | 1 | bits 1..1 | `bitfield` | False | `not_applicable` | 1.0 | `enum` | allowed=[0, 1] | `rm_serial_driver::SendPacketRobotControl.chassis_spin_mode` |
+| `reserved` | 1 | bits 2..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `rm_serial_driver::SendPacketRobotControl.reserved` |
 | `chassis_spin_vel` | 2 | 4 B | `float32` | True | `little` | 1.0 | `rad/s` | finite=True | `rm_serial_driver::SendPacketRobotControl.chassis_spin_vel` |
 | `checksum` | 6 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `rm_serial_driver::SendPacketRobotControl.checksum` |
 

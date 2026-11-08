@@ -78,17 +78,19 @@ DecodeResult decode_rune(const ByteView frame) noexcept {
 }
 
 DecodeResult decode_control(const ByteView frame) noexcept {
-  if (frame.data[1] > 1U) {
-    return ProtocolError{ProtocolErrorCode::invalid_bool,
-                         PacketKind::robot_control, frame.data[0],
-                         "stop_gimbal_scan", "bool must be zero or one"};
+  const std::uint8_t flags = frame.data[1];
+  if ((flags & 0xFCU) != 0U) {
+    return ProtocolError{ProtocolErrorCode::reserved_bits_set,
+                         PacketKind::robot_control, frame.data[0], "flags",
+                         "reserved flag bits must be zero"};
   }
   if (const auto invalid = validate_finite(frame, PacketKind::robot_control,
                                            {{2U, "chassis_spin_vel"}})) {
     return *invalid;
   }
-  return Packet{RobotControl{frame.data[1] != 0U,
-                             RadiansPerSecond{wire::read_f32(frame, 2U)}}};
+  return Packet{RobotControl{(flags & 0x01U) != 0U,
+                             RadiansPerSecond{wire::read_f32(frame, 2U)},
+                             static_cast<std::uint8_t>((flags >> 1U) & 0x01U)}};
 }
 
 } // namespace

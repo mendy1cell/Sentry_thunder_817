@@ -3,6 +3,29 @@
 本手册覆盖归一化集成后的全部启动方式。仓库根目录即统一 colcon 工作区，
 所有命令都从 `/home/ben/VSG/Sentry_thunder_817` 目录执行。
 
+
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+export ACADOS_SOURCE_DIR=$HOME/acados
+
+ros2 launch hero2025_nav_bringup modes_launch.py \
+  mode:=hardware_smoke \
+  profile_path:=$HOME/Sentry_thunder_817/navigation/hero2025_nav_bringup/config/robot_profiles/sentry27_onsite.yaml \
+  relocalization:=small_gicp self_map:=true \
+  lidar_driver:=true \
+  nav2:=true use_map_server:=false use_static_layer:=false \
+  chassis_linear_gain:=5.0 chassis_axis_rotation_deg:=-90.0
+
+
+
+
+
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+ros2 launch hero2025_nav_bringup rviz_launch.py
+
+
+
 ## 0. 环境准备（每台新机器一次）
 
 ```bash
@@ -11,14 +34,27 @@ source /opt/ros/jazzy/setup.bash
 # 一次性构建全部 38 个矩阵内包（41 包矩阵 = 38 required + 3 deferred，
 # 依赖顺序自动解析；task-10 干净重建实测 3 min 19 s，38 包全部成功）：
 # - vendored behaviortree_cpp 覆盖系统包，必须 --allow-overriding；
-# - hero_mpc_controller 依赖 acados（装在 /home/ben/acados，v0.5.4），
-#   默认路径指向不存在的 <root>/src/third_party/acados，必须用 -D 覆盖。
+# - hero_mpc_controller 依赖 acados v0.5.4（源机装在 /home/ben/acados，
+#   实车 thunder_sentry 装在 ~/acados），默认路径指向不存在的
+#   <root>/src/third_party/acados，必须用 -D 覆盖为本机实际路径。
+#   实车自建方式：git clone --branch v0.5.4 --recurse-submodules，
+#   cmake -DCMAKE_BUILD_TYPE=Release -DACADOS_WITH_QPOASES=ON
+#   -DBLASFEO_TARGET=X64_INTEL_HASWELL -DHPIPM_TARGET=GENERIC
+#   -DCMAKE_INSTALL_RPATH='$ORIGIN' -DCMAKE_INSTALL_PREFIX=$HOME/acados，
+#   make install。RPATH 必须设，否则 libacados 找不到 libhpipm/libblasfeo。
+#   BLASFEO 目标按 CPU 选（无 AVX512 用 HASWELL）。
+# - modes_launch.py / sim_launch.py 的 acados_lib_dir 默认读环境变量
+#   ACADOS_SOURCE_DIR（缺省 /home/ben/acados）；acados 不在该路径时，
+#   启动前 export ACADOS_SOURCE_DIR=$HOME/acados。
+# - gz_livox_simulation 仅仿真用，需要 Gazebo Harmonic；未装 Gazebo 的
+#   实车加 --packages-skip gz_livox_simulation（无其他包依赖它）。
 # - super_lio / small_point_lio 的 SENTRY_LIVOX_DRIVER 默认 ON（面向 MID360
 #   实车）；如需显式排除 livox 输入路径用 -DSENTRY_LIVOX_DRIVER=OFF，
 #   此时 LIVOX 类型 fail-closed 拒绝启动（ROSWrapper.cpp:332-337）。
 colcon build --symlink-install \
   --allow-overriding behaviortree_cpp \
-  --cmake-args -DACADOS_INSTALL_DIR=/home/ben/acados
+  --cmake-args -DACADOS_INSTALL_DIR=$HOME/acados   # 源机为 /home/ben/acados
+# 未装 Gazebo 的实车另加：--packages-skip gz_livox_simulation
 
 # 每次打开新终端：
 source install/setup.bash

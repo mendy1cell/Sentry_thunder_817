@@ -28,6 +28,7 @@ else before any node activates. Without referee input the tree idles
 fail-closed (zero-safe /robot_control only).
 """
 
+import ctypes.util
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -35,9 +36,11 @@ from launch import LaunchDescription
 from launch.actions import (
     AppendEnvironmentVariable,
     DeclareLaunchArgument,
+    GroupAction,
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    SetEnvironmentVariable,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -47,6 +50,7 @@ from launch.substitutions import (
     PythonExpression,
 )
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 ALLOWED_MODES = (
@@ -59,6 +63,29 @@ ALLOWED_MODES = (
     'disabled',
 )
 ALLOWED_RELOCALIZATION = ('none', 'small_gicp')
+
+
+def ld_library_path_without_vendor_libusb():
+    """LD_LIBRARY_PATH minus dirs that ship their own libusb-1.0.
+
+    Camera SDKs (Hikrobot MVS in /opt/MVS) put an old libusb ahead of the
+    system one; PCL's libpcl_io then fails with `undefined symbol:
+    libusb_set_option`, killing the relocalization node and the LIO.
+    """
+    return os.pathsep.join(
+        entry for entry in os.environ.get('LD_LIBRARY_PATH', '').split(os.pathsep)
+        if entry and not os.path.exists(os.path.join(entry, 'libusb-1.0.so.0')))
+
+
+def livox_driver_env():
+    """Preload the system spdlog for the livox driver.
+
+    The prebuilt liblivox_lidar_sdk_shared.so exports its own spdlog; without
+    the system copy first, rcl_logging_spdlog binds to it and the driver
+    segfaults in rclcpp::init.
+    """
+    spdlog = ctypes.util.find_library('spdlog')
+    return {'LD_PRELOAD': spdlog} if spdlog else {}
 
 
 def validate_mode(context, *args, **kwargs):
@@ -292,6 +319,13 @@ def generate_launch_description():
             'watchdog_timeout': 0.2,
             'linear_limit': 0.5,
             'angular_limit': 1.0,
+            # Opt-in compensation for the MCU firmware conventions (identity by
+            # default): see sentry_hardware_bridge/chassis_calibration.hpp.
+            'chassis_linear_gain': ParameterValue(
+                LaunchConfiguration('chassis_linear_gain'), value_type=float),
+            'chassis_axis_rotation_deg': ParameterValue(
+                LaunchConfiguration('chassis_axis_rotation_deg'),
+                value_type=float),
         }],
         condition=IfCondition(
             PythonExpression(["'", mode, "' in ['bench_loopback', 'hardware_smoke']"])
@@ -396,10 +430,17 @@ def generate_launch_description():
         ),
         launch_arguments={
             'namespace': namespace,
-            'use_map_server': 'true',
+            'use_map_server': LaunchConfiguration('use_map_server'),
+            'use_static_layer': LaunchConfiguration('use_static_layer'),
             'params_file': os.path.join(
                 bringup_pkg, 'config', 'nav2_params.yaml'),
             'use_sim_time': 'false',
+            'static_map_yaml': LaunchConfiguration('static_map_yaml'),
+            # An empty path puts dog_map in live-occupancy-only mode.
+            'map_yaml_path': PythonExpression([
+                "'' if '", LaunchConfiguration('use_static_layer'),
+                "' == 'false' else '", LaunchConfiguration('static_map_yaml'),
+                "'"]),
         }.items(),
         condition=IfCondition(nav2_condition),
     )
@@ -434,7 +475,10 @@ def generate_launch_description():
             'xfer_format': 4,
             'multi_topic': 0,
             'data_src': 0,
-            'publish_freq': 10.0,
+            # 20 Hz: with 10 Hz a single late/lost frame already makes a 200 ms
+            # odometry gap (the fake_vel_transform stale limit); 20 Hz keeps the
+            # worst single-frame gap near 100 ms.
+            'publish_freq': 20.0,
             'output_data_type': 0,
             'frame_id': 'livox_frame',
             'user_config_path': PathJoinSubstitution([
@@ -447,6 +491,7 @@ def generate_launch_description():
             ('/livox/lidar/pointcloud', '/sensors/lidar'),
             ('/livox/imu', '/sensors/imu'),
         ],
+        additional_env=livox_driver_env(),
         condition=IfCondition(lidar_driver_condition),
     )
 
@@ -473,6 +518,19 @@ def generate_launch_description():
             'device_path', default_value='',
             description='bench_loopback PTY slave path or vision_standalone '
                         'MCU serial device (explicit, no fallback)'),
+        DeclareLaunchArgument(
+            'chassis_linear_gain', default_value='1.0',
+            description='hardware_bridge only: multiply the chassis linear '
+                        'command to compensate the firmware 0.2x auto-mode '
+                        'scale (use 5.0 until the firmware is fixed, then '
+                        'back to 1.0); the profile speed cap still applies '
+                        'to the uncompensated command'),
+        DeclareLaunchArgument(
+            'chassis_axis_rotation_deg', default_value='0.0',
+            description='hardware_bridge only: rotate the chassis command '
+                        '(counter-clockwise, degrees) to match the firmware '
+                        'axes (vx=left, vy=back on this car: use -90.0 until '
+                        'the firmware is fixed, then back to 0.0)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument(
             'bench_fixture', default_value='false',
@@ -540,11 +598,29 @@ def generate_launch_description():
                 'lib'),
             description='acados lib dir for hero_mpc_controller '
                         '(libhpipm/libacados), nav2 composition only'),
+        DeclareLaunchArgument(
+            'static_map_yaml',
+            default_value=os.path.join(bringup_pkg, 'maps', 'RMUC.yaml'),
+            description='nav2 only: 2D map yaml for map_server (costmap '
+                        'static layer) and dog_map, in the prior_map frame '
+                        '(scripts/pcd_to_nav_map.py builds one from prior.pcd)'),
+        DeclareLaunchArgument(
+            'use_static_layer', default_value='true',
+            description='nav2 only: false = no 2D prior map; costmaps and '
+                        'dog_map use live obstacles only (pair with '
+                        'use_map_server:=false)'),
+        DeclareLaunchArgument(
+            'use_map_server', default_value='true',
+            description='nav2 only: launch map_server for the static layer'),
         OpaqueFunction(function=validate_mode),
-        lio_include,
+        GroupAction(actions=[
+            SetEnvironmentVariable(
+                'LD_LIBRARY_PATH', ld_library_path_without_vendor_libusb()),
+            lio_include,
+            small_gicp_reloc,
+        ]),
         map_odom_identity,
         robot_state_publisher,
-        small_gicp_reloc,
         vision_targets_include,
         decision_include,
         navigation_include,

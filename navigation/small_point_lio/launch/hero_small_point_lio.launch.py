@@ -21,6 +21,8 @@ def generate_launch_description():
     save_pcd = LaunchConfiguration('save_pcd', default='false')
     imu_acc_norm = LaunchConfiguration('imu_acc_norm', default='1.0')
     imu_satu_acc = LaunchConfiguration('imu_satu_acc', default='3.0')
+    imu_extrinsic_T = LaunchConfiguration(
+        'imu_extrinsic_T', default='[-0.011, 0.02329, -0.04412]')
 
     lm_node = Node(
         package='small_point_lio',
@@ -37,6 +39,7 @@ def generate_launch_description():
                 'small_point_lio.save_pcd': save_pcd,
                 'small_point_lio.acc_norm': imu_acc_norm,
                 'small_point_lio.satu_acc': imu_satu_acc,
+                'small_point_lio.extrinsic_T': imu_extrinsic_T,
                 'use_sim_time': use_sim_time,
             },
         ],
@@ -64,6 +67,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'imu_satu_acc', default_value='3.0',
             description='raw accelerometer saturation threshold in the input unit'),
+        DeclareLaunchArgument(
+            'imu_extrinsic_T', default_value='[-0.011, 0.02329, -0.04412]',
+            description='lidar origin in the IMU frame; default = inverted '
+                        'real-car Mid-360 (see hero_normalized.yaml)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         lm_node,
         disabled_log,

@@ -134,9 +134,15 @@ struct RuneCommand {
   const bool fire_advice;
 };
 
+// Byte 1 of the 0xA3 frame: bit0 stop_gimbal_scan, bit1 chassis_spin_mode,
+// bits 2..7 reserved (must be zero).
+constexpr std::uint8_t kChassisSpinModeSine = 0U;
+constexpr std::uint8_t kChassisSpinModeConstant = 1U;
+
 struct RobotControl {
   const bool stop_gimbal_scan;
   const RadiansPerSecond chassis_spin_velocity;
+  const std::uint8_t chassis_spin_mode;
 };
 
 using Packet =

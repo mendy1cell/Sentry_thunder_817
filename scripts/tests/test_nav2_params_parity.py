@@ -64,6 +64,9 @@ ALLOWED_VALUE_DIFF_PATHS = {
     "smoother_server/ros__parameters/minco_smoother/max_acc",
     *(f"velocity_smoother/ros__parameters/{key}" for key in (
         "max_velocity", "min_velocity", "max_accel", "max_decel")),
+    # Real car runs the smoother at the 50 Hz controller rate to remove a
+    # 50 ms sampling delay; sim keeps 20 Hz.
+    "velocity_smoother/ros__parameters/smoothing_frequency",
 }
 
 
