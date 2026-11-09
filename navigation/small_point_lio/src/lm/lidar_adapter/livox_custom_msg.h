@@ -9,6 +9,7 @@
 #ifdef HAVE_LIVOX_DRIVER
 
     #include "base_lidar.h"
+#include "invalid_return.h"
     #include <livox_ros_driver2/msg/custom_msg.hpp>
 
 namespace rose_nav::lm {
@@ -33,6 +34,9 @@ public:
                 for (const auto& pt: msg.points) {
                     if ((pt.tag & 0b00110000) || (pt.tag & 0b00001100) || (pt.tag & 0b00000011))
                         [[unlikely]] {
+                        continue;
+                    }
+                    if (is_invalid_return(pt.x, pt.y, pt.z)) [[unlikely]] {
                         continue;
                     }
                     p.position << pt.x, pt.y, pt.z;

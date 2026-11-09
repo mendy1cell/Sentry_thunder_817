@@ -114,6 +114,9 @@ if(BUILD_TESTING)
   target_link_libraries(test_reset_concurrency ${PROJECT_NAME})
 
   ament_add_gtest(test_twist_body_frame test/test_twist_body_frame.cpp)
+
+  ament_add_gtest(test_invalid_return test/test_invalid_return.cpp)
+  target_include_directories(test_invalid_return PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(test_twist_body_frame Eigen3::Eigen)
   ament_target_dependencies(test_reset_concurrency
     rclcpp

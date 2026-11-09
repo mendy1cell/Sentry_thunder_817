@@ -7,6 +7,7 @@
 #pragma once
 
 #include "base_lidar.h"
+#include "invalid_return.h"
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 
@@ -38,6 +39,9 @@ public:
                      ++i, ++out_x, ++out_y, ++out_z, ++out_timestamp, ++out_tag) {
                     if ((*out_tag & 0b00110000) || (*out_tag & 0b00001100)
                         || (*out_tag & 0b00000011)) [[unlikely]] {
+                        continue;
+                    }
+                    if (is_invalid_return(*out_x, *out_y, *out_z)) [[unlikely]] {
                         continue;
                     }
                     common::Point new_point;

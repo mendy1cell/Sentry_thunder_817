@@ -25,6 +25,8 @@
       min_distance: 0.5
       max_distance: 60.0
       point_filter_num: 1
+      # 0.1 gives the same accuracy as 0.01 in offline replays (2026-11-09, after the zero-return fix in
+      # lidar_adapter/invalid_return.h) and about half the LIO load; 0.01 is kept as the proven value.
       space_downsample_leaf_size: 0.01
       batch_interval: 0.001
       # IMU handling. The Livox driver publishes acceleration in g; the
