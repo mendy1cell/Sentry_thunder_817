@@ -17,8 +17,10 @@ Allowlist rationale:
                                  plugin lists; real keeps it, now wired to
                                  ``nav2_costmap_2d::StaticLayer``.
   * ``static_layer``          -- present in the real-car costmaps only.
-  * global_costmap ``width``/``height``/``origin_x``/``origin_y`` -- sim has no
-                                 static_layer, so it pins explicit arena bounds.
+  * global_costmap ``width``/``origin_x`` -- both files pin explicit bounds (the
+                                 real car runs without a prior map: a 30 x 30 m window
+                                 around the start pose; sim pins its 40 x 30 m arena).
+                                 Only the extents differ, so only they are allowlisted.
 """
 
 from __future__ import annotations
@@ -47,16 +49,15 @@ ALLOWED_PRESENCE_DIFFS = {
     # to nav2_costmap_2d::StaticLayer (subscribed to /map via map_server).
     "local_costmap/local_costmap/ros__parameters/static_layer",
     "global_costmap/global_costmap/ros__parameters/static_layer",
-    # global_costmap: sim (no static_layer) pins fixed arena bounds.
-    "global_costmap/global_costmap/ros__parameters/width",
-    "global_costmap/global_costmap/ros__parameters/height",
-    "global_costmap/global_costmap/ros__parameters/origin_x",
-    "global_costmap/global_costmap/ros__parameters/origin_y",
 }
 
 # Physics-based sim chassis uses a conservative speed profile. Keep these
 # exceptions scoped to exact paths so unrelated real/sim drift still fails.
 ALLOWED_VALUE_DIFF_PATHS = {
+    # Both pin the global costmap extent; real: 30 x 30 m around the start pose
+    # (no prior map), sim: its 40 x 30 m arena. height/origin_y happen to agree.
+    "global_costmap/global_costmap/ros__parameters/width",
+    "global_costmap/global_costmap/ros__parameters/origin_x",
     "controller_server/ros__parameters/min_y_velocity_threshold",
     "controller_server/ros__parameters/FollowPath/max_velocity",
     "controller_server/ros__parameters/FollowPath/max_acceleration",

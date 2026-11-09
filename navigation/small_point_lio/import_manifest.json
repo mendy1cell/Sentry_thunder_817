@@ -141,10 +141,15 @@
   "adaptation": {
     "src/param_deliver.h.in": "b4dd8972713c05ec41f17f015e12b30fea1cad4b55c0bba077f7069828efdcff",
     "launch/mid360_lm.launch.py": "7de8f3d4eb00fbccdf0f287d310126477d32643aaf04236fdedc49e38e34d9ce",
-    "src/lm/lidar_adapter/livox_pointcloud2.h": "957417ac5c0fc56eb05dd79e78a8d2e187d2ebf93950624a862eb7cf099aba1f",
+    "src/lm/lidar_adapter/livox_pointcloud2.h": "50c595b61e2f544e187c5f0e4a07066ac8f745532e91ad0f758afafbd6a384d6",
     "src/lm/lidar_adapter/pointcloud2_xyz.h": "d8212482e0daac855437ae3dda831ad6ffbd020c86f7198cc35ad7898561cbbc",
-    "src/lm/small_point_lio.cpp": "722535ebf52faba3e4364e7fbd0d65d77074749a90a1888ee3c6f5ae96cde929",
-    "config/hero_normalized.yaml": "dbac4ea6dae43ac070a31bb9b0eef4b83a166bcdd4fcdffde64e31f4914ab90e",
-    "launch/hero_small_point_lio.launch.py": "58709c129565f368785e555c2a7e1abc9496b550687c84b6eaf561dc9adac88d"
+    "src/lm/small_point_lio.cpp": "a96fe1935c48d346064c1b16e4596fe497cbd7c63ca9a2fec74272b136b55b76",
+    "config/hero_normalized.yaml": "8f6f0de2bfe1b7c7c13ede29b839a4f1578a93d98b168630ec99e4d655d23a19",
+    "launch/hero_small_point_lio.launch.py": "a70f44b4929909a6b48f58e88f2c4ecdf1ac81a71573d78fd5e540cb475652c0",
+    "src/lm/lidar_adapter/livox_custom_msg.h": "6c3444751ae0a123050fa8cfb2ac595ff7a8df6e42187112dcf3f5f29c7700f6",
+    "test/test_reset_concurrency.cpp": "9b40ed6e60f5ab571a1f761c8011d78ecb896e6abd8250ee0e9a16e2c837da40",
+    "src/lm/lidar_adapter/invalid_return.h": "ff16e4cc7ca241aaad34b6b05cf4e6d6f6c7e2b360bd24a3f99866183a76a71e",
+    "test/test_invalid_return.cpp": "ed286cb9ba7079376d85a866dd77d8dff73f508bdd28827c3a11db35449393c8",
+    "test/test_twist_body_frame.cpp": "b0c2b39c3e5ca0e660704ea8b28be21186f0341a8fc885b9aad4ac3bef08de06"
   }
 }

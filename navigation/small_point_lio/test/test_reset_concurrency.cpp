@@ -239,8 +239,14 @@ public:
         auto future = save_client_->async_send_request(
             std::make_shared<std_srvs::srv::Trigger::Request>());
         if (future.wait_for(1s) == std::future_status::ready) {
+          // The map is wiped by every reset, and the filter needs ~1 s of input
+          // to initialise again, so a save that lands between a reset and the
+          // first new map point is correctly refused with "pcd map is empty"
+          // (added 2026-10-18). That is an accepted answer here; what must
+          // never happen is a hang, a crash or any other failure.
+          const auto response = future.get();
           save_results->push_back(
-              future.get()->success ? 1 : 0);
+              response->success || response->message == "pcd map is empty" ? 1 : 0);
         }
         save_next += second;
       }
