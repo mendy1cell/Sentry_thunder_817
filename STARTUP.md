@@ -19,6 +19,19 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
 
 
 
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+export ACADOS_SOURCE_DIR=$HOME/acados
+
+ros2 launch hero2025_nav_bringup modes_launch.py \
+  mode:=hardware_smoke \
+  profile_path:=$HOME/Sentry_thunder_817/navigation/hero2025_nav_bringup/config/robot_profiles/sentry27_onsite.yaml \
+  relocalization:=small_gicp self_map:=true \
+  lidar_driver:=true \
+  nav2:=true use_map_server:=false use_static_layer:=false
+
+
+
 
 cd ~/Sentry_thunder_817
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
