@@ -148,8 +148,8 @@
     "launch/hero_small_point_lio.launch.py": "a70f44b4929909a6b48f58e88f2c4ecdf1ac81a71573d78fd5e540cb475652c0",
     "src/lm/lidar_adapter/livox_custom_msg.h": "6c3444751ae0a123050fa8cfb2ac595ff7a8df6e42187112dcf3f5f29c7700f6",
     "test/test_reset_concurrency.cpp": "9b40ed6e60f5ab571a1f761c8011d78ecb896e6abd8250ee0e9a16e2c837da40",
-    "src/lm/lidar_adapter/invalid_return.h": "ff16e4cc7ca241aaad34b6b05cf4e6d6f6c7e2b360bd24a3f99866183a76a71e",
-    "test/test_invalid_return.cpp": "ed286cb9ba7079376d85a866dd77d8dff73f508bdd28827c3a11db35449393c8",
+    "src/lm/lidar_adapter/invalid_return.h": "38384bdf6a2b87f8e67ad082e1b135c2ace8748fe28b0e1ffda15bbb25030e42",
+    "test/test_invalid_return.cpp": "fe1d4ffefe96d14b90abb2122d375fa963d10d48f6700830ebcdad91ec48eb21",
     "test/test_twist_body_frame.cpp": "b0c2b39c3e5ca0e660704ea8b28be21186f0341a8fc885b9aad4ac3bef08de06"
   }
 }
