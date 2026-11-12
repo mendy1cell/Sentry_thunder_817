@@ -34,8 +34,6 @@ namespace {
 constexpr double kMaxTrajectoryDurationSeconds = 120.0;
 constexpr int kMaxOutputSamples = 2000;
 constexpr std::size_t kMaxDenseSamples = 20000U;
-constexpr double kProjectionPastWindowSeconds = 0.25;
-constexpr double kProjectionFutureWindowSeconds = 0.50;
 
 bool finiteVector2(const Eigen::Vector2d &value) {
     return value.array().isFinite().all();
@@ -181,7 +179,7 @@ void MincoSmoother::loadParameters() {
     // 轨迹连续性参数（平滑重规划）
     declare_parameter_if_not_declared(
         node, plugin_name_ + ".trajectory_continuity_threshold",
-        rclcpp::ParameterValue(0.25));
+        rclcpp::ParameterValue(0.4));
     declare_parameter_if_not_declared(
         node, plugin_name_ + ".projection_search_resolution",
         rclcpp::ParameterValue(0.02));
@@ -380,84 +378,78 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
 
     try {
         // 1. 确定初始状态 (Head State)
+        // 时间一致的交接：t_solve 在求解开始时取一次，头状态取上一条轨迹在
+        // t_solve 的 PVA，新轨迹也以 t_solve 为起始时间戳发布（见步骤 11），
+        // 这样 MPC 按时间采样时新旧参考在交接处重合，求解耗时自动被跳过。
+        const rclcpp::Time t_solve = clock_->now();
         Eigen::Vector2d head_pos;
         Eigen::Vector2d head_vel;
         Eigen::Vector2d head_acc;  // S=3 热启动：加速度边界条件
-        bool use_projection = false;
 
-        // 1.1 获取当前机器人位置
+        // 1.1 获取当前机器人位置与实测速度
         Eigen::Vector2d robot_pos;
+        Eigen::Vector2d measured_vel;
         double pos_timestamp;
         {
             std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
             robot_pos = current_robot_pos_2d_;
+            measured_vel = current_robot_vel_2d_;
             pos_timestamp = robot_pos_timestamp_;
         }
 
         // 检查位置数据是否有效（是否超时）
-        double current_time_sec = clock_->now().seconds();
         bool position_valid =
-            (current_time_sec - pos_timestamp) < kPositionTimeout;
+            (t_solve.seconds() - pos_timestamp) < kPositionTimeout;
 
-        // 1.2 尝试从历史轨迹获取投影点
+        // 1.2 上一条轨迹在 t_solve 的参考状态
+        bool handoff_done = false;
         if (has_valid_trajectory_ && position_valid) {
-            rclcpp::Time now = clock_->now();
-            double traj_age = (now - last_trajectory_time_).seconds();
-
+            const double traj_age = (t_solve - last_trajectory_time_).seconds();
             if (traj_age < params_.trajectory_validity_duration) {
-                TrajectoryProjectionResult proj = findProjectionOnTrajectory(
-                    last_trajectory_, robot_pos, last_trajectory_time_, now);
-
-                if (proj.valid &&
-                    proj.distance < params_.trajectory_continuity_threshold) {
-                    head_pos = proj.position;
-                    head_vel = proj.velocity;
-                    head_acc = proj.acceleration;  // S=3 热启动：继承加速度
-                    use_projection = true;
+                const double duration = last_trajectory_.getTotalDuration();
+                const double tau = std::clamp(traj_age, 0.0, duration);
+                const pb_minco::Handoff handoff = pb_minco::selectHandoff(
+                    last_trajectory_.getPos(tau), last_trajectory_.getVel(tau),
+                    last_trajectory_.getAcc(tau), robot_pos, measured_vel,
+                    params_.trajectory_continuity_threshold, params_.max_vel,
+                    params_.max_acc, params_.warm_start_velocity_deadband);
+                head_pos = handoff.position;
+                head_vel = handoff.velocity;
+                head_acc = handoff.acceleration;
+                handoff_done = true;
+                if (handoff.reason !=
+                    pb_minco::HandoffReason::kTrackingReference) {
+                    RCLCPP_INFO_THROTTLE(
+                        logger_, *clock_, 1000,
+                        "机器人偏离参考轨迹 %.2f m（阈值 %.2f m），热起始重置为"
+                        "实测状态: vel=(%.2f, %.2f)%s",
+                        handoff.error, params_.trajectory_continuity_threshold,
+                        head_vel.x(), head_vel.y(),
+                        handoff.measured_rejected ? "（实测速度不可信，置零）"
+                                                  : "");
+                } else {
                     RCLCPP_DEBUG(logger_,
-                                 "使用投影点作为起点: pos=(%.2f, %.2f), "
+                                 "交接参考点: tau=%.3f, err=%.3f m, "
                                  "vel=(%.2f, %.2f), acc=(%.2f, %.2f)",
-                                 head_pos.x(), head_pos.y(), head_vel.x(),
-                                 head_vel.y(), head_acc.x(), head_acc.y());
+                                 tau, handoff.error, head_vel.x(), head_vel.y(),
+                                 head_acc.x(), head_acc.y());
                 }
             }
         }
 
-        // 热起始速度/加速度选择规则见 warm_start.hpp：投影与实测一致时沿用
-        // 投影的完整 PVA（保证重规划连续、避免起步停滞）；投影失效时改用
-        // 实测速度并从零加速度起步；实测速度不可信（LIO 尖峰）时保留投影。
-        if (use_projection) {
-            std::lock_guard<std::mutex> lock(robot_pos_2d_mutex_);
-            const WarmStart warm = selectWarmStart(
-                head_vel, head_acc, current_robot_vel_2d_, params_.max_vel,
-                params_.max_acc, params_.warm_start_velocity_deadband);
-            if (warm.used_measured) {
-                RCLCPP_INFO(
-                    logger_,
-                    "热起始速度采用实测 %.2f m/s（原始 %.2f m/s，死区 %.2f；"
-                    "投影值 %.2f m/s 已失效）",
-                    warm.velocity.norm(), current_robot_vel_2d_.norm(),
-                    params_.warm_start_velocity_deadband, head_vel.norm());
-            } else if (warm.measured_rejected) {
-                RCLCPP_WARN_THROTTLE(
-                    logger_, *clock_, 1000,
-                    "里程计速度 %.2f m/s 不可信（超过 %.1f×max_vel），"
-                    "热起始沿用投影 %.2f m/s",
-                    current_robot_vel_2d_.norm(),
-                    kMeasuredSpeedPlausibilityFactor, head_vel.norm());
-            }
-            head_vel = warm.velocity;
-            head_acc = warm.acceleration;
-        }
-
-        // 如果没有有效投影，退化为使用路径第一个点和零速、零加速
-        if (!use_projection) {
+        // 没有有效的上一条轨迹：起点取路径首点；若实测速度可信且高于死区则
+        // 沿用（运动中收到新目标不应从零速起步），否则零速。加速度为零。
+        if (!handoff_done) {
             const auto &start_pose = path.poses.front().pose.position;
             head_pos = Eigen::Vector2d(start_pose.x, start_pose.y);
-            head_vel = Eigen::Vector2d::Zero();
-            head_acc = Eigen::Vector2d::Zero();  // 静止启动：加速度为零
-            RCLCPP_DEBUG(logger_, "使用零速边界条件: pos=(%.2f, %.2f)",
-                         head_pos.x(), head_pos.y());
+            head_vel = pb_minco::sanitizeMeasuredVelocity(
+                           measured_vel, params_.max_vel,
+                           params_.warm_start_velocity_deadband)
+                           .velocity;
+            head_acc = Eigen::Vector2d::Zero();
+            RCLCPP_DEBUG(logger_, "无历史轨迹边界条件: pos=(%.2f, %.2f), "
+                                  "vel=(%.2f, %.2f)",
+                         head_pos.x(), head_pos.y(), head_vel.x(), head_vel.y());
         }
 
         // 2. 路径预处理：梯形速度规划 + 均匀时间重采样
@@ -699,7 +691,8 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
 
         // 11. 缓存优化后的轨迹（供下次重规划时查找投影点）
         last_trajectory_ = optimizedTraj;
-        last_trajectory_time_ = clock_->now();
+        // 以求解开始时刻 t_solve 为时间戳（头状态就是那一刻的状态）。
+        last_trajectory_time_ = t_solve;
         has_valid_trajectory_ = true;
 
         RCLCPP_DEBUG(logger_, "已缓存优化轨迹: duration=%.2f s, pieces=%d",
@@ -1127,103 +1120,6 @@ interfaces::msg::MincoTrajectory MincoSmoother::trajectoryToMsg(
     return msg;
 }
 
-MincoSmoother::TrajectoryProjectionResult
-MincoSmoother::findProjectionOnTrajectory(const Trajectory<5, 2> &traj,
-                                          const Eigen::Vector2d &robot_pos,
-                                          const rclcpp::Time &traj_start_time,
-                                          const rclcpp::Time &current_time) {
-    TrajectoryProjectionResult result;
-
-    // 1. 计算当前相对时间（相对于轨迹起始时间）
-    double elapsed_time = (current_time - traj_start_time).seconds();
-    double total_duration = traj.getTotalDuration();
-
-    // 如果轨迹已经完全过期，返回无效结果
-    if (elapsed_time >= total_duration) {
-        RCLCPP_WARN(logger_, "轨迹已过期: elapsed=%.2f s, duration=%.2f s",
-                    elapsed_time, total_duration);
-        return result;  // valid = false
-    }
-
-    // 2. 确定搜索范围
-    //    只在当前轨迹时间附近投影。此前从 t=0 搜到整条轨迹，重规划
-    //    时很容易选中未来段的近似点，把几米/秒的未来速度和加速度带入
-    //    下一条轨迹，表现为局部路径和速度指令突然抖动。
-    const double search_start = std::max(
-        0.0, elapsed_time - kProjectionPastWindowSeconds);
-    const double search_end = std::min(
-        total_duration, elapsed_time + kProjectionFutureWindowSeconds);
-
-    // 如果可搜索范围太小，返回无效
-    if (search_end - search_start < params_.projection_search_resolution) {
-        RCLCPP_WARN(logger_, "轨迹剩余时间太短，无法进行投影搜索");
-        return result;  // valid = false
-    }
-
-    // 3. 在轨迹上搜索距离机器人最近的投影点
-    //    采用均匀采样搜索，找到最小距离点
-    double min_distance_sq = std::numeric_limits<double>::max();
-    double best_time = search_start;
-
-    // 计算搜索步数
-    int num_samples = static_cast<int>((search_end - search_start) /
-                                       params_.projection_search_resolution) +
-                      1;
-    num_samples = std::max(num_samples, 10);  // 至少采样 10 个点
-
-    for (int i = 0; i < num_samples; ++i) {
-        // 计算当前采样时间
-        double t =
-            search_start + (search_end - search_start) * i / (num_samples - 1);
-
-        // 获取轨迹上该时间点的位置
-        Eigen::Vector2d traj_pos = traj.getPos(t);
-
-        // 计算到机器人的距离平方
-        double dist_sq = (traj_pos - robot_pos).squaredNorm();
-
-        // 更新最小距离
-        if (dist_sq < min_distance_sq) {
-            min_distance_sq = dist_sq;
-            best_time = t;
-        }
-    }
-
-    // 4. 局部精细搜索（可选，提高精度）
-    //    在粗搜索结果附近进行更精细的搜索
-    double refine_range = params_.projection_search_resolution * 2.0;
-    double refine_start = std::max(search_start, best_time - refine_range);
-    double refine_end = std::min(search_end, best_time + refine_range);
-    double refine_step = params_.projection_search_resolution * 0.1;
-
-    for (double t = refine_start; t <= refine_end; t += refine_step) {
-        Eigen::Vector2d traj_pos = traj.getPos(t);
-        double dist_sq = (traj_pos - robot_pos).squaredNorm();
-
-        if (dist_sq < min_distance_sq) {
-            min_distance_sq = dist_sq;
-            best_time = t;
-        }
-    }
-
-    // 5. 填充结果
-    result.valid = true;
-    result.projection_time = best_time;
-    result.distance = std::sqrt(min_distance_sq);
-    result.position = traj.getPos(best_time);
-    result.velocity = traj.getVel(best_time);
-    result.acceleration = traj.getAcc(best_time);  // S=3 热启动：获取加速度
-
-    RCLCPP_DEBUG(logger_,
-                 "轨迹投影结果: t=%.3f s, dist=%.3f m, pos=(%.2f, %.2f), "
-                 "vel=(%.2f, %.2f), acc=(%.2f, %.2f)",
-                 result.projection_time, result.distance, result.position.x(),
-                 result.position.y(), result.velocity.x(), result.velocity.y(),
-                 result.acceleration.x(), result.acceleration.y());
-
-    return result;
-}
-
 // 路径预处理函数（梯形速度规划 + 均匀时间重采样）
 MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     const nav_msgs::msg::Path &path, const Eigen::Vector2d &start_vel,
@@ -1273,8 +1169,18 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     Eigen::Vector2d last_pos = start_pose;
     double last_yaw = first_yaw;
 
+    // head 可能领先路径起点（时间一致交接）：丢弃 head 投影点及之前的路径点，
+    // 避免 head -> 回到机器人 -> 再前进的回钩。head 在路径起点时为 1（同旧行为）。
+    std::vector<Eigen::Vector2d> path_xy;
+    path_xy.reserve(path.poses.size());
+    for (const auto &ps : path.poses) {
+        path_xy.emplace_back(ps.pose.position.x, ps.pose.position.y);
+    }
+    const size_t first_path_index =
+        pb_minco::firstPathIndexAfterHead(path_xy, start_pose);
+
     // 对原始路径进行高密度重采样
-    for (size_t i = 1; i < path.poses.size(); ++i) {
+    for (size_t i = first_path_index; i < path.poses.size(); ++i) {
         const auto &pose = path.poses[i].pose;
         Eigen::Vector2d current_pos(pose.position.x, pose.position.y);
         double current_yaw = tf2::getYaw(pose.orientation);

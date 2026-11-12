@@ -219,8 +219,8 @@ smoother_server:
       # ========== 路径处理参数 ==========
       min_waypoints: 2             # 最少路点数
       max_waypoints: 50            # 最多路点数（代码默认值）
-      trajectory_continuity_threshold: 0.25  # 轨迹连续性距离阈值 (m)（代码默认值）
-      projection_search_resolution: 0.02     # 投影点搜索时间分辨率 (s)（代码默认值）
+      trajectory_continuity_threshold: 0.4   # 交接跟踪阈值 (m)：机器人与参考点相距超过此值则重置为实测状态（代码默认值）
+      projection_search_resolution: 0.02     # 已弃用（不再投影搜索），仅保留兼容
       # ========== 输出参数 ==========
       output_dt: 0.1               # 输出轨迹采样间隔 (s)
       publish_trajectory: true     # 发布轨迹可视化 (话题: minco_trajectory)

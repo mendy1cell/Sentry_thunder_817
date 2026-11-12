@@ -86,13 +86,13 @@ struct MincoSmootherParams {
 
     // ========== 轨迹连续性参数（平滑重规划） ==========
     double trajectory_continuity_threshold =
-        0.3;  ///< 轨迹连续性距离阈值
-              ///< (m)，机器人距轨迹投影点小于此值时使用投影点边界
+        0.4;  ///< 交接跟踪阈值 (m)：机器人与上一条轨迹在 t_solve 的参考点
+              ///< 相距超过此值时，头状态重置为机器人实测状态
     double projection_search_resolution =
-        0.02;  ///< 投影点搜索时间分辨率 (s)，越小越精确但计算量越大
+        0.02;  ///< 已弃用（不再做投影搜索），仅为兼容现有 YAML 保留
     double warm_start_velocity_deadband =
-        0.2;  ///< 热启动实测速度死区 (m/s)：模长低于此值按静止处理，
-              ///< 避免 LIO 静止噪声给轨迹开头带一个随机方向的钩子
+        0.1;  ///< 热启动实测速度死区 (m/s)：模长低于此值按静止处理，
+              ///< 实测为位置差分速度，静止噪声 p99 0.056、最大 0.076 m/s
 
     // ========== 输出参数 ==========
     double output_dt = 0.1;            ///< 输出轨迹采样间隔 (s)
@@ -280,46 +280,6 @@ class MincoSmoother : public nav2_core::Smoother {
         const Trajectory<5, 2> &traj, const std_msgs::msg::Header &header,
         const rclcpp::Time &start_time);
 
-    /**
-     * @brief 轨迹投影结果结构体
-     *
-     * 存储在历史轨迹上查找投影点的结果，包括投影时间、距离、
-     * 以及投影点处的位置、速度和加速度信息。
-     */
-    struct TrajectoryProjectionResult {
-        bool valid = false;            ///< 投影是否有效
-        double projection_time = 0.0;  ///< 投影点在轨迹上的时间参数
-        double distance = 0.0;  ///< 机器人当前位置到投影点的距离
-        Eigen::Vector2d position;      ///< 投影点位置
-        Eigen::Vector2d velocity;      ///< 投影点速度
-        Eigen::Vector2d acceleration;  ///< 投影点加速度 (S=3 热启动)
-
-        TrajectoryProjectionResult()
-            : position(Eigen::Vector2d::Zero()),
-              velocity(Eigen::Vector2d::Zero()),
-              acceleration(Eigen::Vector2d::Zero()) {}
-    };
-
-    /**
-     * @brief 在历史轨迹上查找距离当前机器人位置最近的投影点
-     *
-     * 通过在轨迹时间参数上进行搜索，找到距离机器人当前位置最近的点。
-     * 该方法用于实现平滑重规划：当机器人偏离轨迹不大时，使用投影点
-     * 的位置和速度作为新轨迹的初始边界条件，而非零速假设。
-     *
-     * @param traj 要搜索的轨迹
-     * @param robot_pos 机器人当前2D位置
-     * @param traj_start_time 轨迹的起始绝对时间
-     * @param current_time 当前时间
-     * @return 投影结果，包含投影点的位置、速度和距离信息
-     *
-     * @note 搜索范围限制在 [当前相对时间, 轨迹总时长] 内，
-     *       因为已经经过的轨迹部分没有参考意义。
-     */
-    TrajectoryProjectionResult findProjectionOnTrajectory(
-        const Trajectory<5, 2> &traj, const Eigen::Vector2d &robot_pos,
-        const rclcpp::Time &traj_start_time, const rclcpp::Time &current_time);
-
    private:
     // 节点相关
     nav2_util::LifecycleNode::WeakPtr node_;
@@ -394,7 +354,7 @@ class MincoSmoother : public nav2_core::Smoother {
 
     // ========== 滚动规划：轨迹缓存 ==========
     Trajectory<5, 2> last_trajectory_;  ///< 上一条优化后的轨迹 (S=3, Quintic)
-    rclcpp::Time last_trajectory_time_;  ///< 上一条轨迹的发布时间戳
+    rclcpp::Time last_trajectory_time_;  ///< 上一条轨迹的求解开始时刻 t_solve（也是消息 start_time）
     bool has_valid_trajectory_ = false;  ///< 是否有有效的历史轨迹
 
     // 动态参数回调
