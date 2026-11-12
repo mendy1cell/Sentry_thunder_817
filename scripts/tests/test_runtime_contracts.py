@@ -37,7 +37,7 @@ class RuntimeContractCliTests(unittest.TestCase):
                 self.assertIn("Runtime contract validation: PASS", result.stdout)
 
     def test_accepts_top_level_bringup_modes(self) -> None:
-        for mode in ("integrated", "vision_standalone", "sim"):
+        for mode in ("integrated", "sim"):
             with self.subTest(mode=mode):
                 result = run_contract_cli(mode=mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -59,20 +59,17 @@ class RuntimeContractCliTests(unittest.TestCase):
              ["integrated", "sim", "production"],
              "sentry_bringup.allowed_modes"),
             ("sentry_bringup.yaml", "modes.integrated.required_owners.mcu_writer",
-             "rm_serial_driver",
+             "autoaim",
              "sentry_bringup.modes.integrated.required_owners.mcu_writer"),
             ("sentry_bringup.yaml", "modes.integrated.underlying_modes",
              ["vision_standalone"],
-             "sentry_bringup.modes.integrated.underlying_modes.vision_standalone"),
+             "sentry_bringup.modes.integrated.underlying_modes"),
             ("sentry_bringup.yaml", "modes.integrated.fail_closed.no_device_path_profile_gate",
              "open_and_retry",
              "sentry_bringup.modes.integrated.fail_closed.no_device_path_profile_gate"),
-            ("sentry_bringup.yaml", "modes.vision_standalone.fail_closed.bridge_serial",
-             "allowed",
-             "sentry_bringup.modes.vision_standalone.fail_closed.bridge_serial"),
-            ("sentry_bringup.yaml", "modes.vision_standalone.required_owners.referee_publisher",
+            ("sentry_bringup.yaml", "modes.sim.required_owners.referee_publisher",
              "hardware_bridge",
-             "sentry_bringup.modes.vision_standalone.required_owners.referee_publisher"),
+             "sentry_bringup.modes.sim.required_owners.referee_publisher"),
             ("sentry_bringup.yaml", "entrypoint", "modes_launch.py",
              "sentry_bringup.entrypoint"),
         )

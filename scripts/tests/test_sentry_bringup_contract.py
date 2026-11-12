@@ -1,8 +1,8 @@
 """Task 9 contract test: unified top-level bringup modes and graph contracts.
 
-Asserts the three-mode top-level surface (``sentry_bringup.launch.py``)
+Asserts the two-mode top-level surface (``sentry_bringup.launch.py``)
 across the artifacts that must agree: the launch file (AST: composition
-only, exactly three modes, safe no-selection default), the frozen spec
+only, exactly two modes, safe no-selection default), the frozen spec
 (``scripts/runtime_contract_spec.py`` TOP_LEVEL_* constants), the runtime
 contract YAML (``config/contracts/sentry_bringup.yaml``), and the underlying
 ``MODE_SPECS`` ownership table (single MCU writer / referee / chassis
@@ -50,7 +50,7 @@ class SentryBringupLaunchTests(unittest.TestCase):
     def test_launch_exists_and_parses(self) -> None:
         self.assertTrue(LAUNCH.is_file())
 
-    def test_exposes_exactly_three_modes(self) -> None:
+    def test_exposes_exactly_two_modes(self) -> None:
         assignment = next(
             node
             for node in self.tree.body
@@ -60,9 +60,9 @@ class SentryBringupLaunchTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(_string_constants(assignment.value)),
-            ["integrated", "sim", "vision_standalone"],
+            ["integrated", "sim"],
         )
-        self.assertEqual(TOP_LEVEL_MODE_NAMES, ("integrated", "vision_standalone", "sim"))
+        self.assertEqual(TOP_LEVEL_MODE_NAMES, ("integrated", "sim"))
 
     def test_default_selection_is_zero_node_safe_state(self) -> None:
         # The mode argument defaults to the empty no-selection value: zero
@@ -105,8 +105,12 @@ class SentryBringupLaunchTests(unittest.TestCase):
         self.assertIn("'false' if '", self.source)  # vision_targets bench-off
         self.assertIn("'decision': 'true'", self.source)
 
-    def test_vision_standalone_requires_explicit_device(self) -> None:
-        self.assertIn("vision_standalone requires an explicit device_path", self.source)
+    def test_vision_standalone_and_vision_source_are_gone(self) -> None:
+        # The ROS vision stack was retired: AutoAim talks to hardware_bridge
+        # over shm, so the launch has no vision mode / vision_source arg.
+        self.assertNotIn("vision_standalone", self.source)
+        self.assertNotIn("vision_source", self.source)
+        self.assertNotIn("rm_serial_driver", self.source)
 
     def test_sim_rejects_physical_serial(self) -> None:
         self.assertIn("sim opens no physical serial", self.source)
@@ -163,15 +167,12 @@ class SentryBringupContractTests(unittest.TestCase):
         self.assertEqual(owners["carrot_pose_publisher"], "hero_mpc_controller")
         self.assertEqual(owners["rune_carrot_pose_publisher"], "decision_node")
 
-    def test_sim_and_standalone_never_touch_the_bridge_serial(self) -> None:
+    def test_sim_never_touches_the_bridge_serial(self) -> None:
         self.assertEqual(
             dict(TOP_LEVEL_MODE_SPECS["sim"].required_owners)["mcu_writer"], "none"
         )
         self.assertEqual(TOP_LEVEL_MODE_SPECS["sim"].serial, ("forbidden", "none"))
-        self.assertEqual(
-            dict(TOP_LEVEL_MODE_SPECS["vision_standalone"].required_owners)["mcu_writer"],
-            "rm_serial_driver",
-        )
+        self.assertNotIn("vision_standalone", TOP_LEVEL_MODE_SPECS)
 
     def test_integrated_profile_gate_is_fail_closed(self) -> None:
         fail_closed = dict(TOP_LEVEL_MODE_SPECS["integrated"].fail_closed)

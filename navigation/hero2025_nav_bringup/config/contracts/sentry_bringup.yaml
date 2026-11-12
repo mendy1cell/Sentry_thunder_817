@@ -3,13 +3,13 @@ contract_version: "1.0.0"
 contract_set: "sentry27-runtime-v1"
 entrypoint: sentry_bringup.launch.py
 
-# Task 9 unified top-level bringup: exactly three user-facing modes compose
+# Task 9 unified top-level bringup: exactly two user-facing modes compose
 # the launch_modes contract surface. The top level owns no graph nodes; all
 # node allowlists, serial policy, and ownership invariants are inherited
 # from the referenced launch_modes.yaml entries (cross-checked at
 # validation time against runtime_contract_spec.MODE_SPECS, control.yaml
 # single-writer tables, and referee.yaml source tracks).
-allowed_modes: [integrated, vision_standalone, sim]
+allowed_modes: [integrated, sim]
 
 # No mode argument selected = zero-node safe state: nothing launches, no
 # motion, no serial. Hardware never activates by default.
@@ -40,19 +40,6 @@ modes:
       no_device_path_profile_gate: validated_profile_required_before_serial
       device_path_selection: bench_loopback_pty_semantics
       default_motion: zero
-  vision_standalone:
-    composes: modes_launch.py
-    underlying_modes: [vision_standalone]
-    required_owners:
-      mcu_writer: rm_serial_driver
-      chassis_command_publisher: none
-      referee_publisher: rm_serial_driver
-      carrot_pose_publisher: none
-      rune_carrot_pose_publisher: none
-    serial: {open_policy: required, transport: explicit_device}
-    fail_closed:
-      device_path_required: explicit_no_fallback
-      bridge_serial: forbidden
   sim:
     composes: sim_launch.py
     underlying_modes: []

@@ -9,7 +9,12 @@ from launch.actions import (
     SetEnvironmentVariable,
 )
 from launch.conditions import IfCondition, UnlessCondition
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import (
+    EnvironmentVariable,
+    LaunchConfiguration,
+    PythonExpression,
+    TextSubstitution,
+)
 from launch_ros.actions import LoadComposableNodes, Node
 from launch_ros.descriptions import ComposableNode, ParameterFile
 from launch_ros.parameter_descriptions import ParameterValue
@@ -43,6 +48,18 @@ def generate_launch_description():
     use_static_layer = LaunchConfiguration("use_static_layer")
     use_composition = LaunchConfiguration("use_composition")
     container_name = LaunchConfiguration("container_name")
+    dog_map_shared = LaunchConfiguration("dog_map_shared")
+    # Task 2.2: dog_map runs inside the nav2 container (same process as the
+    # costmaps) and hands its map over in-process. Needs composition; with
+    # either switch off, dog_map is the standalone dog_map_node process and
+    # fast_layer reads rog_map/inf_occ, exactly as before.
+    dog_map_in_container = PythonExpression([
+        "'", use_composition, "'.lower() == 'true' and '",
+        dog_map_shared, "'.lower() == 'true'",
+    ])
+    fast_layer_source = PythonExpression([
+        "'shared' if ", dog_map_in_container, " else 'topic'",
+    ])
     container_name_full = (namespace, "/", container_name)
     use_respawn = LaunchConfiguration("use_respawn")
     log_level = LaunchConfiguration("log_level")
@@ -78,6 +95,8 @@ def generate_launch_description():
     param_substitutions = {
         "use_sim_time": use_sim_time,
         "autostart": autostart,
+        "global_costmap.global_costmap.ros__parameters.fast_layer.source": fast_layer_source,
+        "local_costmap.local_costmap.ros__parameters.fast_layer.source": fast_layer_source,
         "global_costmap.global_costmap.ros__parameters.static_layer.enabled": use_static_layer,
         "local_costmap.local_costmap.ros__parameters.static_layer.enabled": use_static_layer,
     }
@@ -124,14 +143,23 @@ def generate_launch_description():
 
     declare_use_composition_cmd = DeclareLaunchArgument(
         "use_composition",
-        default_value="False",
-        description="Use composed bringup if True",
+        default_value="True",
+        description="Run the nav2 servers (and dog_map when dog_map_shared) as "
+                    "composable nodes in one container; false = one process each",
     )
 
     declare_container_name_cmd = DeclareLaunchArgument(
         "container_name",
         default_value="nav2_container",
         description="the name of container that nodes will load in if use composition",
+    )
+
+    declare_dog_map_shared_cmd = DeclareLaunchArgument(
+        "dog_map_shared",
+        default_value="true",
+        description="With use_composition: load dog_map into the nav2 container and "
+                    "share its map with fast_layer in-process (no standalone "
+                    "dog_map_node). false = standalone dog_map_node + topic.",
     )
 
     declare_use_respawn_cmd = DeclareLaunchArgument(
@@ -187,6 +215,7 @@ def generate_launch_description():
     ])
 
     dog_map_node = Node(
+        condition=UnlessCondition(dog_map_in_container),
         namespace=namespace,
         package="dog_map",
         executable="dog_map_node",
@@ -200,6 +229,51 @@ def generate_launch_description():
             {"map_yaml_path": resolved_map_yaml_path},
         ],
     )
+    # Same params as the standalone node (the YAML key is the node name), plus
+    # shared_mode so rog_map/inf_occ is only published while somebody listens.
+    load_dog_map_composable = LoadComposableNodes(
+        condition=IfCondition(dog_map_in_container),
+        target_container=container_name_full,
+        composable_node_descriptions=[
+            ComposableNode(
+                namespace=namespace,
+                package="dog_map",
+                plugin="DogMapNode",
+                name="dog_map_node",
+                parameters=[
+                    configured_params,
+                    {"map_yaml_path": resolved_map_yaml_path,
+                     "shared_mode": True},
+                ],
+            ),
+        ],
+    )
+
+    # The container itself. component_container_isolated gives every loaded
+    # component its own single-thread executor, which is what a standalone
+    # process had (rclpy spin of one node), so dog_map's 50 ms update cannot
+    # stall controller_server. LD_LIBRARY_PATH: same system-BehaviorTree.CPP
+    # first rule as bt_navigator (see ROS_DISTRO_LIB); read from the launch
+    # context so the acados path appended by sim/modes launch is kept.
+    nav2_container = Node(
+        condition=IfCondition(use_composition),
+        namespace=namespace,
+        package="rclcpp_components",
+        executable="component_container_isolated",
+        name=container_name,
+        output="screen",
+        respawn=use_respawn,
+        respawn_delay=2.0,
+        parameters=[configured_params, {"autostart": autostart}],
+        arguments=["--ros-args", "--log-level", log_level],
+        additional_env={
+            "LD_LIBRARY_PATH": [
+                TextSubstitution(text=ROS_DISTRO_LIB + ":"),
+                EnvironmentVariable("LD_LIBRARY_PATH", default_value=""),
+            ]
+        },
+    )
+
     load_nodes = GroupAction(
         condition=UnlessCondition(use_composition),
         actions=[
@@ -439,6 +513,7 @@ def generate_launch_description():
     ld.add_action(declare_autostart_cmd)
     ld.add_action(declare_use_composition_cmd)
     ld.add_action(declare_container_name_cmd)
+    ld.add_action(declare_dog_map_shared_cmd)
     ld.add_action(declare_use_respawn_cmd)
     ld.add_action(declare_log_level_cmd)
     ld.add_action(declare_world_cmd)
@@ -449,6 +524,8 @@ def generate_launch_description():
     ld.add_action(dog_map_node)
     # Add the actions to launch all of the navigation nodes
     ld.add_action(load_nodes)
+    ld.add_action(nav2_container)
+    ld.add_action(load_dog_map_composable)
     ld.add_action(load_composable_nodes)
     ld.add_action(load_map_server_composable)
 

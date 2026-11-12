@@ -336,6 +336,17 @@ class MpcWrapper {
     StateVector get_next_state(int stage = 3) const;
 
     /**
+     * @brief 获取最优控制量 u_stage = [a_x, a_y, α]（世界系加速度）
+     *
+     * 控制量在第 stage 步到 stage+1 步之间保持不变。stage 默认 0，
+     * 用于"指令 = 初始速度 + u0 * 控制周期"的指令整形。
+     *
+     * @param stage 控制步索引 k ∈ [0, N-1]
+     * @return InputVector 无效时返回零向量
+     */
+    InputVector get_control(int stage = 0) const;
+
+    /**
      * @brief 获取预测时域内某一步的状态
      *
      * @param stage 预测步索引 k ∈ [0, N]

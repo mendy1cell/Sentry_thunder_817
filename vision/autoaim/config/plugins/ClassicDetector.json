@@ -1,0 +1,37 @@
+{
+    "model_path": "output/models/mlp.onnx",
+    "label_path": "output/models/label.txt",
+    "camera_info_path": "config/plugins/camera_info.yaml",
+
+    "binary_thres": 80,
+
+    "light_min_ratio": 0.1,
+    "light_max_ratio": 0.4,
+    "light_max_angle": 40.0,
+
+    "armor_min_light_ratio": 0.8,
+    "armor_min_small_center_distance": 0.8,
+    "armor_max_small_center_distance": 3.2,
+    "armor_min_large_center_distance": 3.2,
+    "armor_max_large_center_distance": 5.5,
+    "armor_max_angle": 35.0,
+
+    "classifier_threshold": 0.8,
+    "ignore_classes": ["negative"],
+    "use_pca": true,
+
+    "_note": [
+        "ClassicDetector is the config-swappable classic OpenCV front detector",
+        "(rm_vision armor_detector port, plan T10). It declares the SAME topics as",
+        "ThunderDetector (image_front -> nn_front): swap it IN PLACE of",
+        "ThunderDetector in a plugin list. NEVER put ThunderDetector and",
+        "ClassicDetector in the same list — Context network validation rejects",
+        "the duplicate image_front consumer at startup. Values ported from",
+        "rm_vision_bringup node_params.yaml /armor_detector (binary_thres=80,",
+        "light.min_ratio=0.1, armor.min_light_ratio=0.8, classifier_threshold=0.8,",
+        "ignore negative, use_pca=true) plus source-code defaults for the remaining",
+        "filter params (unchanged, do not tune here without an on-robot baseline).",
+        "detect_color is NOT a config key: it comes per frame from",
+        "ecs_data.enemy_color (0x5A detect_color = enemy color)."
+    ]
+}

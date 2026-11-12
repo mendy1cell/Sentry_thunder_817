@@ -145,8 +145,10 @@ class ModesLaunchContractTests(unittest.TestCase):
     def test_serial_policy_per_mode(self) -> None:
         # hardware_bridge only in bench_loopback/hardware_smoke
         self.assertIn("['bench_loopback', 'hardware_smoke']", self.source)
-        # bench requires explicit device_path, no fallback
-        self.assertIn("no fallback", self.source)
+        # bench requires an explicit PTY device_path; the retired ROS vision
+        # stack (rm_serial_driver) must not come back as a second serial owner
+        self.assertIn("explicit PTY slave device_path", self.source)
+        self.assertNotIn("rm_serial_driver", self.source)
 
     def test_profile_driven_nodes(self) -> None:
         self.assertIn("profile_path", self.source)

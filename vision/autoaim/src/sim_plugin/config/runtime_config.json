@@ -1,0 +1,37 @@
+{
+    "loading_plugin_list": "sim",
+    "_note": [
+        "Simulation profile (rm_aim_sim). Staged by src/sim_plugin/scripts/stage_sim.sh as <stage>/config/runtime_config.json;",
+        "never copied over the real config/runtime_config.json.",
+        "Replaces: ReceiveDecoder -> SimGimbalRx, CameraManager -> SimCameraSource, SendEncoder (+ MCU) -> SimCommandTx.",
+        "Front chain only (no rear camera, no DecisionBridge, no rune).",
+        "Keep this file ASCII-only: OpenCV FileStorage rejects \\uXXXX escapes."
+    ],
+    "sim": [
+        {
+            "name": "SimGimbalRx",
+            "library": "libsim_plugin_lib.so"
+        },
+        {
+            "name": "SimCameraSource",
+            "library": "libsim_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "SimCameraSource"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SimCommandTx",
+            "library": "libsim_plugin_lib.so"
+        }
+    ]
+}

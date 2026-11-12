@@ -1,0 +1,7 @@
+{
+    "dialect": "sentry",
+    "modules": {
+        "referee": { "enable": 1 },
+        "estimator_record": { "enable": 0 }
+    }
+}

@@ -1,0 +1,31 @@
+# Front camera intrinsics.
+# Source: rm_vision_ws/src/rm_vision_bringup/config/camera_info.yaml
+# (active "#8mm" block, migrated 2026-08 for RP-26AutoAim-Frame).
+# Consumed by front-chain plugins (ThunderDetector / ClassicDetector / TrackerManager)
+# via config/plugins/<REGISTER name>.json parameter files.
+image_width: 1440
+image_height: 1080
+camera_name: narrow_stereo
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [2430.28575,    0.     ,  749.5614 ,
+            0.     , 2431.0286 ,  554.57439,
+            0.     ,    0.     ,    1.     ]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.071367, 0.133634, -0.000746, 0.000536, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0.,
+         0., 1., 0.,
+         0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [2415.6604 ,    0.     ,  749.64211,    0.     ,
+            0.     , 2420.96924,  553.87375,    0.     ,
+            0.     ,    0.     ,    1.     ,    0.     ]

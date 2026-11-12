@@ -43,12 +43,14 @@ add_library(${PROJECT_NAME}_transport
   src/posix_transport.cpp
   src/posix_device_filesystem.cpp
   src/stream_parser.cpp
-  src/bridge_core.cpp)
+  src/bridge_core.cpp
+  src/shm_region.cpp
+  src/shm_vision_link.cpp)
 target_include_directories(${PROJECT_NAME}_transport
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-target_link_libraries(${PROJECT_NAME}_transport PUBLIC ${PROJECT_NAME} yaml-cpp)
+target_link_libraries(${PROJECT_NAME}_transport PUBLIC ${PROJECT_NAME} yaml-cpp rt)
 target_compile_options(${PROJECT_NAME}_transport PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_library(${PROJECT_NAME}_node src/hardware_bridge_node.cpp)
@@ -74,6 +76,7 @@ install(TARGETS ${PROJECT_NAME} ${PROJECT_NAME}_transport
   RUNTIME DESTINATION bin)
 install(TARGETS hardware_bridge RUNTIME DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY config test/fixtures DESTINATION share/${PROJECT_NAME})
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 
@@ -147,6 +150,17 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_hardware_bridge_pty diagnostic_msgs geometry_msgs rclcpp)
   target_compile_options(test_hardware_bridge_pty PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_definitions(test_hardware_bridge_pty PRIVATE
+    SENTRY_TEST_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/mcu_golden_frames.bin")
+
+  ament_add_gtest(test_shm_protocol test/test_shm_protocol.cpp)
+  target_link_libraries(test_shm_protocol ${PROJECT_NAME}_transport rt pthread)
+  target_compile_options(test_shm_protocol PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+  ament_add_gtest(test_hardware_bridge_shm_pty test/test_hardware_bridge_shm_pty.cpp)
+  target_link_libraries(test_hardware_bridge_shm_pty ${PROJECT_NAME}_node util rt)
+  ament_target_dependencies(test_hardware_bridge_shm_pty rclcpp)
+  target_compile_options(test_hardware_bridge_shm_pty PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  target_compile_definitions(test_hardware_bridge_shm_pty PRIVATE
     SENTRY_TEST_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/mcu_golden_frames.bin")
 
   find_package(auto_aim_interfaces REQUIRED)

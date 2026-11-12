@@ -149,6 +149,28 @@ void HeroMpcController::configure(
             std::clamp(lookahead_stage_, 0, MpcWrapper::get_horizon_steps());
     }
 
+    // 延迟补偿与指令整形（见 command_shaping.hpp）
+    declare_parameter_if_not_declared(node, plugin_name_ + ".delay_time",
+                                      rclcpp::ParameterValue(0.02));
+    node->get_parameter(plugin_name_ + ".delay_time", delay_time_);
+    if (!std::isfinite(delay_time_) || delay_time_ < 0.0) {
+        RCLCPP_WARN(logger_, "[%s] delay_time=%.3f 非法，已置 0",
+                    plugin_name_.c_str(), delay_time_);
+        delay_time_ = 0.0;
+    }
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".command_from_control_input",
+        rclcpp::ParameterValue(true));
+    node->get_parameter(plugin_name_ + ".command_from_control_input",
+                        command_from_control_input_);
+    // 名义控制周期取 controller_server 的 controller_frequency（没有则 50 Hz）
+    if (node->has_parameter("controller_frequency")) {
+        const double hz = node->get_parameter("controller_frequency").as_double();
+        if (std::isfinite(hz) && hz > 0.0) {
+            nominal_control_period_ = clampControlPeriod(1.0 / hz);
+        }
+    }
+
     // 实测速度与上一周期指令偏差超过该值才放弃"以上一指令为初始速度"
     // （见 initial_velocity.hpp）。调小会让底盘跟不上指令时更早回到实测。
     declare_parameter_if_not_declared(
@@ -387,18 +409,32 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
             plugin_name_.c_str(), vx_world, vy_world, last_command_world_.vx,
             last_command_world_.vy);
     }
+    // 实际控制周期：与上一次成功输出的间隔（限幅到 [0.01, 0.05] s），没有
+    // 历史时用名义周期。指令整形用它把加速度换算成速度增量。
+    const double control_period = clampControlPeriod(
+        has_last_command_ ? (now_time - last_command_time_).seconds()
+                          : nominal_control_period_,
+        nominal_control_period_);
     // 本周期若求解失败/提前返回，不保留旧指令作为下一周期初始速度。
     has_last_command_ = false;
-    mpc_wrapper_->set_state(x, y, yaw, initial.velocity.vx,
+    // 延迟补偿：底盘比指令滞后 delay_time，把位置按初始速度（=上一周期指令）
+    // 外推；delay_time = 0 时 x, y 不变。
+    double x_init = x;
+    double y_init = y;
+    extrapolatePosition(x_init, y_init, initial.velocity, delay_time_);
+    mpc_wrapper_->set_state(x_init, y_init, yaw, initial.velocity.vx,
                             initial.velocity.vy, initial.velocity.omega);
 
     // 步骤 4: 计算轨迹相对时间并采样参考轨迹
-    const double t_current = (clock_->now() - traj->start_time).seconds();
+    // 参考采样时间同样后移 delay_time（delay_time = 0 时与旧行为逐位一致）
+    const double t_current =
+        (clock_->now() - traj->start_time).seconds() + delay_time_;
 
     // 采样参考轨迹并设置到 MPC
     const int N = MpcWrapper::get_horizon_steps();
     const double dt = MpcWrapper::get_timestep();
 
+    double psi_prev = yaw;  // 航向参考展开的起点（仅 enable_yaw_tracking 用）
     for (int k = 0; k <= N; ++k) {
         double t_k = t_current + k * dt;
         TrajectoryState ref_state = sampleTrajectory(*traj, t_k);
@@ -414,6 +450,9 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
             } else {
                 psi_ref = yaw;  // 速度太小时保持当前航向
             }
+            // 相对当前 yaw 做 ±π 展开，序列连续，避免跨 ±π 时转一整圈
+            psi_ref = unwrapNear(psi_prev, psi_ref);
+            psi_prev = psi_ref;
         } else {
             psi_ref = reference_yaw_;
         }
@@ -454,11 +493,26 @@ geometry_msgs::msg::TwistStamped HeroMpcController::computeVelocityCommands(
     // 获取第 lookahead_stage_ 级 MPC 预测状态（≈ 0.05*(N-1)s 前瞻）
     // 从中提取速度分量 [v_x, v_y, ω] 作为速度指令
     // 这比直接积分控制量更稳健
-    StateVector x_next = mpc_wrapper_->get_next_state(lookahead_stage_);
-
-    double vx_cmd_world = x_next(kVelX);
-    double vy_cmd_world = x_next(kVelY);
-    double omega_cmd = x_next(kOmega);
+    double vx_cmd_world;
+    double vy_cmd_world;
+    double omega_cmd;
+    if (command_from_control_input_) {
+        // 指令整形：指令 = 初始速度 + 第 0 步加速度 * 实际控制周期，每周期
+        // 变化不超过 a_max * control_period（旧做法取 0.05 s 步长的预测状态，
+        // 相当于 2.5 倍加速度上限）。
+        const InputVector u0 = mpc_wrapper_->get_control(0);
+        const PlanarVelocity cmd = commandFromControlInput(
+            initial.velocity, u0(kAccX), u0(kAccY), u0(kAlpha),
+            control_period);
+        vx_cmd_world = cmd.vx;
+        vy_cmd_world = cmd.vy;
+        omega_cmd = cmd.omega;
+    } else {
+        StateVector x_next = mpc_wrapper_->get_next_state(lookahead_stage_);
+        vx_cmd_world = x_next(kVelX);
+        vy_cmd_world = x_next(kVelY);
+        omega_cmd = x_next(kOmega);
+    }
 
     // 关键坐标系转换: 将世界坐标系速度转换为机器人坐标系速度
     // Nav2 的 cmd_vel 需要机器人坐标系下的速度

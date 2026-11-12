@@ -59,7 +59,6 @@ ALLOWED_MODES = (
     'replay',
     'bench_loopback',
     'hardware_smoke',
-    'vision_standalone',
     'disabled',
 )
 ALLOWED_RELOCALIZATION = ('none', 'small_gicp')
@@ -149,14 +148,6 @@ def validate_mode(context, *args, **kwargs):
             "uplink the decision layer has no canonical referee track and "
             "must not run"
         )
-    if mode == 'vision_standalone':
-        device = LaunchConfiguration('device_path').perform(context)
-        if not device:
-            raise RuntimeError(
-                "vision_standalone requires an explicit device_path: "
-                "rm_serial_driver opens the MCU serial directly and has no "
-                "fallback device"
-            )
     return []
 
 
@@ -321,6 +312,10 @@ def generate_launch_description():
             'angular_limit': 1.0,
             # Opt-in compensation for the MCU firmware conventions (identity by
             # default): see sentry_hardware_bridge/chassis_calibration.hpp.
+            # autoaim_shm: republish the AutoAim shared-memory selected target
+            # on /tracker/target for target_adapter (no ROS tracker is started
+            # by this bringup; vision/autoaim is a separate process).
+            'shm_publish_selected_target_topic': '/tracker/target',
             'chassis_linear_gain': ParameterValue(
                 LaunchConfiguration('chassis_linear_gain'), value_type=float),
             'chassis_axis_rotation_deg': ParameterValue(
@@ -329,35 +324,6 @@ def generate_launch_description():
         }],
         condition=IfCondition(
             PythonExpression(["'", mode, "' in ['bench_loopback', 'hardware_smoke']"])
-        ),
-    )
-
-    # vision_standalone sole MCU writer: physical serial is opt-in here and
-    # only here (rm_serial_driver defaults use_physical_serial:=false).
-    # Command naming (task 5 B1): rm_serial_driver's legacy 526 subscriptions
-    # (/cmd_vel_chassis, /cmd_spin) are remapped onto the canonical command
-    # chain (/control/chassis_cmd_vel, /control/spin_cmd) so no ghost legacy
-    # subscriber remains; /robot_control already matches the canonical name.
-    rm_serial_driver = Node(
-        package='rm_serial_driver',
-        executable='rm_serial_driver_node',
-        name='rm_serial_driver',
-        output='screen',
-        parameters=[{
-            'use_sim_time': use_sim_time,
-            'use_physical_serial': True,
-            'device_name': device_path,
-            'baud_rate': 115200,
-            'flow_control': 'none',
-            'parity': 'none',
-            'stop_bits': '1',
-        }],
-        remappings=[
-            ('/cmd_vel_chassis', '/control/chassis_cmd_vel'),
-            ('/cmd_spin', '/control/spin_cmd'),
-        ],
-        condition=IfCondition(
-            PythonExpression(["'", mode, "' == 'vision_standalone'"])
         ),
     )
 
@@ -431,6 +397,8 @@ def generate_launch_description():
         launch_arguments={
             'namespace': namespace,
             'use_map_server': LaunchConfiguration('use_map_server'),
+            'use_composition': LaunchConfiguration('use_composition'),
+            'dog_map_shared': LaunchConfiguration('dog_map_shared'),
             'use_static_layer': LaunchConfiguration('use_static_layer'),
             'params_file': os.path.join(
                 bringup_pkg, 'config', 'nav2_params.yaml'),
@@ -516,8 +484,7 @@ def generate_launch_description():
                 bringup_pkg, 'config', 'robot_profiles', 'sentry27.yaml')),
         DeclareLaunchArgument(
             'device_path', default_value='',
-            description='bench_loopback PTY slave path or vision_standalone '
-                        'MCU serial device (explicit, no fallback)'),
+            description='bench_loopback PTY slave path'),
         DeclareLaunchArgument(
             'chassis_linear_gain', default_value='1.0',
             description='hardware_bridge only: multiply the chassis linear '
@@ -610,6 +577,15 @@ def generate_launch_description():
                         'dog_map use live obstacles only (pair with '
                         'use_map_server:=false)'),
         DeclareLaunchArgument(
+            'use_composition', default_value='true',
+            description='nav2 only: servers as composable nodes in one '
+                        'container (false = one process per server)'),
+        DeclareLaunchArgument(
+            'dog_map_shared', default_value='true',
+            description='nav2 only, needs use_composition: dog_map runs in '
+                        'the nav2 container and shares its map in-process '
+                        '(false = standalone dog_map_node + rog_map/inf_occ)'),
+        DeclareLaunchArgument(
             'use_map_server', default_value='true',
             description='nav2 only: launch map_server for the static layer'),
         OpaqueFunction(function=validate_mode),
@@ -623,8 +599,10 @@ def generate_launch_description():
         robot_state_publisher,
         vision_targets_include,
         decision_include,
-        navigation_include,
+        # acados first: the nav2 container/servers read LD_LIBRARY_PATH when
+        # their process starts, so the append must precede the include.
         acados_lib_env,
+        navigation_include,
         replay_source,
         test_command_source,
         bench_reference_source,
@@ -632,7 +610,6 @@ def generate_launch_description():
         smoke_bench_reference_source,
         fake_vel_transform,
         hardware_bridge,
-        rm_serial_driver,
         livox_lidar_driver,
         disabled_log,
     ])

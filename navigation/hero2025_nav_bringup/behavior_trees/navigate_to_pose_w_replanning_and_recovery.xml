@@ -4,7 +4,7 @@
     <RecoveryNode number_of_retries="150" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <!-- Global path and MINCO refresh are decoupled. The global path
-             ({global_path}) is only recomputed when it expires (2 s), the
+             ({global_path}) is only recomputed when the
              goal changes, or it becomes blocked (IsPathValid); replanning it
              every tick let Smac flip sides around obstacles and made the
              local path swing. MINCO keeps 5 Hz on the not-yet-travelled part
@@ -15,22 +15,52 @@
         <RateController hz="5.0">
           <RecoveryNode number_of_retries="1" name="ComputePathToPose">
             <Sequence>
+              <!-- Snap a goal that sits in an inflated/lethal cell to the nearest
+                   acceptable cell ONCE per goal (cached), so the end point of the
+                   global path stops drifting with Smac's tolerance. Set
+                   enabled="false" to pass {goal} through unchanged (old behaviour).
+                   GlobalUpdatedGoal below still watches the original {goal}. -->
+              <SnapGoalOnce goal="{goal}" output_goal="{snapped_goal}" enabled="true"
+                            search_radius="0.5" max_cost="128"
+                            costmap_service="global_costmap/get_costmap"/>
               <Fallback name="KeepOrReplanGlobalPath">
                 <ReactiveSequence>
-                  <Inverter>
-                    <PathExpiringTimer seconds="2.0" path="{global_path}"/>
-                  </Inverter>
+                  <!-- The old periodic global replan (PathExpiringTimer seconds="2.0")
+                       is gone. To restore the old behaviour: put
+                         <Inverter><PathExpiringTimer seconds="2.0" path="{global_path}"/></Inverter>
+                       back as the first child of this ReactiveSequence AND set
+                       enabled="false" on IsTrajectoryStillGood below. -->
                   <Inverter>
                     <GlobalUpdatedGoal/>
                   </Inverter>
-                  <IsPathValid path="{global_path}"/>
+                  <!-- Debounced: only invalid poses within 3 m ahead of the robot
+                       count, and only after 3 consecutive blocked ticks (5 Hz).
+                       consecutive_failures="1" restores the old behaviour (replan on
+                       the first invalid tick); also set check_ahead_distance="1000"
+                       to restore the stock whole-path check. -->
+                  <IsPathValidDebounced path="{global_path}" consecutive_failures="3"
+                                        check_ahead_distance="3.0"/>
                 </ReactiveSequence>
-                <ComputePathToPose goal="{goal}" path="{global_path}" planner_id="GridBased"/>
+                <ComputePathToPose goal="{snapped_goal}" path="{global_path}" planner_id="GridBased"/>
               </Fallback>
-              <TruncatePathLocal input_path="{global_path}" output_path="{remaining_path}"
-                                 distance_forward="8.0" distance_backward="0.0"
-                                 max_robot_pose_search_dist="3.0" robot_frame="base_link"/>
-              <SmoothPath unsmoothed_path="{remaining_path}" smoothed_path="{path}" smoother_id="minco_smoother"/>
+              <!-- Re-solve MINCO only when needed: no trajectory yet, global path
+                   changed, trajectory older than max_age (~1 Hz in steady driving),
+                   <min_remaining s left (unless it ends at the path end), or the
+                   next check_horizon s touch a local-costmap cell >= lethal_cost.
+                   RateController (5 Hz) only sets how often this is checked.
+                   enabled="false" => always FAILURE => re-solve every tick (old
+                   behaviour; also restore PathExpiringTimer above). -->
+              <Fallback name="KeepOrResmooth">
+                <IsTrajectoryStillGood global_path="{global_path}" check_horizon="4.0"
+                                       max_age="1.0" min_remaining="3.0" lethal_cost="253"
+                                       enabled="true"/>
+                <Sequence>
+                  <TruncatePathLocal input_path="{global_path}" output_path="{remaining_path}"
+                                     distance_forward="8.0" distance_backward="0.0"
+                                     max_robot_pose_search_dist="3.0" robot_frame="base_link"/>
+                  <SmoothPath unsmoothed_path="{remaining_path}" smoothed_path="{path}" smoother_id="minco_smoother"/>
+                </Sequence>
+              </Fallback>
             </Sequence>
             <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
           </RecoveryNode>

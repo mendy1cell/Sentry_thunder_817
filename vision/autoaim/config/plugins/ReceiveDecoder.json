@@ -1,0 +1,5 @@
+{
+    "device": "/dev/ttyACM0",
+    "baud": 115200,
+    "timestamp_offset": 0.006
+}

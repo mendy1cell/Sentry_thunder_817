@@ -1,0 +1,59 @@
+{
+    "target_frame": "odom",
+    "rune_engine": "legacy",
+    "camera_info_path": "config/plugins/camera_info.yaml",
+    "estimator_record": {
+        "path": "logs/estimator",
+        "max_total_gib": 50,
+        "segment_gib": 1,
+        "min_free_gib": 5,
+        "queue_size": 4096
+    },
+    "gimbal_to_camera_optical": {
+        "xyz": [0.15, 0.0, -0.01],
+        "rpy": [-1.5707963267948966, 0.0, -1.5707963267948966]
+    },
+    "max_armor_distance": 10.0,
+    "max_armor_pitch": 0.6,
+    "filter_type": "ukf",
+    "ukf_alpha": 0.001,
+    "ukf_beta": 2.0,
+    "ukf_kappa": 0.0,
+    "ekf": {
+        "sigma2_q_xyz": 0.12,
+        "sigma2_q_yaw": 4.0,
+        "sigma2_q_r": 0.9,
+        "r_xyz_factor": 0.002,
+        "r_yaw": 0.04,
+        "r_xy_delta_scale": 0.45,
+        "r_z_delta_scale": 0.8,
+        "r_yaw_delta_scale": 0.15
+    },
+    "tracker": {
+        "max_match_distance": 0.75,
+        "max_match_yaw_diff": 1.0,
+        "dz_lpf_alpha": 0.2,
+        "dz_max_step": 0.012,
+        "tracking_thres": 5,
+        "lost_time_thres": 1.0,
+        "lost_time_thres_outpost": 0.5,
+        "lost_time_thres_balance": 0.4,
+        "max_prediction_duration": 0.3,
+        "max_dt": 1.0,
+        "nis_window_size": 50,
+        "nis_threshold": 9.49,
+        "nis_failure_rate_threshold": 0.4,
+        "nis_cooldown_after_jump": 5
+    },
+    "rune": {
+        "compensator_type": "resistance",
+        "gravity": 9.8,
+        "bullet_speed": 28.0,
+        "resistance": 0.01,
+        "angle_offset_thres": 0.78,
+        "lost_time_thres": 0.5,
+        "auto_type_determined": true,
+        "ekf_q": [0.0004, 0.0001, 0.0001, 0.0001],
+        "ekf_r": [0.04, 0.01, 0.01, 0.01]
+    }
+}

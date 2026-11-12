@@ -1,6 +1,6 @@
 """Unified Sentry27 top-level bringup (plan phase G1, task 9).
 
-Exactly three user-facing modes compose the contract-driven six-mode
+Exactly two user-facing modes compose the contract-driven five-mode
 surface in ``modes_launch.py`` (plus the standalone sim entry); this file
 owns no nodes, so every serial-ownership and fail-closed invariant is
 inherited from the per-mode contracts in
@@ -18,9 +18,6 @@ inherited from the per-mode contracts in
                         (fail-closed; see docs/deployment/sentry27-bringup.md).
                       Sole MCU writer: hardware_bridge. Sole chassis publisher:
                       fake_vel_transform. Sole referee publisher: hardware_bridge.
-    vision_standalone legacy auto-aim only: modes_launch mode:=vision_standalone
-                      with rm_serial_driver as the sole MCU writer (explicit
-                      device_path, no fallback). hardware_bridge never runs.
     sim               Gazebo Sim 8 arena via sim_launch.py (world/backend/
                       headless pass-through). No physical serial of any kind.
 
@@ -43,7 +40,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 
-TOP_LEVEL_MODES = ('integrated', 'vision_standalone', 'sim')
+TOP_LEVEL_MODES = ('integrated', 'sim')
 
 
 def validate_selection(context, *args, **kwargs):
@@ -57,12 +54,6 @@ def validate_selection(context, *args, **kwargs):
             "zero-node safe default)"
         )
     device = LaunchConfiguration('device_path').perform(context)
-    if mode == 'vision_standalone' and not device:
-        raise RuntimeError(
-            "vision_standalone requires an explicit device_path: "
-            "rm_serial_driver opens the MCU serial directly and has no "
-            "fallback device"
-        )
     if mode == 'sim' and device:
         raise RuntimeError(
             "sim opens no physical serial: unset device_path (the gz arena "
@@ -119,25 +110,12 @@ def generate_launch_description():
             'yaml_file': LaunchConfiguration('yaml_file'),
             'nav2': LaunchConfiguration('nav2'),
             'lidar_driver': LaunchConfiguration('lidar_driver'),
+            'use_composition': LaunchConfiguration('use_composition'),
+            'dog_map_shared': LaunchConfiguration('dog_map_shared'),
             'use_sim_time': use_sim_time,
         }.items(),
         condition=IfCondition(
             PythonExpression(["'", mode, "' == 'integrated'"])
-        ),
-    )
-
-    vision_standalone_include = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(bringup_pkg, 'launch', 'modes_launch.py')
-        ),
-        launch_arguments={
-            'mode': 'vision_standalone',
-            'namespace': namespace,
-            'device_path': device_path,
-            'use_sim_time': use_sim_time,
-        }.items(),
-        condition=IfCondition(
-            PythonExpression(["'", mode, "' == 'vision_standalone'"])
         ),
     )
 
@@ -152,13 +130,15 @@ def generate_launch_description():
             'namespace': namespace,
             'backend': backend,
             'headless': LaunchConfiguration('headless'),
+            'use_composition': LaunchConfiguration('use_composition'),
+            'dog_map_shared': LaunchConfiguration('dog_map_shared'),
         }.items(),
         condition=IfCondition(PythonExpression(["'", mode, "' == 'sim'"])),
     )
 
     default_log = LogInfo(
         msg='sentry_bringup: no mode selected: zero nodes, no motion, no '
-            'serial (pass mode:=integrated | vision_standalone | sim)',
+            'serial (pass mode:=integrated | sim)',
         condition=IfCondition(PythonExpression(["'", mode, "' == ''"])),
     )
 
@@ -168,7 +148,7 @@ def generate_launch_description():
             description='Top-level namespace for navigation nodes'),
         DeclareLaunchArgument(
             'mode', default_value='',
-            description='integrated | vision_standalone | sim; empty default '
+            description='integrated | sim; empty default '
                         'is the zero-node safe state'),
         DeclareLaunchArgument(
             'backend', default_value='small_point_lio',
@@ -176,8 +156,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'device_path', default_value='',
             description='integrated: PTY slave selects bench_loopback '
-                        'semantics; vision_standalone: MCU serial device '
-                        '(required); sim: forbidden'),
+                        'semantics; sim: forbidden'),
         DeclareLaunchArgument(
             'profile_path',
             default_value=os.path.join(
@@ -220,6 +199,15 @@ def generate_launch_description():
             description='integrated only: launch the livox lidar driver with '
                         '/sensors remaps; default false keeps it fail-closed'),
         DeclareLaunchArgument(
+            'use_composition', default_value='true',
+            description='nav2 only: servers as composable nodes in one '
+                        'container (false = one process per server)'),
+        DeclareLaunchArgument(
+            'dog_map_shared', default_value='true',
+            description='nav2 only, needs use_composition: dog_map runs in '
+                        'the nav2 container and shares its map in-process '
+                        '(false = standalone dog_map_node + rog_map/inf_occ)'),
+        DeclareLaunchArgument(
             'world', default_value='rmuc_2026',
             description='sim arena world'),
         DeclareLaunchArgument(
@@ -227,7 +215,6 @@ def generate_launch_description():
             description='sim: run only the gz server (no GUI)'),
         OpaqueFunction(function=validate_selection),
         integrated_include,
-        vision_standalone_include,
         sim_include,
         default_log,
     ])

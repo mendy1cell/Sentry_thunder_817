@@ -331,6 +331,8 @@ def generate_launch_description():
             'static_map_yaml': static_map_yaml,
             'use_static_layer': world_has_static_map,
             'use_map_server': world_has_static_map,
+            'use_composition': LaunchConfiguration('use_composition'),
+            'dog_map_shared': LaunchConfiguration('dog_map_shared'),
         }.items(),
         condition=IfCondition(navigation_condition),
     )
@@ -349,6 +351,15 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'use_composition', default_value='true',
+            description='nav2 only: servers as composable nodes in one '
+                        'container (false = one process per server)'),
+        DeclareLaunchArgument(
+            'dog_map_shared', default_value='true',
+            description='nav2 only, needs use_composition: dog_map runs in '
+                        'the nav2 container and shares its map in-process '
+                        '(false = standalone dog_map_node + rog_map/inf_occ)'),
         DeclareLaunchArgument(
             'namespace', default_value='',
             description='Top-level namespace for the Nav2 stack'),

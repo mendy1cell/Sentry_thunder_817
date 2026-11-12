@@ -10,6 +10,95 @@
   - 方向：在 `publishTransform` 里发布前先检查本周期的 `odom->base` 是否是重启特征，或者让输出在同一次轮询里先判断再发布。需要改的是节点的发布路径，不是状态机。
   - 触发条件：导航侧或可视化报告被这个瞬移误导时再做。
 
+## 2026-11-12 离线回放 nav_185258 + 修 SnapGoalOnce 收不到全局 costmap
+
+- 回放（`~/bag_analysis/replay/`，开环：只回放 TF/里程计/雷达，用 `cloud_relay.py` 把原始点云转成 `/localization/cloud_registered`）：新栈全部组件加载、无崩溃。对比旧数据同一时段：MINCO 重解 4.09 → 1.3–1.4 Hz；MPC 输出加速度 p99 6.8 → 3.5 m/s²，单周期 >5 m/s² 52 → 1–2 次；局部 costmap 零障碍帧 7% → 0%；近 2 s 参考超速 39% → 24–29%。受开环影响（车不跟新指令）：参考点与车偏差、0.4 m 重置次数、v=0 起步、轨迹长度跳变都被放大，不能据此调参。转换节点的点云比真实 LIO 密（dog_map 障碍点约 7 倍），重规划次数和 CPU 偏悲观。
+- 发现：`SnapGoalOnce` 订阅的 `global_costmap/costmap_raw` 只在启动时发一次完整图（尺寸固定、不发全图），节点建得晚就收不到，吸附从未生效（目标原样传递，行为同旧版）。修复：每个新目标调用一次 `global_costmap/get_costmap` 服务（`nav2_msgs/srv/GetCostmap`，超时 0.5 s，失败则原样传递并下次重试）；新增纯函数 `costmapMsgToGrid` 及测试。`pb_nav2_plugins` 测试 143 个 0 失败。未在运行中的 costmap 上验证。
+
+## 2026-11-12 视觉：AutoAim 并入本仓库 `vision/autoaim`，删除旧 ROS 视觉
+
+用户决定：直接拷贝（不带 AutoAim 的 git 历史），旧视觉全删，只留接口包。原仓库 `/home/ben/VSG/AutoAim_Thunder_826` 未动，可作回退和查历史；合并前的状态另存于 `~/nav_plan_patches/snapshot_post_refactor_2026-11-12/`。
+
+### 改动
+- **新增 `vision/autoaim`**（603 个文件，约 67 MB）：AutoAim 当前代码（含共享内存插件），`COLCON_IGNORE`，用自己的 cmake 编译：`cmake -S vision/autoaim -B vision/autoaim/build -DCMAKE_BUILD_TYPE=Release && cmake --build vision/autoaim/build -j8`，运行 `vision/autoaim/scripts/run_once.sh`（必须在 `vision/autoaim` 下运行，配置按工作目录加载）。启动顺序：先 hardware_bridge（或 `bridge_only.launch.py`），再 AutoAim。
+- 共享内存协议头改为单一来源：AutoAim 直接引用 `common/sentry_hardware_bridge/include/sentry_hardware_bridge/shm_protocol.hpp`，删掉拷贝和 sha256 校验；测试仍固定版本号与结构体大小。
+- 未复制：`ros_bridge/`（已被共享内存取代）、`.omo/`、`deploy/` 压缩包、`build/`、`output/`。删除了依赖 `ros_bridge` 的 `tests/bridge_protocol_test.cpp`。
+- **接口包挪到 `common/`**：`auto_aim_interfaces`、`rm_decision_interfaces`（`git mv`）。
+- **删除旧视觉**（`git rm`）：armor_detector、armor_detector_openvino、armor_tracker、rune_detector、rune_solver、rm_serial_driver、rm_vision_bringup、hik_camera、rm_gimbal_description，并删除它们的 build/install 产物。
+- 启动：去掉 `vision_standalone` 模式、`rm_serial_driver` 节点和 `vision_source` 参数；顶层模式只剩 `integrated`、`sim`；hardware_bridge 固定 `shm_publish_selected_target_topic: /tracker/target`。
+- 契约（`control.yaml`、`launch_modes.yaml`、`referee.yaml`、`sentry_bringup.yaml`）、`package_matrix.yaml`、`scripts/runtime_contract_*.py`、`validate_package_matrix.py`、`smoke_sentry_bringup.py` 和相关测试同步；`test_mcu_ownership_contract.py` 改写为"hardware_bridge 唯一占用串口，AutoAim 经共享内存"。文档：`STARTUP.md` 新增 AutoAim 编译/启动一节，`readme.md` 等同步。
+- 话题：决策和导航订阅的话题都还有提供方（`/tracker/target` 由 bridge 从共享内存发布，其余来自 bridge）。`/detector/*`、`/tracker/info`、`/latency` 等不再有人发布，也没人订阅；`/rune_solver/cmd_gimbal` 是 bridge 的输入，现在没人喂（打符走共享内存 kind=2）。
+
+### 注意
+- AutoAim 编译需要三份本地依赖，保持不纳入 git（新克隆的仓库里没有，需要另行拷贝或联网下载）：`third_party/sophus-install`、`third_party/rosbag_io/3rdparty_downloads`（42 MB）、`src/core/utility/foxglove/lib/`（76 MB）。`STARTUP.md` 有说明。
+- 海康 SDK 的 `.so` 按 AutoAim 原有规则纳入 git（`.gitignore` 有例外规则）；`models/rm2022_ft.onnx` 仍不纳入 git。
+- `git mv`/`git rm` 的改动已暂存，其他改动未暂存；均未提交。
+- 残留未清理：AutoAim 的 `scripts/bridge_e2e.sh` 和 `install_autostart.sh` 中的 `rm-bridge.service` 仍引用已退役的 `ros_bridge`（后者在 `ros_bridge/install` 不存在时会跳过）。
+
+### 验证
+- `colcon list` 27 个包、无重名，`vision/autoaim` 不在其中；整个工作空间 Release 全量编译 27/27 通过。
+- `target_adapter` 20/20；`sentry_hardware_bridge` 67 个中首次 1 个失败（`WatchdogZerosThenResumesAndInvalidCommandStillLatches`，机器满载时的时序抖动，重跑 3 次均通过）；`bt` 的失败全是既有的 ament 代码风格检查。
+- `pytest scripts/tests`：521 通过，4 失败（与上一条相同的 4 个既有失败）；契约相关子集 276 个全部通过（审核方复跑）。
+- AutoAim 在新位置：ctest 21 个中 20 通过，只有既有的 `camera_config_test` 失败；`./output/app` 能加载配置和 `shm_sentry` 插件，没有 bridge 时按设计每秒重试连接共享内存。
+
+## 2026-11-12 导航/视觉改造：一次性实现阶段 1–4（计划见 `docs/deployment/nav-vision-refactor-plan.md`）
+
+用户要求一次性实现、效果不好就整体回退。**回退点**：`~/nav_plan_patches/rollback_2026-11-12/`（Sentry HEAD 959e83b + `sentry_uncommitted.patch`，git ref `refs/backup/pre-refactor-2026-11-12`；AutoAim HEAD 46a7b4b，回退 = `git checkout -- .` 加 `git clean -fd -e models/rm2022_ft.onnx`（先用 `-n` 预览，onnx 模型必须保留）。Sentry 回退 = `git checkout -- .` + 删除新增文件（`git clean -fd -n` 预览）后 `git apply ~/nav_plan_patches/rollback_2026-11-12/sentry_uncommitted.patch`）。
+
+### 任务 1.1 重规划去抖（`pb_nav2_plugins`，BT XML）
+- 新 BT 条件 `IsPathValidDebounced`：只把机器人前方 3 m 内的无效路径点算作被挡，连续 3 次（5 Hz）才触发全局重规划；路径一换计数清零；服务超时/TF 失败按"有效"处理且不计数。
+- 起因：nav_185258 中 80% 的全局重规划由障碍边缘格子闪烁触发，车静止时也有 0.46 次/秒。
+- 关闭：`consecutive_failures="1"` 且 `check_ahead_distance="1000"`。
+
+### 任务 1.2 目标吸附一次（`pb_nav2_plugins`，BT XML）
+- 新 BT 动作 `SnapGoalOnce`：目标格代价 ≥128（未知 255 视为可走）时，每个目标只算一次，挪到 0.5 m 内最近的可走格并缓存；`ComputePathToPose` 改用 `{snapped_goal}`，`GlobalUpdatedGoal` 仍看原始 `{goal}`。
+- 起因：目标在膨胀区，Smac tolerance 0.5 让终点每次漂动最多 0.45 m，出现 5 次绕远路。关闭：`enabled="false"`。
+
+### 任务 1.3 限幅统一（`pb_minco_smoother`、YAML、契约测试）
+- 实车：MPC `max_acceleration` 与 MINCO `max_acc` 3.0 → 2.0（= 平滑器每轴上限）；平滑器速度上限 3.0 → 0.55（= 1.1 × max_vel）。仿真：只把平滑器速度改为 0.66，加速度保持 0.8。
+- 新契约测试 `scripts/tests/test_nav_limits_consistency.py`。
+- MINCO 超速原因：`max_vel` 只是软惩罚，且每段时间被限制在平均值的 0.9–1.1 倍。修法：近端 3 s（`speed_check_horizon`）峰值 > 1.02 × max_vel 时，用更低的规划速度（不低于 0.6 × max_vel）重解最多 2 次，**头状态完全不变**，取峰值最低的解。开关 `enforce_max_vel`。最初的"整条轨迹统一拉伸时间"方案被否：录包回放显示 74% 的轨迹会被拉伸，起点速度最多掉 0.43 m/s，等于把零速重启问题换个形式带回来。
+
+### 任务 1.4 已观测不到的障碍消失（`dog_map`、`fast_layer`）
+- dog_map 没有障碍时也发布空快照/空点云（"没有新帧不发布"保持不变）。
+- fast_layer 新参数 `max_cloud_age`（0.5 s）：超过即按空处理，并照常清掉上次标记的范围。没有改任何障碍记忆长度。
+
+### 任务 2.2 dog_map 进容器、共享地图
+- dog_map 拆成共享库 `dog_map_core` + 可组合组件；进程内单例 `SnapshotRegistry`（指针交换）。
+- `navigation_launch.py`：`use_composition` 默认改为 true，新增 `component_container_isolated`（每个组件独立执行器），`dog_map_shared`（默认 true）时 dog_map 作为组件加载进同一容器、两个 costmap 的 fast_layer 用 `source: shared` 直接读快照；`dog_map_shared:=false` 或 `use_composition:=false` 回到原来的进程布局。
+- 容器沿用 bt_navigator 已有的做法：系统 BehaviorTree.CPP 优先（工作空间里 decision/BehaviorTree.CPP 4.6.2 会遮蔽系统 4.9）。
+- acados 环境变量移到导航 include 之前（`modes_launch.py`、`sim_launch.py`），否则容器可能找不到 `libhpipm.so`。
+
+### 任务 2.3 MINCO 直接读共享地图（`pb_minco_smoother`）
+- `obstacle_source: dog_map_shared`：用快照点集按 `robot_radius`（0.37）膨胀生成 ESDF，语义与 costmap 路径一致（单测逐格比较，差 ≤ 1 格）；快照缺失或超过 0.5 s 时退回 costmap 路径。
+- ESDF 脏标记：地图版本、ROI 不变时不重算（costmap 模式用 ROI 障碍掩码哈希做键）。
+- 注意：MINCO 的 `robot_radius`、`esdf_resolution` 需手动和 costmap 保持一致，暂无契约测试。
+
+### 阶段 3 按"轨迹前方会不会撞"触发重规划（`pb_nav2_plugins`、BT XML、`hero_mpc_controller`）
+- 去掉 2 s 定时全局重规划；新 BT 条件 `IsTrajectoryStillGood` 决定是否重解 MINCO：没有轨迹、全局路径换了、轨迹超过 1 s、剩余不足 3 s（且未到终点）、或未来 4 s 内碰到 local costmap 代价 ≥253 时才重解。正常行驶时 MINCO 重解约 1 Hz（原来 4–5 Hz）。关闭：`enabled="false"` 并恢复 `PathExpiringTimer`。
+- MPC 指令整形：指令 = 初始速度 + 第 0 步控制量 × 实际控制周期（原来取 0.05 s 后的预测状态，控制周期 0.02 s，相当于 2.5 倍加速度上限，这是 MPC 输出加速度 p99 6.8 m/s² 的原因）。开关 `command_from_control_input`。
+- MPC 延迟补偿 `delay_time`（0.02 s）；参考航向角 ±π 展开（只在 `enable_yaw_tracking` 开启时生效，当前关闭）。
+
+### 阶段 4 视觉走共享内存
+- `sentry_hardware_bridge`：协议头 `shm_protocol.hpp`（版本 1）、`/sentry_b2v`（姿态环 64 + 裁判快照 + 心跳）、`/sentry_v2b`（0xA5/0xA6 指令 + 选中目标 + 心跳），seqlock。视觉心跳 > 50 ms 或指令 > 100 ms 即停发 0xA5，并补发一次"不跟踪、不开火"；0xA6 不补零。视觉数据不刷新底盘看门狗。`shm_enable` 默认 true；没有视觉时行为与原来相同。新增 `launch/bridge_only.launch.py`（未实跑）。
+- 新启动参数 `vision_source`（默认 `autoaim_shm`）：bridge 把 AutoAim 选中的目标发布到 `/tracker/target`，由 target_adapter 转给决策；`ros` 恢复原行为。
+- AutoAim（另一个仓库，未提交）：`ShmReceiveDecoder`、`ShmSendEncoder`（不发 0xA4/0xA3）、按图像时间戳插值云台姿态（`RmTrackerManager::applyShmAttitude`）。`config/runtime_config.json` 的 `loading_plugin_list` 从 `debug_no_serial` 改为新的 `shm_sentry`；要回直连串口设为 `plugins`。协议头为字节一致的拷贝，CMake 用 sha256 校验。
+
+### 验证
+- 编译（Release）：dog_map、fast_layer、pb_minco_smoother、pb_nav2_plugins、hero_mpc_controller、sentry_hardware_bridge、hero2025_nav_bringup、rm_decision_interfaces 全部通过。
+- 功能测试全部通过：pb_minco_smoother 52、pb_nav2_plugins 132、hero_mpc_controller 63、sentry_hardware_bridge 82（均 0 失败）；dog_map、fast_layer 新增的功能测试通过，失败项全是 uncrustify/lint_cmake 代码风格（这两个包本来就开着这些检查）。
+- `pytest scripts/tests`：524 通过，4 失败（3 个已知的 LIO 导入清单 + `test_check_start_pose` 的本机 numpy 导入错误，均与本次无关）。
+- AutoAim：`shm_link_test` 28 个通过；双进程压力测试（10 s，写端被杀 3 次）通过；`camera_config_test` 失败是既有问题（相机序列号与配置不符，两个文件都没改）。
+- 子代理做过的运行检查：无硬件启动导航容器，9 个组件全部加载；假点云注入后两个 costmap 正确标记障碍，约 0.4 s 后清除；仿真 headless 启动 70 s，容器和 `source=shared` 正常。
+- **未验证**：实车；完整闭环导航；`IsPathValidDebounced`、`SnapGoalOnce`、`IsTrajectoryStillGood` 的 ROS 运行部分（只测了纯逻辑和树加载）；bridge 与真实 AutoAim、相机联调；CPU 对比。
+
+### 上车检查
+1. 两个仓库都要编译；AutoAim 用 `cmake --build build`。
+2. 先只开导航：确认 `ros2 component list` 里 `/nav2_container` 有 dog_map 和各 Nav2 服务器、controller_server 加载 MPC 成功、bt_navigator 没有 SIGFPE。
+3. 跑导航到点并录包（话题同 nav_185258），用 `~/bag_analysis/zr185.py`、`hook185.py` 复核，并看 `/plan` 频率和终点漂移。
+4. 再开 AutoAim：按计划 4.4 的五步检查。
+5. 任一步出问题：单项可以先用上面各自的开关关掉；整体回退用回退点。
+
 ## 2026-11-12 MINCO：修"零速重启"——重规划改为时间一致交接
 
 ### 起因（录包 nav_185258，导航接管段 104–158 s）

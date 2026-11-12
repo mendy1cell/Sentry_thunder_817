@@ -1,5 +1,10 @@
 # 自瞄实车测试指引
 
+> **2026-11-12 更新:** 旧 ROS 自瞄栈(armor_detector / armor_tracker / rune_* / rm_serial_driver /
+> `vision_standalone`)已删除,自瞄改为 `vision/autoaim`(非 ROS),经共享内存连 `hardware_bridge`,
+> 启动方式见 `STARTUP.md` §1.2。下文凡涉及这些 ROS 节点/参数/rosbag 话题(`/detector/*`)的步骤
+> 仅作历史参考;MCU 线协议约束(第 1 节)仍然有效。
+
 > 原《rm_vision_ws 改造交接文档 v2》(2026-08-17)的后续。
 > 交接期三任务(dz2 协议对齐 / PCA 灯条修正 / R 的 delta_angle 自适应)
 > 与四项整机整合(串口单主 / target_adapter / frame 链 / tovision 路由)
@@ -45,16 +50,10 @@
 先刷固件再跑上位机——否则上位机发 52B、固件按 48B 取 CRC,目标包
 被拒且后续帧失步。
 
-**第二步:独立自瞄联调入口。**
-
-```bash
-ros2 launch hero2025_nav_bringup modes_launch.py \
-  mode:=vision_standalone device_path:=/dev/ttyUSB0
-```
-
-`rm_serial_driver` 直接开 MCU 串口(显式 `device_path`,无回退)。
-注意:整机模式下串口主权在 `sentry_hardware_bridge`,自瞄走 ROS
-话题,不再独占串口;独立联调模式才直接开串口。
+**第二步:自瞄联调入口。** 先起 `hardware_bridge`(整机,或只调视觉时
+`ros2 launch sentry_hardware_bridge bridge_only.launch.py`),再按 `STARTUP.md` §1.2 起
+`vision/autoaim`。串口主权始终在 `sentry_hardware_bridge`,自瞄经共享内存
+(`/sentry_b2v`、`/sentry_v2b`)通信,不再有独立开串口的联调模式。
 
 **第三步:录包纪律。** 每项测试前后各录一份 rosbag(话题:
 `/detector/armors`、`/tracker/target`、`/aiming_point`),不凭主观
@@ -75,7 +74,7 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
 
 ### 2.3 验证 PCA 灯条修正(传统 detector 路径)
 
-`use_pca: true` 已是默认。**切换该参数后必须重启 armor_detector**
+`use_pca: true` 已是默认。**切换该参数后必须重启检测器(armor_detector 已删除,现为 vision/autoaim 的 ThunderDetector)**
 ——修正器在节点构造期创建,运行时 `ros2 param set` 不生效。
 
 用有透视倾斜的装甲画面做 A/B 对比(各录一份包):
@@ -108,7 +107,8 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
 上车前先过单元测试:
 
 ```bash
-colcon test --packages-select armor_tracker
+# armor_tracker 已删除;等价测试在 vision/autoaim:
+ctest --test-dir vision/autoaim/build -R 'ekf|ukf'
 ```
 
 (test_ekf / test_ukf / test_integration 三套都要绿。)

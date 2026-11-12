@@ -1,9 +1,0 @@
-/rm_serial_driver:
-  ros__parameters:
-    device_name: /dev/ttyACM0
-    baud_rate: 115200
-    flow_control: none
-    parity: none
-    stop_bits: "1"
-    rear_lock_confirm_frames: 3
-    rear_lock_rel_yaw_th: 0.2617993877991494

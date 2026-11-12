@@ -45,9 +45,9 @@ colcon build --symlink-install --cmake-args -DACADOS_INSTALL_DIR=<目标机acado
 | 3 | `navigation/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml` | 串口 VID/PID | `0483:5740`，baud 115200 | 换电控/线束需重核；稳定方案用 `/dev/serial/by-id/`（见 `docs/deployment/sentry27-bringup.md`） |
 | 4 | `navigation/hero2025_nav_bringup/config/robot_profiles/sentry27.yaml` | `lidar_to_base` / `imu_to_base` | z `0.66` / `[-0.011, -0.02329, 0.70412]` | 传感器安装外参，换装机必须重测 |
 | 5 | `navigation/hero2025_nav_bringup/urdf/sentry27.urdf` | lidar_link / imu_link joint | 同上数值 | 与 profile 外参保持一致 |
-| 6 | `vision/rm_vision_bringup/config/launch_params.yaml` | `front/rear_camera_serial` | 前 `DA9066115` / 后 `DA9047663` | 换相机改序列号；`odom2camera` 外参 `0.15 0.0 -0.01` 同步重测 |
-| 7 | `vision/rm_vision_bringup/config/node_params.yaml` | `device_name` | `/dev/ttyACM0` | 自瞄串口；`detect_color` 两处默认不一致（armor_detector=0 / openvino=1），上车核对红蓝 |
-| 8 | `vision/rm_serial_driver/config/serial_driver.yaml` | device | `/dev/ttyACM0` | 同上 |
+| 6 | `vision/autoaim/config/plugins/camera_info*.yaml`、`CameraManager.json` | 相机序列号 / 外参 | 前 `DA9066115` / 后 `DA9047663` | 旧 `rm_vision_bringup` 已删除;换相机改序列号并重测外参 |
+| 7 | `vision/autoaim/config/`(检测器 `detect_color` 等) | `detect_color` | 见配置 | 上车核对红蓝;自瞄不再直接开串口(bridge 独占,见 STARTUP.md §1.2) |
+| 8 | `common/sentry_hardware_bridge`(profile `device_path`) | device | `/dev/ttyACM0` | MCU 串口只有 hardware_bridge 打开;旧 rm_serial_driver 已删除 |
 | 9 | `decision/bt/config/yaml/refree_pub_param.yaml` | `robot_id` | `7` | 按目标车参赛 ID 改 |
 | 10 | `decision/bt/config/yaml/decision_node_param.yaml` | `is_red_team_` | `false` | 按队伍红蓝改（比赛日确认） |
 | 11 | `navigation/hero2025_nav_bringup/config/nav2_params.yaml` | `robot_radius` / 速度上限 | `0.17` / `[3.0, 3.0, 3.5]` | 按新车型尺寸改 |

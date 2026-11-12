@@ -36,6 +36,8 @@
 
     <!-- 项目内依赖（IntensityVoxelLayer 的 ESDF 功能） -->
     <depend>pb_nav2_plugins</depend>
+    <!-- 任务 2.3：读取 dog_map 进程内共享快照 -->
+    <depend>dog_map</depend>
 
     <!-- 轨迹消息接口 -->
     <depend>interfaces</depend>

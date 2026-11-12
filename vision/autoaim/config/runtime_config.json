@@ -1,0 +1,389 @@
+{
+    "loading_plugin_list": "shm_sentry",
+    "classic_smoke": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ClassicDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "_note": [
+        "loading_plugin_list selects one of the lists below (framework-native, main.cpp:59-63).",
+        "Thread groups are fixed by AttachTo: production = ReceiveDecoder | CameraManager+ThunderDetector |",
+        "RearCameraManager+RearThunderDetector | TrackerManager | PlannerControl+SendEncoder | DecisionBridge.",
+        "gen1 NN chain retired 2026-08-27: all 8 profiles run gen2 detectors; the *_thunder",
+        "names are kept as content-identical aliases for script/doc compatibility.",
+        "DebugCameraSource is debug_sim ONLY - it publishes image_front like the real front camera and",
+        "LatestBuffer merges multiple publishers silently; it must never share a list with CameraManager.",
+        "NOTE: keep this file ASCII-only: OpenCV 4.6 FileStorage rejects \\uXXXX escapes in JSON."
+    ],
+    "_note_decision_bridge": "DecisionBridge (T12, committed 84694fb) is in the production list below as its own thread group (no AttachTo). Reserved-slot history: during initial assembly T12 was uncommitted, so the slot was first held by this note alone.",
+    "plugins": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "RearCameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "RearThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "RearCameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        },
+        {
+            "name": "DecisionBridge",
+            "library": "libdecision_bridge_plugin_lib.so"
+        }
+    ],
+    "_note_shm_sentry": "shm_sentry = production list for the Sentry car when the navigation hardware_bridge owns the serial port (nav-vision-refactor-plan task 4.3). ShmReceiveDecoder reads /sentry_b2v (attitude ring + referee) and publishes the same ecs/control/referee/gimbal_state channels as ReceiveDecoder; ShmSendEncoder writes 0xA5/0xA6 + selected target into /sentry_v2b and NEVER sends 0xA4/0xA3 (no DecisionBridge, no chassis_cmd). Never co-list ShmReceiveDecoder with ReceiveDecoder or MockReceiveDecoder (one LatestChannel producer only), nor ShmSendEncoder with SendEncoder (serial port is owned by the bridge). Requires config/switches.json dialect=sentry; names/time offset in config/plugins/ShmLink.json. TrackerManager auto-switches to image-time attitude interpolation when ShmReceiveDecoder is loaded. To go back to the direct-serial car, set loading_plugin_list to \"plugins\" (ReceiveDecoder + SendEncoder + DecisionBridge).",
+    "shm_sentry": [
+        {
+            "name": "ShmReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "RearCameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "RearThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "RearCameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "ShmSendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "plugins_thunder": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "RearCameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "RearThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "RearCameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        },
+        {
+            "name": "DecisionBridge",
+            "library": "libdecision_bridge_plugin_lib.so"
+        }
+    ],
+    "debug_armor": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "debug_armor_thunder": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "debug_sim": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "DebugCameraSource",
+            "library": "libdebug_camera_source_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "DebugCameraSource"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "debug_sim_thunder": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "DebugCameraSource",
+            "library": "libdebug_camera_source_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "DebugCameraSource"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "_note_debug_no_serial": "debug_no_serial = MockReceiveDecoder (synthetic gimbal pose + enemy color) instead of the real serial ReceiveDecoder, so the full truth-camera chain runs with NO MCU/serial attached. Contrast with debug_sim: debug_sim feeds synthetic frames (DebugCameraSource) but still uses the real serial ReceiveDecoder for ECSData, so without an MCU debug_sim still starves; debug_no_serial is the true no-serial path. MockReceiveDecoder and the real ReceiveDecoder declare identical output channels (ecs/control/referee/gimbal_state) - Context enforces at most one LatestChannel producer, so co-listing them aborts startup. Never put both in one list.",
+    "debug_no_serial": [
+        {
+            "name": "MockReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "debug_no_serial_thunder": [
+        {
+            "name": "MockReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "_note_debug_sim_no_serial": "debug_sim_no_serial (integrate-power-rune T6) = debug_sim's synthetic-frame chain (DebugCameraSource) with debug_no_serial's serial-free ECS source (MockReceiveDecoder). The full chain Mock -> DebugCameraSource -> ThunderDetector -> TrackerManager -> PlannerControl -> SendEncoder runs with ZERO hardware. debug_no_serial alone cannot smoke the rune branch: its real CameraManager has no camera without hardware, so nn_front never carries a frame and TrackerManager blocks in wait_pop forever. MockReceiveDecoder.json ships rune_enable=true, so the synthetic ECSData carries mode=SmallRune (to_aim_mode mapping) and the tracker rune branch is reachable on synthetic frames (empty detections -> power_rune empty-input early-return still executes the branch).",
+    "debug_sim_no_serial": [
+        {
+            "name": "MockReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "DebugCameraSource",
+            "library": "libdebug_camera_source_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "DebugCameraSource"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ],
+    "_note_thunder_warehouse": "thunder_warehouse = production list for the thunde_warehouse_2025 MCU car (armor-only): same chain as debug_armor (front camera + real serial, NO rear camera, NO DecisionBridge). Pair it with config/switches.json dialect=warehouse; referee passthrough needs the MCU-side TODO (docs/MCU_TODO_thunde_warehouse.md). NOTE: visualize key retired -> config/visualize.json windows.enable.",
+    "thunder_warehouse": [
+        {
+            "name": "ReceiveDecoder",
+            "library": "libreceive_decoder_plugin_lib.so"
+        },
+        {
+            "name": "CameraManager",
+            "library": "libsingle_camera_manager_plugin_lib.so"
+        },
+        {
+            "name": "ThunderDetector",
+            "library": "libNNdetect_lib.so",
+            "AttachTo": "CameraManager"
+        },
+        {
+            "name": "TrackerManager",
+            "library": "libtracker_manager_plugin_lib.so"
+        },
+        {
+            "name": "PlannerControl",
+            "library": "libfire_control_system_plugin_lib.so"
+        },
+        {
+            "name": "SendEncoder",
+            "library": "libsend_encoder_plugin_lib.so",
+            "AttachTo": "PlannerControl"
+        }
+    ]
+}

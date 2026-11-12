@@ -8,6 +8,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
+
+#include <cstdint>
+#include <mutex>
 namespace fast_layer
 {
 /*
@@ -15,6 +18,8 @@ namespace fast_layer
    fast_layer:
         plugin: "fast_layer::FastLayer"
         pointcloud_topic: <robot_namespace>/rog_map/inf_occ
+        max_cloud_age: 0.5      # s, <=0 disables the staleness check
+        source: topic           # topic | shared (dog_map SnapshotRegistry, same process)
   
   */
 class FastLayer : public nav2_costmap_2d::CostmapLayer
@@ -63,6 +68,14 @@ private:
     }
   };
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pointcloud_sub_;
+  // Task 1.4: a cloud older than max_cloud_age_ (node clock at reception, or the
+  // snapshot stamp in shared mode) is treated as empty; <= 0 disables it.
+  double max_cloud_age_ = 0.5;
+  int64_t cloud_stamp_ns_ = 0;  // guarded by mutex_cloud
+  // Task 2.2: read dog_map's in-process snapshot instead of the topic.
+  bool shared_source_ = false;
+  uint64_t shared_version_ = 0;
+  void refreshFromSnapshot();
   std::vector<pointt> plists;  // buffer 10 frames
   void pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 };

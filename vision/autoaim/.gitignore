@@ -1,0 +1,73 @@
+# CMake build directories and generated files
+/build/
+/output/
+
+# ROS-side UDP bridge (T13): independent colcon workspace build artifacts —
+# ros_bridge/ is a self-contained colcon workspace deliberately outside the
+# framework CMake tree; only its sources (packages) are committed.
+/ros_bridge/build/
+/ros_bridge/install/
+/ros_bridge/log/
+/auto_start
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+Makefile
+install_manifest.txt
+
+# Compiled artifacts
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+
+# Runtime logs and temporary files
+/logs/
+/auto_start/
+*.log
+*.tmp
+
+# IDE and editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Coverage and profiling output
+*.gcda
+*.gcno
+*.gcov
+gmon.out
+
+# Locally bootstrapped Sophus (clone + header-only install) — rebuilt via
+# docs/RUNTIME_ENV.md bootstrap commands, never committed.
+/third_party/Sophus-src/
+/third_party/sophus-install/
+
+# Machine-local tool state (per-developer, never shared):
+# .codegraph is a symlink into ~/.omo pointing at this machine's code index;
+# .omo/run-continuation holds live agent-session state.
+.codegraph
+.omo/run-continuation/
+
+# Vendored runtime assets that MUST stay tracked despite the patterns above
+# (HikSDK ships prebuilt .so libs for amd64/arm64).
+!src/app_plugin/single_camera_manager/hikSDK/**
+.cache/
+deploy
+
+# Sentry workspace: user keeps this model untracked on purpose
+/models/rm2022_ft.onnx
+/build/
+/output/

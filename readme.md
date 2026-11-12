@@ -186,13 +186,8 @@
 启动/构建命令见 STARTUP.md）。
 
 ```
-vision/                       自瞄域(原 rm_vision_ws/src 六包,task 12 归入)
-  rm_auto_aim/                自瞄检测/跟踪/打符算法包
-  rm_decision_interfaces/     自瞄侧裁判系统消息
-  rm_gimbal_description/      云台/相机 URDF
-  rm_serial_driver/           自瞄独立模式串口驱动
-  rm_vision_bringup/          自瞄独立模式 bringup
-  ros2_hik_camera/            HIK 相机驱动(package: hik_camera)
+vision/                       自瞄域(2026-11-12 起)
+  autoaim/                    非 ROS 自瞄框架(纯 CMake,COLCON_IGNORE),经共享内存连 hardware_bridge;启动见 STARTUP.md §1.2
 navigation/                   导航域(原 perception/ + planning/ 合并,task 12 归入)
   super_lio/                   Super-LIO 后端(字节级导入 + 归一适配)(我的)
   small_point_lio/             Small Point LIO 后端(最小提取 + 归一适配)(我的)
@@ -261,7 +256,7 @@ Nav2/MINCO/MPC → /control/nav_cmd_vel → fake_vel_transform
 参数速查、一键验证)。核心入口:
 
 ```bash
-# 统一顶层（三档）：integrated | vision_standalone | sim；默认零节点安全态
+# 统一顶层（两档）：integrated | sim；默认零节点安全态
 ros2 launch hero2025_nav_bringup sentry_bringup.launch.py mode:=integrated
 
 ros2 launch hero2025_nav_bringup modes_launch.py                # 安全默认(空)

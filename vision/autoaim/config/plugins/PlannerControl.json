@@ -1,0 +1,15 @@
+{
+    "front_fresh_timeout": 0.25,
+    "rear_camera_yaw_offset": 3.14159265358979,
+    "rear_lock_rel_yaw_th": 0.261799387799149,
+    "rear_handoff_done_th": 0.0872664625997165,
+    "rear_handoff_timeout_sec": 2.0,
+    "rear_lock_confirm_frames": 3,
+    "rear_target_default_radius": 0.26,
+    "rear_camera_info_path": "config/plugins/camera_info_rear.yaml",
+    "rune_engine": "legacy",
+    "rune": {
+        "bullet_speed": 28.0,
+        "gravity": 9.8
+    }
+}

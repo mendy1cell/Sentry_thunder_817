@@ -6,9 +6,8 @@ per top-level mode of ``sentry_bringup.launch.py``:
 
     - default no-argument selection launches ZERO nodes (safe state);
     - an invalid mode name fails the launch with an explicit error;
-    - vision_standalone without device_path refuses to start, and with a
-      PTY device it runs rm_serial_driver while hardware_bridge never
-      appears (no bridge serial);
+    - the retired mode:=vision_standalone is rejected as an unsupported
+      top-level mode (AutoAim now runs separately via hardware_bridge shm);
     - integrated without device_path maps to hardware_smoke and REFUSES to
       start the bridge without a validated profile (fail-closed before any
       serial open); its auto-composed vision seam must be ALIVE: the
@@ -194,20 +193,13 @@ def main() -> int:
     problems += run_launch_exit("mode:=integratedx",
                                 "unsupported top-level mode")
     problems += run_launch_exit("mode:=vision_standalone",
-                                "requires an explicit device_path")
+                                "unsupported top-level mode")
     problems += run_launch_exit("mode:=sim device_path:=/dev/pts/3",
                                 "sim opens no physical serial")
 
     master, slave = pty.openpty()
     try:
         slave_path = f"/dev/pts/{os.ttyname(slave).split('/')[-1]}"
-        problems += run_mode(
-            f"mode:=vision_standalone device_path:={slave_path}",
-            expect=("/rm_serial_driver",),
-            expect_absent=("/hardware_bridge", "/fake_vel_transform",
-                           "/super_lio", "/decision_node"),
-        )[0]
-
         problems += run_mode(
             "mode:=integrated",
             expect=("/super_lio", "/autoaim_tracker"),

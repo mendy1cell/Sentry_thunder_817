@@ -1,0 +1,4 @@
+{
+    "device": "/dev/ttyACM0",
+    "baud": 115200
+}

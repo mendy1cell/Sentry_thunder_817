@@ -21,6 +21,8 @@
 #include <Eigen/Core>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -32,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "dog_map/snapshot_registry.hpp"
 #include "pb_minco_smoother/minco_optimizer.hpp"
 
 namespace pb_minco {
@@ -200,6 +203,199 @@ class CostmapESDFAdapter : public ESDFInterface {
         // 【重要】尽早释放锁！后续的 EDT 计算不需要访问 Costmap
         lock.unlock();
 
+        // ========== 脏标记（任务 2.3）==========
+        // Costmap2D 不带时间戳，CostmapSubscriber 也不暴露原始消息，因此用
+        // ROI 内二值障碍图的内容哈希代替 "costmap stamp"：内容、ROI 原点、
+        // 尺寸三者都没变就复用上一次 ESDF。
+        EsdfKey key;
+        key.source = 0;
+        key.content = hashImage(obstacle_img_);
+        key.origin_x = local_origin_x_;
+        key.origin_y = local_origin_y_;
+        key.size_x = local_size_x_;
+        key.size_y = local_size_y_;
+        key.resolution = resolution_;
+        if (has_valid_esdf_ && last_key_valid_ && key == last_key_) {
+            return true;
+        }
+        computeEsdf();
+        last_key_ = key;
+        last_key_valid_ = true;
+        return true;
+    }
+
+    /**
+     * @brief 从 dog_map 共享快照的 2D 占据点生成局部 ESDF（任务 2.3）
+     *
+     * 与 updateSnapshot 的障碍语义保持一致：
+     * 1. 栅格对齐到 resolution 的整数倍（原点 = 整数 * resolution），
+     *    ROI = 路径包围盒 + roi_margin；
+     * 2. 每个占据点按 fast_layer 的规则覆盖 point_resolution 大小的方块，
+     *    对应 costmap 里的 LETHAL 栅格；
+     * 3. Nav2 InflationLayer 的内切圆范围：欧氏距离（栅格数）<=
+     *    ceil(robot_radius / resolution) 的栅格为 INSCRIBED/LETHAL，
+     *    costmap 路径把它们都当障碍；这里用同一个阈值膨胀；
+     * 4. 未知 = 空闲：快照里没有的格子都是自由。
+     * ROI 外 inflation 半径内的点也参与膨胀（栅格外扩 pad 格再裁剪）。
+     *
+     * 脏标记键 = (快照 version, ROI 原点, ROI 尺寸, 分辨率, 半径, 坐标变换)。
+     *
+     * @param points 快照点（已在路径坐标系；若需要变换由调用方先变换）
+     * @param version 快照 version
+     * @param tf_key 调用方坐标变换的标识（相同变换必须给出相同值），无变换传 0
+     */
+    bool updateFromPoints(const std::vector<dog_map::Point2f>& points,
+                          uint64_t version,
+                          const std::vector<Eigen::Vector2d>& path_points,
+                          double resolution, double robot_radius,
+                          double point_resolution, uint64_t tf_key = 0) {
+        if (path_points.empty() || resolution <= 0.0) {
+            RCLCPP_WARN(logger_, "updateFromPoints 失败: 路径点为空或分辨率无效");
+            return false;
+        }
+        double min_x = std::numeric_limits<double>::max();
+        double min_y = std::numeric_limits<double>::max();
+        double max_x = std::numeric_limits<double>::lowest();
+        double max_y = std::numeric_limits<double>::lowest();
+        for (const auto& pt : path_points) {
+            min_x = std::min(min_x, pt.x());
+            max_x = std::max(max_x, pt.x());
+            min_y = std::min(min_y, pt.y());
+            max_y = std::max(max_y, pt.y());
+        }
+        min_x -= roi_margin_;
+        min_y -= roi_margin_;
+        max_x += roi_margin_;
+        max_y += roi_margin_;
+
+        const long ix0 = static_cast<long>(std::floor(min_x / resolution));
+        const long iy0 = static_cast<long>(std::floor(min_y / resolution));
+        const long ix1 = static_cast<long>(std::ceil(max_x / resolution));
+        const long iy1 = static_cast<long>(std::ceil(max_y / resolution));
+        if (ix1 <= ix0 + 1 || iy1 <= iy0 + 1) {
+            RCLCPP_WARN(logger_, "updateFromPoints 失败: ROI 过小");
+            return false;
+        }
+
+        EsdfKey key;
+        key.source = 1;
+        key.content = version;
+        key.origin_x = ix0 * resolution;
+        key.origin_y = iy0 * resolution;
+        key.size_x = static_cast<unsigned int>(ix1 - ix0);
+        key.size_y = static_cast<unsigned int>(iy1 - iy0);
+        key.resolution = resolution;
+        key.radius = robot_radius;
+        key.point_resolution = point_resolution;
+        key.tf_key = tf_key;
+        if (has_valid_esdf_ && last_key_valid_ && key == last_key_) {
+            return true;
+        }
+
+        local_size_x_ = key.size_x;
+        local_size_y_ = key.size_y;
+        local_origin_x_ = key.origin_x;
+        local_origin_y_ = key.origin_y;
+        resolution_ = resolution;
+
+        // Nav2 InflationLayer: cell_inscribed_radius = ceil(r / res)
+        const int inflate_cells =
+            std::max(0, static_cast<int>(std::ceil(robot_radius / resolution -
+                                                   1e-9)));
+        const int pad = inflate_cells + 1;
+        const int W = static_cast<int>(local_size_x_) + 2 * pad;
+        const int H = static_cast<int>(local_size_y_) + 2 * pad;
+        cv::Mat occ(H, W, CV_8UC1, cv::Scalar(255));
+        const double half = point_resolution / 2.0;
+        const double eps = 1e-6;
+        for (const auto& p : points) {
+            long x0 = static_cast<long>(
+                std::floor((p.x - half) / resolution + eps));
+            long x1 = static_cast<long>(
+                          std::ceil((p.x + half) / resolution - eps)) - 1;
+            long y0 = static_cast<long>(
+                std::floor((p.y - half) / resolution + eps));
+            long y1 = static_cast<long>(
+                          std::ceil((p.y + half) / resolution - eps)) - 1;
+            if (x1 < x0) x1 = x0;
+            if (y1 < y0) y1 = y0;
+            // 全局栅格 -> 带 pad 的图像坐标
+            x0 -= ix0 - pad;
+            x1 -= ix0 - pad;
+            y0 -= iy0 - pad;
+            y1 -= iy0 - pad;
+            if (x1 < 0 || y1 < 0 || x0 >= W || y0 >= H) continue;
+            x0 = std::max(x0, 0L);
+            y0 = std::max(y0, 0L);
+            x1 = std::min(x1, static_cast<long>(W - 1));
+            y1 = std::min(y1, static_cast<long>(H - 1));
+            for (long y = y0; y <= y1; ++y) {
+                std::memset(occ.ptr<uchar>(static_cast<int>(y)) + x0, 0,
+                            static_cast<size_t>(x1 - x0 + 1));
+            }
+        }
+        cv::Mat dist;
+        cv::distanceTransform(occ, dist, cv::DIST_L2, cv::DIST_MASK_PRECISE);
+        obstacle_img_ = cv::Mat(local_size_y_, local_size_x_, CV_8UC1);
+        for (unsigned int y = 0; y < local_size_y_; ++y) {
+            const float* drow = dist.ptr<float>(y + pad) + pad;
+            uchar* orow = obstacle_img_.ptr<uchar>(y);
+            for (unsigned int x = 0; x < local_size_x_; ++x) {
+                orow[x] = (drow[x] <= inflate_cells + 1e-4f) ? 0 : 255;
+            }
+        }
+        computeEsdf();
+        last_key_ = key;
+        last_key_valid_ = true;
+        return true;
+    }
+
+    /// 已执行的 ESDF 重算次数（脏标记命中时不增加；测试用）
+    uint64_t esdfComputeCount() const { return compute_count_; }
+
+    /// 局部 ESDF 栅格尺寸 / 原点（测试与调试用）
+    unsigned int sizeX() const { return local_size_x_; }
+    unsigned int sizeY() const { return local_size_y_; }
+    double originX() const { return local_origin_x_; }
+    double originY() const { return local_origin_y_; }
+
+    /// 栅格 (x, y) 的 ESDF 原始值（米）
+    float cellValue(unsigned int x, unsigned int y) const {
+        return esdf_map_[y * local_size_x_ + x];
+    }
+
+
+   private:
+    struct EsdfKey {
+        int source = -1;       ///< 0 = costmap, 1 = dog_map 快照
+        uint64_t content = 0;  ///< costmap 模式: ROI 内容哈希; 快照模式: version
+        double origin_x = 0, origin_y = 0;
+        unsigned int size_x = 0, size_y = 0;
+        double resolution = 0, radius = 0, point_resolution = 0;
+        uint64_t tf_key = 0;
+        bool operator==(const EsdfKey& o) const {
+            return source == o.source && content == o.content &&
+                   origin_x == o.origin_x && origin_y == o.origin_y &&
+                   size_x == o.size_x && size_y == o.size_y &&
+                   resolution == o.resolution && radius == o.radius &&
+                   point_resolution == o.point_resolution &&
+                   tf_key == o.tf_key;
+        }
+    };
+
+    static uint64_t hashImage(const cv::Mat& img) {
+        uint64_t h = 1469598103934665603ULL;  // FNV-1a
+        for (int y = 0; y < img.rows; ++y) {
+            const uchar* row = img.ptr<uchar>(y);
+            for (int x = 0; x < img.cols; ++x) {
+                h = (h ^ row[x]) * 1099511628211ULL;
+            }
+        }
+        return h;
+    }
+
+    /// 由 obstacle_img_ 计算有符号 ESDF 并存入 esdf_map_
+    void computeEsdf() {
         // ========== Step 4: 计算有符号 ESDF (Euclidean Signed Distance Field)
         // ==========
         // 之前的实现只计算了非负距离（非零点到零点的距离），导致障碍物内部距离为
@@ -263,9 +459,10 @@ class CostmapESDFAdapter : public ESDFInterface {
                      local_size_x_, local_size_y_, local_origin_x_,
                      local_origin_y_, resolution_);
 
-        return true;
+        ++compute_count_;
     }
 
+   public:
     /**
      * @brief 【ESDFInterface】获取点 (x, y) 到最近障碍物的有符号距离
      *
@@ -475,6 +672,11 @@ class CostmapESDFAdapter : public ESDFInterface {
 
     // ========== OpenCV 图像缓存（复用以避免频繁分配） ==========
     cv::Mat obstacle_img_;  ///< 二值障碍物图像
+
+    // ========== 脏标记缓存（任务 2.3）==========
+    EsdfKey last_key_;
+    bool last_key_valid_ = false;
+    uint64_t compute_count_ = 0;
 };
 
 }  // namespace pb_minco

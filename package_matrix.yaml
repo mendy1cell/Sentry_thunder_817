@@ -6,7 +6,6 @@
 # Sentry27_809_hardware_adaptation/ trees is classified for the single unified
 # colcon workspace whose root IS this repository root:
 #   modes:    integrated (needed by integrated robot mode),
-#             vision_standalone (needed only by standalone auto-aim mode),
 #             sim (needed only by simulation mode)
 #   status:   required | deferred (deferred entries carry defer_reason and no modes)
 #   owner:    vision-stack | hardware-bridge | navigation-and-tf |
@@ -39,49 +38,12 @@ former_trees:
   sentry27: Sentry27_809_hardware_adaptation (removed 2026-08-18, task 3)
 
 packages:
-  # ------- former rm_vision_ws tree (11 packages) -------
-  - name: armor_detector
-    source_path: vision/rm_auto_aim/armor_detector
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: vision-stack
-    build_probe: {result: success, wall_time_seconds: 0.37}
-    notes: >-
-      Default detector plugin backend (rm_vision_bringup config keeps both
-      detector types selectable).
-
-  - name: armor_detector_openvino
-    source_path: vision/rm_auto_aim/armor_detector_openvino
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: vision-stack
-    build_probe:
-      result: failure
-      error_ref: /tmp/opencode/task1-logs/vision-latest_build/armor_detector_openvino/stdout_stderr.log
-      wall_time_seconds: 8.72
-    notes: >-
-      PRODUCTION detector backend (rm_vision_bringup config launch_params.yaml
-      detector_type: "openvino"). Fails on Jazzy: legacy include
-      cv_bridge/cv_bridge.h (Jazzy cv_bridge ships only .hpp). OpenVINO 2025
-      runtime IS installed (/opt/intel/openvino_2025.4.0) and was found by
-      CMake; failure is the Humble-era header, not a missing OpenVINO dep.
-      Fix is a later task; not deferred because integrated/standalone auto-aim
-      depend on it.
-
-  - name: armor_tracker
-    source_path: vision/rm_auto_aim/armor_tracker
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: vision-stack
-    build_probe: {result: success, wall_time_seconds: 0.32}
-
+  # ------- former rm_vision_ws tree: only the two interface packages remain -------
+  # (the ROS vision stack was retired 2026-11-12; AutoAim lives in vision/autoaim, plain CMake, via shm)
   - name: auto_aim_interfaces
-    source_path: vision/rm_auto_aim/auto_aim_interfaces
+    source_path: common/auto_aim_interfaces
     build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
+    modes: [integrated]
     status: required
     owner: vision-stack
     build_probe: {result: success, wall_time_seconds: 9.99}
@@ -89,39 +51,10 @@ packages:
       auto_aim_interfaces/msg/Target is the canonical vision target message
       consumed by the planned target adapter (integration plan task 6).
 
-  - name: rune_detector
-    source_path: vision/rm_auto_aim/rune_detector
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: vision-stack
-    build_probe:
-      result: failure
-      error_ref: /tmp/opencode/task1-logs/vision-latest_build/rune_detector/stdout_stderr.log
-      wall_time_seconds: 9.6
-    notes: >-
-      Same legacy cv_bridge/cv_bridge.h include failure as
-      armor_detector_openvino. Part of the rune (energy) chain referenced by
-      rm_vision_bringup node_params and the /carrot_pose decision seam.
-
-  - name: rune_solver
-    source_path: vision/rm_auto_aim/rune_solver
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: vision-stack
-    build_probe:
-      result: failure
-      error_ref: /tmp/opencode/task1-logs/vision-latest_build/rune_solver/stdout_stderr.log
-      wall_time_seconds: 10.8
-    notes: >-
-      Same legacy cv_bridge/cv_bridge.h include failure; downstream of
-      rune_detector.
-
   - name: rm_decision_interfaces
-    source_path: vision/rm_decision_interfaces
+    source_path: common/rm_decision_interfaces
     build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
+    modes: [integrated]
     status: required
     owner: decision-and-referee
     build_probe: {result: success, wall_time_seconds: 8.67}
@@ -129,53 +62,6 @@ packages:
       Selected canonical referee data messages for the integrated mode
       (integration plan A2: bridge reuses rm_decision_interfaces).
 
-  - name: rm_gimbal_description
-    source_path: vision/rm_gimbal_description
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: navigation-and-tf
-    build_probe: {result: success, wall_time_seconds: 0.94}
-    notes: >-
-      Gimbal/camera URDF frames; part of the frame contract seam
-      (vision odom->gimbal_link vs LIO map->odom->base_link).
-
-  - name: rm_serial_driver
-    source_path: vision/rm_serial_driver
-    build_tool: ament_cmake
-    modes: [vision_standalone]
-    status: required
-    owner: hardware-bridge
-    build_probe: {result: success, wall_time_seconds: 0.31}
-    notes: >-
-      Standalone auto-aim MCU serial path only. In integrated mode
-      sentry_hardware_bridge is the single MCU writer; rm_serial_driver direct
-      serial stays behind an off-by-default standalone-only parameter
-      (integration plan A3/A4).
-
-  - name: rm_vision_bringup
-    source_path: vision/rm_vision_bringup
-    build_tool: ament_cmake
-    modes: [vision_standalone]
-    status: required
-    owner: unified-bringup
-    build_probe: {result: success, wall_time_seconds: 0.76}
-    notes: >-
-      Standalone auto-aim bringup. Integrated bringup becomes a new unified
-      sentry_bringup surface in later plan tasks.
-
-  - name: hik_camera
-    source_path: vision/ros2_hik_camera
-    build_tool: ament_cmake
-    modes: [integrated, vision_standalone]
-    status: required
-    owner: vision-stack
-    build_probe: {result: success, wall_time_seconds: 7.56}
-    notes: >-
-      HIK MVS SDK is vendored in-tree (hikSDK/lib/amd64+arm64 .so), so the
-      driver builds without a system SDK install.
-
-  # ------- former Sentry27_809_hardware_adaptation tree (29 packages) -------
   - name: bt
     source_path: decision/bt
     build_tool: ament_cmake

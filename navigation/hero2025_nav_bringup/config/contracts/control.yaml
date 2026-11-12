@@ -38,7 +38,7 @@ owners:
   chassis_command_subscribers: [hardware_bridge]
   spin_command_subscribers: [fake_vel_transform]
   robot_control_publishers: [tovision_adapter]
-  robot_control_subscribers: [hardware_bridge, rm_serial_driver]
+  robot_control_subscribers: [hardware_bridge]
   tovision_publishers: [decision_node]
   tovision_subscribers: [tovision_adapter]
   carrot_pose_publishers: [hero_mpc_controller]
@@ -51,9 +51,7 @@ command_naming:
   canonical_robot_control: "/robot_control"
   remap_policy: launch_remap_only
   single_chassis_publisher: fake_vel_transform
-  legacy_aliases:
-    - {legacy: "/cmd_vel_chassis", canonical: "/control/chassis_cmd_vel", subscriber: rm_serial_driver}
-    - {legacy: "/cmd_spin", canonical: "/control/spin_cmd", subscriber: rm_serial_driver}
+  legacy_aliases: []
 
 decision_routing:
   publisher: decision_node

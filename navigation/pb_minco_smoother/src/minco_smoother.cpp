@@ -7,6 +7,7 @@
  */
 
 #include "pb_minco_smoother/minco_smoother.hpp"
+#include "pb_minco_smoother/speed_limit.hpp"
 #include "pb_minco_smoother/warm_start.hpp"
 
 #include <tf2/utils.h>
@@ -40,6 +41,63 @@ bool finiteVector2(const Eigen::Vector2d &value) {
 }
 
 }  // namespace
+
+bool MincoSmoother::updateEsdfFromSnapshot(
+    const std::vector<Eigen::Vector2d> &path_points,
+    const std::string &path_frame) {
+    auto snap = dog_map::SnapshotRegistry::instance().latest();
+    switch (chooseObstacleSource(params_.obstacle_source, snap,
+                                 clock_->now().nanoseconds(),
+                                 params_.snapshot_max_age)) {
+        case ObstacleSourceChoice::FallbackNoSnapshot:
+            RCLCPP_WARN_THROTTLE(logger_, *clock_, 5000,
+                                 "obstacle_source=dog_map_shared 但没有 dog_map "
+                                 "快照（dog_map 不在同一进程？），退回 costmap");
+            return false;
+        case ObstacleSourceChoice::FallbackStale:
+            RCLCPP_WARN_THROTTLE(logger_, *clock_, 5000,
+                                 "dog_map 快照已过期（> %.2f s），退回 costmap",
+                                 params_.snapshot_max_age);
+            return false;
+        case ObstacleSourceChoice::Costmap:
+            return false;
+        case ObstacleSourceChoice::Snapshot:
+            break;
+    }
+    const std::vector<dog_map::Point2f> *pts = &snap->points;
+    std::vector<dog_map::Point2f> transformed;
+    uint64_t tf_key = 0;
+    if (!path_frame.empty() && snap->frame_id != path_frame &&
+        !snap->points.empty()) {
+        try {
+            auto ts = tf_->lookupTransform(path_frame, snap->frame_id,
+                                           tf2::TimePointZero);
+            const auto &q = ts.transform.rotation;
+            const double yaw = std::atan2(
+                2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+            const double c = std::cos(yaw), sn = std::sin(yaw);
+            const double tx = ts.transform.translation.x;
+            const double ty = ts.transform.translation.y;
+            transformed.reserve(snap->points.size());
+            for (const auto &p : snap->points) {
+                transformed.push_back(
+                    {static_cast<float>(c * p.x - sn * p.y + tx),
+                     static_cast<float>(sn * p.x + c * p.y + ty)});
+            }
+            pts = &transformed;
+            tf_key = std::hash<double>()(tx) * 31 ^ std::hash<double>()(ty) * 17 ^
+                     std::hash<double>()(yaw);
+        } catch (const std::exception &e) {
+            RCLCPP_WARN_THROTTLE(logger_, *clock_, 5000,
+                                 "dog_map 快照坐标变换 %s->%s 失败，退回 costmap",
+                                 snap->frame_id.c_str(), path_frame.c_str());
+            return false;
+        }
+    }
+    return esdf_adapter_->updateFromPoints(
+        *pts, snap->version, path_points, params_.esdf_resolution,
+        params_.robot_radius, params_.snapshot_point_resolution, tf_key);
+}
 
 void MincoSmoother::configure(
     const nav2_util::LifecycleNode::WeakPtr &parent, std::string name,
@@ -138,9 +196,24 @@ void MincoSmoother::loadParameters() {
     // 动力学约束
     declare_parameter_if_not_declared(node, plugin_name_ + ".max_vel",
                                       rclcpp::ParameterValue(2.0));
+    declare_parameter_if_not_declared(node, plugin_name_ + ".speed_check_horizon",
+                                      rclcpp::ParameterValue(3.0));
+    declare_parameter_if_not_declared(node, plugin_name_ + ".enforce_max_vel",
+                                      rclcpp::ParameterValue(true));
     declare_parameter_if_not_declared(node, plugin_name_ + ".max_acc",
                                       rclcpp::ParameterValue(2.0));
     declare_parameter_if_not_declared(node, plugin_name_ + ".safe_distance",
+                                      rclcpp::ParameterValue(0.5));
+    declare_parameter_if_not_declared(node, plugin_name_ + ".obstacle_source",
+                                      rclcpp::ParameterValue("costmap"));
+    declare_parameter_if_not_declared(node, plugin_name_ + ".robot_radius",
+                                      rclcpp::ParameterValue(0.37));
+    declare_parameter_if_not_declared(node, plugin_name_ + ".esdf_resolution",
+                                      rclcpp::ParameterValue(0.025));
+    declare_parameter_if_not_declared(
+        node, plugin_name_ + ".snapshot_point_resolution",
+        rclcpp::ParameterValue(0.05));
+    declare_parameter_if_not_declared(node, plugin_name_ + ".snapshot_max_age",
                                       rclcpp::ParameterValue(0.5));
 
     // 优化器参数
@@ -233,6 +306,21 @@ void MincoSmoother::loadParameters() {
     node->get_parameter(plugin_name_ + ".max_vel", params_.max_vel);
     node->get_parameter(plugin_name_ + ".max_acc", params_.max_acc);
     node->get_parameter(plugin_name_ + ".safe_distance", params_.safe_distance);
+    node->get_parameter(plugin_name_ + ".obstacle_source",
+                        params_.obstacle_source);
+    if (params_.obstacle_source != "costmap" &&
+        params_.obstacle_source != "dog_map_shared") {
+        RCLCPP_WARN(logger_, "未知 obstacle_source '%s'，使用 costmap",
+                    params_.obstacle_source.c_str());
+        params_.obstacle_source = "costmap";
+    }
+    node->get_parameter(plugin_name_ + ".robot_radius", params_.robot_radius);
+    node->get_parameter(plugin_name_ + ".esdf_resolution",
+                        params_.esdf_resolution);
+    node->get_parameter(plugin_name_ + ".snapshot_point_resolution",
+                        params_.snapshot_point_resolution);
+    node->get_parameter(plugin_name_ + ".snapshot_max_age",
+                        params_.snapshot_max_age);
     node->get_parameter(plugin_name_ + ".max_iterations",
                         params_.max_iterations);
     node->get_parameter(plugin_name_ + ".g_epsilon", params_.g_epsilon);
@@ -250,6 +338,10 @@ void MincoSmoother::loadParameters() {
                         params_.dense_sample_resolution);
 
     node->get_parameter(plugin_name_ + ".output_dt", params_.output_dt);
+    node->get_parameter(plugin_name_ + ".speed_check_horizon",
+                        params_.speed_check_horizon);
+    node->get_parameter(plugin_name_ + ".enforce_max_vel",
+                        params_.enforce_max_vel);
     node->get_parameter(plugin_name_ + ".publish_trajectory",
                         params_.publish_trajectory);
     node->get_parameter(plugin_name_ + ".odom_topic", params_.odom_topic);
@@ -452,229 +544,305 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
                          head_pos.x(), head_pos.y(), head_vel.x(), head_vel.y());
         }
 
-        // 2. 路径预处理：梯形速度规划 + 均匀时间重采样
-        // 直接使用确定的 head_vel 和 head_pos
-        PathProcessingResult processed = processPath(path, head_vel, head_pos);
-
-        if (!processed.success) {
-            // [真实失败] 梯形速度规划/时间重采样失败意味着无法为该路径
-            // 生成任何时间参数化——不是弃权场景。返回 false 让 BT 走恢复
-            // 分支重新规划。MPC 侧兜底：轨迹年龄超时后零输出（见函数头
-            // 注释），不会跟踪陈旧轨迹。
-            RCLCPP_WARN(logger_,
-                        "Path preprocessing (trapezoidal velocity + time "
-                        "resampling) failed: reporting failure to nav2");
-            return false;
-        }
-
-        Eigen::Matrix2Xd waypoints = processed.waypoints;
-        Eigen::VectorXd initialTimes = processed.times;
-        int numWaypoints = waypoints.cols();
-
-        if (numWaypoints < params_.min_waypoints) {
-            // [弃权] 重采样后路点不足 min_waypoints：路径太短，没有平滑
-            // 价值。返回 true + 原路径不动，避免良性场景触发 BT 恢复风暴
-            // （依据见函数头注释）。
-            RCLCPP_WARN(logger_,
-                        "Too few waypoints after resampling (%d < %d): "
-                        "smoother abstains and keeps the original path",
-                        numWaypoints, params_.min_waypoints);
-            return true;
-        }
-
-        int pieceNum = numWaypoints - 1;
-
-        // 3. 构建边界条件（S=3 需要 PVA: 位置、速度、加速度）
+        // 2-9. 求解一次（路径预处理 + 两阶段优化）。头部 PVA 固定不变，
+        // plan_speed 只影响梯形规划/时间分配。返回 0=成功 1=弃权 2=失败。
         Eigen::Matrix<double, 2, 3> headPVA, tailPVA;
+        int pieceNum = 0;
+        Eigen::Matrix2Xd finalInnerPts;
+        auto solveOnce = [&](double plan_speed,
+                             Trajectory<5, 2> &out_traj) -> int {
+            // 2. 路径预处理：梯形速度规划 + 均匀时间重采样
+            // 直接使用确定的 head_vel 和 head_pos
+            PathProcessingResult processed = processPath(path, head_vel, head_pos, plan_speed);
 
-        // 终点边界：位置为路径终点，速度和加速度为零（停止状态）
-        tailPVA.col(0) = waypoints.col(numWaypoints - 1);  // 位置
-        tailPVA.col(1) = Eigen::Vector2d::Zero();          // 速度
-        tailPVA.col(2) = Eigen::Vector2d::Zero();          // 加速度
-
-        // 起点边界：使用热启动的 PVA
-        headPVA.col(0) = head_pos;  // 位置
-        headPVA.col(1) = head_vel;  // 速度
-        headPVA.col(2) = head_acc;  // 加速度（投影继承或静止启动）
-
-        // 4. 提取中间路点（不包含首尾）
-        Eigen::Matrix2Xd innerPoints(2, pieceNum - 1);
-        for (int i = 0; i < pieceNum - 1; ++i) {
-            innerPoints.col(i) = waypoints.col(i + 1);
-        }
-
-        // 4.1 发布中间路点可视化（便于调试观察均匀时间分配后的路点位置）
-        if (waypoints_marker_pub_ &&
-            waypoints_marker_pub_->get_subscription_count() > 0) {
-            publishWaypointsVisualization(waypoints, path.header);
-        }
-
-        // 5. 更新 ESDF（两阶段共用）
-        // Step 5.1: 从下采样后的路点构建路径点向量
-        std::vector<Eigen::Vector2d> path_points;
-        path_points.reserve(waypoints.cols());
-        for (int i = 0; i < waypoints.cols(); ++i) {
-            path_points.emplace_back(waypoints.col(i));
-        }
-
-        // Step 5.2: 获取 Costmap 指针并更新局部 ESDF
-        auto costmap = costmap_sub_->getCostmap();
-        bool esdf_available = false;
-        if (costmap && esdf_adapter_) {
-            bool esdf_ok =
-                esdf_adapter_->updateSnapshot(costmap.get(), path_points);
-            if (esdf_ok) {
-                esdf_available = true;
-                RCLCPP_DEBUG(logger_, "使用 Costmap ESDF 快照进行优化");
-            } else {
+            if (!processed.success) {
+                // [真实失败] 梯形速度规划/时间重采样失败意味着无法为该路径
+                // 生成任何时间参数化——不是弃权场景。返回 false 让 BT 走恢复
+                // 分支重新规划。MPC 侧兜底：轨迹年龄超时后零输出（见函数头
+                // 注释），不会跟踪陈旧轨迹。
                 RCLCPP_WARN(logger_,
-                            "Costmap ESDF 快照更新失败，优化可能无避障");
-            }
-        } else {
-            RCLCPP_WARN(logger_, "无法获取 Costmap，优化将无避障功能");
-        }
-
-        // ====================================================================
-        // ========== 第一阶段：Shape Optimization（形状优化） ===========
-        // ====================================================================
-        // 目标：快速获得合理的几何形状和初步的时间分配
-        // 使用放松的约束权重，主要优化轨迹形状
-        {
-            MincoOptimizerConfig stage1_config;
-            stage1_config.weight_smooth = params_.stage1_weight_smooth;
-            stage1_config.weight_obstacle = params_.stage1_weight_obstacle;
-            stage1_config.weight_feasibility =
-                params_.stage1_weight_feasibility;
-            stage1_config.weight_time = params_.stage1_weight_time;
-            stage1_config.weight_mean_time = params_.stage1_weight_mean_time;
-            stage1_config.mean_time_lower_bound = params_.mean_time_lower_bound;
-            stage1_config.mean_time_upper_bound = params_.mean_time_upper_bound;
-            stage1_config.max_vel = params_.max_vel;
-            stage1_config.max_acc = params_.max_acc;
-            stage1_config.safe_distance = params_.safe_distance;
-            stage1_config.max_iterations = params_.stage1_max_iterations;
-            stage1_config.g_epsilon = params_.g_epsilon;
-            stage1_config.integral_resolution = params_.integral_resolution;
-            // stage1 最多占用总预算的 40%（含已消耗的前处理时间）
-            stage1_config.time_budget_sec = std::max(
-                0.005, max_time.seconds() * 0.4 -
-                           std::chrono::duration<double>(steady_clock::now() -
-                                                         start_time)
-                               .count());
-
-            stage1_optimizer_->setConfig(stage1_config);
-            if (esdf_available) {
-                stage1_optimizer_->setESDFInterface(esdf_adapter_);
+                            "Path preprocessing (trapezoidal velocity + time "
+                            "resampling) failed: reporting failure to nav2");
+                return 2;
             }
 
-            stage1_optimizer_->initialize(headPVA, tailPVA, pieceNum);
+            Eigen::Matrix2Xd waypoints = processed.waypoints;
+            Eigen::VectorXd initialTimes = processed.times;
+            int numWaypoints = waypoints.cols();
 
-            // 检查时间限制
-            auto elapsed = steady_clock::now() - start_time;
-            if (elapsed >
-                std::chrono::duration<double>(max_time.seconds() * 0.4)) {
+            if (numWaypoints < params_.min_waypoints) {
+                // [弃权] 重采样后路点不足 min_waypoints：路径太短，没有平滑
+                // 价值。返回 true + 原路径不动，避免良性场景触发 BT 恢复风暴
+                // （依据见函数头注释）。
                 RCLCPP_WARN(logger_,
-                            "MINCO smoother timed out during stage1 init");
-                return false;
+                            "Too few waypoints after resampling (%d < %d): "
+                            "smoother abstains and keeps the original path",
+                            numWaypoints, params_.min_waypoints);
+                return 1;
             }
 
-            bool stage1_success =
-                stage1_optimizer_->optimize(innerPoints, initialTimes);
+            pieceNum = numWaypoints - 1;
 
-            if (!stage1_success) {
-                // [真实失败] MincoOptimizer::optimize 仅在 L-BFGS 真实失败
-                // （NaN 代价/梯度、非法参数、线搜索塌缩等，见其返回码
-                // 分类注释）时返回 false——迭代/线搜索预算耗尽不算失败。
-                // stage1 是 stage2 的初值来源：初值可疑时继续 stage2 只会
-                // 把病态解发布出去。与 stage2 失败同样返回 false，保持
-                // 两条优化路径的调用方检查逻辑一致。
-                RCLCPP_WARN(logger_,
-                            "Stage 1 (shape) optimization failed: reporting "
-                            "failure to nav2");
-                return false;
+            // 3. 构建边界条件（S=3 需要 PVA: 位置、速度、加速度）
+
+            // 终点边界：位置为路径终点，速度和加速度为零（停止状态）
+            tailPVA.col(0) = waypoints.col(numWaypoints - 1);  // 位置
+            tailPVA.col(1) = Eigen::Vector2d::Zero();          // 速度
+            tailPVA.col(2) = Eigen::Vector2d::Zero();          // 加速度
+
+            // 起点边界：使用热启动的 PVA
+            headPVA.col(0) = head_pos;  // 位置
+            headPVA.col(1) = head_vel;  // 速度
+            headPVA.col(2) = head_acc;  // 加速度（投影继承或静止启动）
+
+            // 4. 提取中间路点（不包含首尾）
+            Eigen::Matrix2Xd innerPoints(2, pieceNum - 1);
+            for (int i = 0; i < pieceNum - 1; ++i) {
+                innerPoints.col(i) = waypoints.col(i + 1);
             }
 
-            // 使用第一阶段的优化结果作为第二阶段的初值
-            innerPoints = stage1_optimizer_->getOptimizedPoints();
-            initialTimes = stage1_optimizer_->getOptimizedTimes();
-
-            // 发布第一阶段轨迹可视化
-            if (params_.publish_trajectory && stage1_trajectory_pub_ &&
-                stage1_trajectory_pub_->get_subscription_count() > 0) {
-                Trajectory<5, 2> stage1Traj;
-                stage1_optimizer_->getTrajectory(stage1Traj);
-                auto stage1_path = trajectoryToPath(stage1Traj, path.header);
-                stage1_trajectory_pub_->publish(stage1_path);
-            }
-        }
-
-        // ====================================================================
-        // ========== 第二阶段：Kinematic & Feasibility Optimization ====
-        // ====================================================================
-        // 目标：满足严格的动力学约束和安全距离
-        // 输入：使用第一阶段优化后的路点和时间作为初值
-        {
-            MincoOptimizerConfig stage2_config;
-            stage2_config.weight_smooth = params_.weight_smooth;
-            stage2_config.weight_obstacle = params_.weight_obstacle;
-            stage2_config.weight_feasibility = params_.weight_feasibility;
-            stage2_config.weight_time = params_.weight_time;
-            stage2_config.weight_mean_time = params_.weight_mean_time;
-            stage2_config.mean_time_lower_bound = params_.mean_time_lower_bound;
-            stage2_config.mean_time_upper_bound = params_.mean_time_upper_bound;
-            stage2_config.max_vel = params_.max_vel;
-            stage2_config.max_acc = params_.max_acc;
-            stage2_config.safe_distance = params_.safe_distance;
-            stage2_config.max_iterations = params_.max_iterations;
-            stage2_config.g_epsilon = params_.g_epsilon;
-            stage2_config.integral_resolution = params_.integral_resolution;
-            // stage2 使用剩余预算；超时则以 best-so-far 收尾
-            stage2_config.time_budget_sec = std::max(
-                0.005, max_time.seconds() -
-                           std::chrono::duration<double>(steady_clock::now() -
-                                                         start_time)
-                               .count());
-
-            optimizer_->setConfig(stage2_config);
-            if (esdf_available) {
-                optimizer_->setESDFInterface(esdf_adapter_);
+            // 4.1 发布中间路点可视化（便于调试观察均匀时间分配后的路点位置）
+            if (waypoints_marker_pub_ &&
+                waypoints_marker_pub_->get_subscription_count() > 0) {
+                publishWaypointsVisualization(waypoints, path.header);
             }
 
-            optimizer_->initialize(headPVA, tailPVA, pieceNum);
-
-            // 检查时间限制
-            auto elapsed = steady_clock::now() - start_time;
-            if (elapsed > std::chrono::duration<double>(max_time.seconds())) {
-                RCLCPP_WARN(logger_,
-                            "MINCO smoother timed out during stage2 init");
-                return false;
+            // 5. 更新 ESDF（两阶段共用）
+            // Step 5.1: 从下采样后的路点构建路径点向量
+            std::vector<Eigen::Vector2d> path_points;
+            path_points.reserve(waypoints.cols());
+            for (int i = 0; i < waypoints.cols(); ++i) {
+                path_points.emplace_back(waypoints.col(i));
             }
 
-            bool success = optimizer_->optimize(innerPoints, initialTimes);
-            if (success && optimizer_->timedOut()) {
-                RCLCPP_WARN_THROTTLE(
-                    logger_, *clock_, 5000,
-                    "MINCO stage2 hit time budget (%.0f ms); using "
-                    "best-so-far solution",
-                    max_time.seconds() * 1000.0);
+            // Step 5.2: 更新局部 ESDF。dog_map_shared 优先读进程内快照，
+            // 取不到（独立进程 / 过期 / 坐标变换失败）则退回 costmap。
+            bool esdf_available = false;
+            if (params_.obstacle_source == "dog_map_shared" && esdf_adapter_) {
+                esdf_available =
+                    updateEsdfFromSnapshot(path_points, path.header.frame_id);
+            }
+            if (!esdf_available) {
+                auto costmap = costmap_sub_->getCostmap();
+                if (costmap && esdf_adapter_) {
+                    bool esdf_ok = esdf_adapter_->updateSnapshot(costmap.get(),
+                                                                 path_points);
+                    if (esdf_ok) {
+                        esdf_available = true;
+                        RCLCPP_DEBUG(logger_, "使用 Costmap ESDF 快照进行优化");
+                    } else {
+                        RCLCPP_WARN(logger_,
+                                    "Costmap ESDF 快照更新失败，优化可能无避障");
+                    }
+                } else {
+                    RCLCPP_WARN(logger_, "无法获取 Costmap，优化将无避障功能");
+                }
             }
 
-            if (!success) {
-                // [真实失败] 最终阶段优化失败（L-BFGS 真实失败，语义同
-                // stage1 注释）：不发布轨迹、不缓存轨迹、不改写 path，
-                // 返回 false 让 BT 进入恢复分支重新规划。MPC 侧兜底：
-                // hero_mpc_controller 轨迹年龄超时后输出零速度，机器人
-                // 减速停止而非沿陈旧轨迹冲行（依据见函数头注释）。
-                RCLCPP_WARN(logger_,
-                            "Stage 2 (feasibility) optimization failed: "
-                            "reporting failure to nav2");
-                return false;
-            }
-        }
+            // ====================================================================
+            // ========== 第一阶段：Shape Optimization（形状优化） ===========
+            // ====================================================================
+            // 目标：快速获得合理的几何形状和初步的时间分配
+            // 使用放松的约束权重，主要优化轨迹形状
+            {
+                MincoOptimizerConfig stage1_config;
+                stage1_config.weight_smooth = params_.stage1_weight_smooth;
+                stage1_config.weight_obstacle = params_.stage1_weight_obstacle;
+                stage1_config.weight_feasibility =
+                    params_.stage1_weight_feasibility;
+                stage1_config.weight_time = params_.stage1_weight_time;
+                stage1_config.weight_mean_time = params_.stage1_weight_mean_time;
+                stage1_config.mean_time_lower_bound = params_.mean_time_lower_bound;
+                stage1_config.mean_time_upper_bound = params_.mean_time_upper_bound;
+                stage1_config.max_vel = params_.max_vel;
+                stage1_config.max_acc = params_.max_acc;
+                stage1_config.safe_distance = params_.safe_distance;
+                stage1_config.max_iterations = params_.stage1_max_iterations;
+                stage1_config.g_epsilon = params_.g_epsilon;
+                stage1_config.integral_resolution = params_.integral_resolution;
+                // stage1 最多占用总预算的 40%（含已消耗的前处理时间）
+                stage1_config.time_budget_sec = std::max(
+                    0.005, max_time.seconds() * 0.4 -
+                               std::chrono::duration<double>(steady_clock::now() -
+                                                             start_time)
+                                   .count());
 
-        // 10. 获取优化后的轨迹 (S=3, Quintic, 2D)
+                stage1_optimizer_->setConfig(stage1_config);
+                if (esdf_available) {
+                    stage1_optimizer_->setESDFInterface(esdf_adapter_);
+                }
+
+                stage1_optimizer_->initialize(headPVA, tailPVA, pieceNum);
+
+                // 检查时间限制
+                auto elapsed = steady_clock::now() - start_time;
+                if (elapsed >
+                    std::chrono::duration<double>(max_time.seconds() * 0.4)) {
+                    RCLCPP_WARN(logger_,
+                                "MINCO smoother timed out during stage1 init");
+                    return 2;
+                }
+
+                bool stage1_success =
+                    stage1_optimizer_->optimize(innerPoints, initialTimes);
+
+                if (!stage1_success) {
+                    // [真实失败] MincoOptimizer::optimize 仅在 L-BFGS 真实失败
+                    // （NaN 代价/梯度、非法参数、线搜索塌缩等，见其返回码
+                    // 分类注释）时返回 false——迭代/线搜索预算耗尽不算失败。
+                    // stage1 是 stage2 的初值来源：初值可疑时继续 stage2 只会
+                    // 把病态解发布出去。与 stage2 失败同样返回 false，保持
+                    // 两条优化路径的调用方检查逻辑一致。
+                    RCLCPP_WARN(logger_,
+                                "Stage 1 (shape) optimization failed: reporting "
+                                "failure to nav2");
+                    return 2;
+                }
+
+                // 使用第一阶段的优化结果作为第二阶段的初值
+                innerPoints = stage1_optimizer_->getOptimizedPoints();
+                initialTimes = stage1_optimizer_->getOptimizedTimes();
+
+                // 发布第一阶段轨迹可视化
+                if (params_.publish_trajectory && stage1_trajectory_pub_ &&
+                    stage1_trajectory_pub_->get_subscription_count() > 0) {
+                    Trajectory<5, 2> stage1Traj;
+                    stage1_optimizer_->getTrajectory(stage1Traj);
+                    auto stage1_path = trajectoryToPath(stage1Traj, path.header);
+                    stage1_trajectory_pub_->publish(stage1_path);
+                }
+            }
+
+            // ====================================================================
+            // ========== 第二阶段：Kinematic & Feasibility Optimization ====
+            // ====================================================================
+            // 目标：满足严格的动力学约束和安全距离
+            // 输入：使用第一阶段优化后的路点和时间作为初值
+            {
+                MincoOptimizerConfig stage2_config;
+                stage2_config.weight_smooth = params_.weight_smooth;
+                stage2_config.weight_obstacle = params_.weight_obstacle;
+                stage2_config.weight_feasibility = params_.weight_feasibility;
+                stage2_config.weight_time = params_.weight_time;
+                stage2_config.weight_mean_time = params_.weight_mean_time;
+                stage2_config.mean_time_lower_bound = params_.mean_time_lower_bound;
+                stage2_config.mean_time_upper_bound = params_.mean_time_upper_bound;
+                stage2_config.max_vel = params_.max_vel;
+                stage2_config.max_acc = params_.max_acc;
+                stage2_config.safe_distance = params_.safe_distance;
+                stage2_config.max_iterations = params_.max_iterations;
+                stage2_config.g_epsilon = params_.g_epsilon;
+                stage2_config.integral_resolution = params_.integral_resolution;
+                // stage2 使用剩余预算；超时则以 best-so-far 收尾
+                stage2_config.time_budget_sec = std::max(
+                    0.005, max_time.seconds() -
+                               std::chrono::duration<double>(steady_clock::now() -
+                                                             start_time)
+                                   .count());
+
+                optimizer_->setConfig(stage2_config);
+                if (esdf_available) {
+                    optimizer_->setESDFInterface(esdf_adapter_);
+                }
+
+                optimizer_->initialize(headPVA, tailPVA, pieceNum);
+
+                // 检查时间限制
+                auto elapsed = steady_clock::now() - start_time;
+                if (elapsed > std::chrono::duration<double>(max_time.seconds())) {
+                    RCLCPP_WARN(logger_,
+                                "MINCO smoother timed out during stage2 init");
+                    return 2;
+                }
+
+                bool success = optimizer_->optimize(innerPoints, initialTimes);
+                if (success && optimizer_->timedOut()) {
+                    RCLCPP_WARN_THROTTLE(
+                        logger_, *clock_, 5000,
+                        "MINCO stage2 hit time budget (%.0f ms); using "
+                        "best-so-far solution",
+                        max_time.seconds() * 1000.0);
+                }
+
+                if (!success) {
+                    // [真实失败] 最终阶段优化失败（L-BFGS 真实失败，语义同
+                    // stage1 注释）：不发布轨迹、不缓存轨迹、不改写 path，
+                    // 返回 false 让 BT 进入恢复分支重新规划。MPC 侧兜底：
+                    // hero_mpc_controller 轨迹年龄超时后输出零速度，机器人
+                    // 减速停止而非沿陈旧轨迹冲行（依据见函数头注释）。
+                    RCLCPP_WARN(logger_,
+                                "Stage 2 (feasibility) optimization failed: "
+                                "reporting failure to nav2");
+                    return 2;
+                }
+            }
+
+            out_traj = Trajectory<5, 2>();
+            optimizer_->getTrajectory(out_traj);
+            finalInnerPts = optimizer_->getOptimizedPoints();
+            return 0;
+        };
+
+        // 10. 首次求解；峰值速度超 max_vel*1.02 时，用同样的头 PVA 和终点、
+        // 降低梯形规划速度（多分配时间）重解，最多 2 次，保留峰值最低者。
+        // 头状态绝不改动，保证与交接参考连续。
         Trajectory<5, 2> optimizedTraj;
-        optimizer_->getTrajectory(optimizedTraj);
+        {
+            const int rc = solveOnce(params_.max_vel, optimizedTraj);
+            if (rc == 1) return true;
+            if (rc == 2) return false;
+        }
+        if (params_.enforce_max_vel) {
+            const double horizon = std::isfinite(params_.speed_check_horizon) &&
+                                       params_.speed_check_horizon > 0.0
+                                   ? params_.speed_check_horizon
+                                   : 1e18;
+            // 重解速度下限：不低于 0.6*max_vel，避免为远处的超速把整条路径压得过慢
+            constexpr double kMinPlanSpeedRatio = 0.6;
+            double best_peak = pb_minco::densePeakSpeed(optimizedTraj, horizon);
+            const double first_peak = best_peak;
+            double plan_speed = params_.max_vel;
+            int attempts = 0;
+            for (; attempts < 2 && std::isfinite(best_peak) &&
+                   best_peak > params_.max_vel * 1.02;
+                 ++attempts) {
+                const double floor_speed = kMinPlanSpeedRatio * params_.max_vel;
+                if (plan_speed <= floor_speed * (1.0 + 1e-9)) break;
+                plan_speed = pb_minco::nextPlanSpeed(plan_speed, params_.max_vel,
+                                                     best_peak, kMinPlanSpeedRatio);
+                Trajectory<5, 2> retry;
+                Eigen::Matrix2Xd saved_pts = finalInnerPts;
+                const int saved_pieces = pieceNum;
+                if (solveOnce(plan_speed, retry) != 0) {
+                    finalInnerPts = saved_pts;
+                    pieceNum = saved_pieces;
+                    break;
+                }
+                const double peak = pb_minco::densePeakSpeed(retry, horizon);
+                const double dur = retry.getTotalDuration();
+                if (retry.getPieceNum() > 0 && std::isfinite(dur) &&
+                    dur > 0.0 && dur <= kMaxTrajectoryDurationSeconds &&
+                    peak < best_peak) {
+                    best_peak = peak;
+                    optimizedTraj = retry;
+                } else {
+                    finalInnerPts = saved_pts;
+                    pieceNum = saved_pieces;
+                }
+            }
+            if (attempts > 0) {
+                RCLCPP_INFO_THROTTLE(
+                    logger_, *clock_, 2000,
+                    "MINCO 峰值速度 %.3f > max_vel %.3f*1.02，降速重解 %d 次后 %.3f",
+                    first_peak, params_.max_vel, attempts, best_peak);
+            }
+            if (best_peak > params_.max_vel * 1.02) {
+                RCLCPP_WARN_THROTTLE(
+                    logger_, *clock_, 2000,
+                    "MINCO 重解后峰值速度仍为 %.3f > max_vel %.3f*1.02，发布最优解",
+                    best_peak, params_.max_vel);
+            }
+        }
 
         const double optimized_duration = optimizedTraj.getTotalDuration();
         if (optimizedTraj.getPieceNum() <= 0 ||
@@ -725,7 +893,7 @@ bool MincoSmoother::smooth(nav_msgs::msg::Path &path,
             // 构建包含首尾的完整路点矩阵
             Eigen::Matrix2Xd finalWaypoints(2, pieceNum + 1);
             finalWaypoints.col(0) = headPVA.col(0);
-            const auto &optPts = optimizer_->getOptimizedPoints();
+            const auto &optPts = finalInnerPts;
             for (int i = 0; i < pieceNum - 1; ++i) {
                 finalWaypoints.col(i + 1) = optPts.col(i);
             }
@@ -1123,7 +1291,7 @@ interfaces::msg::MincoTrajectory MincoSmoother::trajectoryToMsg(
 // 路径预处理函数（梯形速度规划 + 均匀时间重采样）
 MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     const nav_msgs::msg::Path &path, const Eigen::Vector2d &start_vel,
-    const Eigen::Vector2d &start_pose) {
+    const Eigen::Vector2d &start_pose, double plan_speed) {
     PathProcessingResult result;
     result.success = false;
 
@@ -1260,21 +1428,24 @@ MincoSmoother::PathProcessingResult MincoSmoother::processPath(
     // Step 2 前向-后向速度传播
     // 2.0 构筑允许超速缓冲的 "基准限速线"
     double start_speed = start_vel.norm();
-    std::vector<double> speed_limits(dense_samples.size(), params_.max_vel);
+    const double v_plan = (std::isfinite(plan_speed) && plan_speed > 0.0)
+                              ? std::min(plan_speed, params_.max_vel)
+                              : params_.max_vel;
+    std::vector<double> speed_limits(dense_samples.size(), v_plan);
 
-    if (start_speed > params_.max_vel) {
+    if (start_speed > v_plan) {
         speed_limits[0] = start_speed;
         for (size_t i = 1; i < dense_samples.size(); ++i) {
             double ds = dense_samples[i].equiv_distance -
                         dense_samples[i - 1].equiv_distance;
             double v_prev_limit = speed_limits[i - 1];
             // 只在仍处于超速减速缓冲期时放宽限速
-            if (v_prev_limit > params_.max_vel) {
+            if (v_prev_limit > v_plan) {
                 // 允许以最大的合理减速度降到 max_vel
                 double relaxed_v =
                     std::sqrt(std::max(0.0, v_prev_limit * v_prev_limit -
                                                 2.0 * params_.max_acc * ds));
-                speed_limits[i] = std::max(params_.max_vel, relaxed_v);
+                speed_limits[i] = std::max(v_plan, relaxed_v);
             }
         }
     }

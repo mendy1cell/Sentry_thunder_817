@@ -1,0 +1,26 @@
+Log file created at: 2026/11/12 20:27:33
+Running on machine: ben-TX-Gaming-FA608UM-FA608UM
+Running duration (h:mm:ss): 0:00:00
+Log line format: [IWEF]yyyymmdd hh:mm:ss.uuuuuu threadid file:line] msg
+I20261112 20:27:33.406464 90416 RmReceiveDecoder.cpp:64] [ReceiveDecoder] config ok: device='/dev/ttyACM0' baud=115200 timestamp_offset=0.006 (reserved field)
+I20261112 20:27:33.406746 90416 RmReceiveDecoder.cpp:70] [ReceiveDecoder] referee passthrough enabled
+I20261112 20:27:33.407320 90416 HikCameraManagerBase.cpp:51] [CameraManager] config ok: serial='DA9066224' exposure=3000us gain=14.7 roi=(0,112 1440x800) fps=0 camera_info=config/plugins/camera_info.yaml
+I20261112 20:27:33.407743 90416 ClassicDetector.cpp:110] [ClassicDetector] declare OK: binary_thres=80 classifier_threshold=0.8 use_pca=1 model=/home/ben/VSG/Sentry_thunder_817/vision/autoaim/output/models/mlp.onnx (swap-in alternative to ThunderDetector on image_front/nn_front; never assemble both in one list)
+I20261112 20:27:33.408041 90416 RmTrackerManager.cpp:192] [TrackerManager] declare OK: filter=ukf match_dist=0.75 match_yaw=1 dz_lpf_alpha=0.2 dz_max_step=0.012 extrinsics xyz=[0.15, 0, -0.01] rpy=[-1.5708, 0, -1.5708]
+I20261112 20:27:33.408520 90416 PlannerControl.cpp:134] [PlannerControl] config ok: front_fresh_timeout=0.25 rear_camera_yaw_offset=3.14159 rear_lock_rel_yaw_th=0.261799 rear_handoff_done_th=0.0872665 rear_handoff_timeout_sec=2 rear_lock_confirm_frames=3 rear_target_default_radius=0.26 rear_camera_info=/home/ben/VSG/Sentry_thunder_817/vision/autoaim/config/plugins/camera_info_rear.yaml (fx=1774.22 fy=1772.69) rune(bullet_speed=28 gravity=9.8) rune_engine=legacy
+I20261112 20:27:33.408717 90416 SendEncoderPlugin.cpp:55] [SendEncoder] protocol dialect = sentry (sentry 车: 0xA5 byte1 = tracking bit0 | allow_fire bit1 | id bits2-4 | armors_num bits5-7; authority: thunder_sentry_new404 usb_task.h)
+I20261112 20:27:33.408795 90416 main.cpp:187] [app] context initialized; plugin thread groups are running
+W20261112 20:27:33.408969 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+I20261112 20:27:33.494753 90419 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:27:33.494838 90419 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+I20261112 20:27:33.495852 90419 ClassicDetector.cpp:140] [ClassicDetector] classifier loaded: /home/ben/VSG/Sentry_thunder_817/vision/autoaim/output/models/mlp.onnx (mlp.onnx on CPU)
+W20261112 20:27:34.315183 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:35.222580 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:36.128731 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:37.035420 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:37.941854 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:38.846195 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:39.749075 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:40.654832 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:41.560427 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')
+W20261112 20:27:42.467124 90418 RmReceiveDecoder.cpp:100] [ReceiveDecoder] serial device not available: open(/dev/ttyACM0): No such file or directory (retrying at ~1 Hz, device='/dev/ttyACM0')

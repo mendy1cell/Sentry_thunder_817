@@ -1,0 +1,11 @@
+{
+    "model_path": "output/models/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx",
+    "device": "GPU",
+    "camera_info_path": "config/plugins/camera_info.yaml",
+    "confidence_threshold": 0.5,
+    "rune_model_path": "output/models/Rune-v8n-fp16-20260624.onnx",
+    "rune": {
+        "device": "GPU",
+        "confidence_threshold": 0.5
+    }
+}

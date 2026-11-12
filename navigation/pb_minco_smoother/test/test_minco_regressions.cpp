@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -20,6 +22,7 @@
 
 #include "pb_minco_smoother/costmap_esdf_adapter.hpp"
 #include "pb_minco_smoother/minco_optimizer.hpp"
+#include "pb_minco_smoother/speed_limit.hpp"
 #include "pb_minco_smoother/warm_start.hpp"
 
 namespace {
@@ -335,3 +338,312 @@ TEST(PositionVelocity, TooLittleHistoryMeansNoVelocity) {
     EXPECT_TRUE(pb_minco::velocityFromPositions(history).isZero());
 }
 
+
+// ---------------------------------------------------------------------------
+// 硬速度上限：优化器的 max_vel 只是软惩罚，解出的峰值可超限；
+// enforceSpeedLimit 必须把密集采样峰值压到 max_vel*1.02 以内。
+// ---------------------------------------------------------------------------
+namespace {
+
+MincoOptimizerConfig realCarConfig() {
+    MincoOptimizerConfig c = simConfig();
+    c.max_vel = 0.5;
+    c.max_acc = 2.0;
+    return c;
+}
+
+// 90 度急转弯路径（先沿 +x 再沿 +y），均匀时间分段，带非零头 PVA。
+Trajectory<5, 2> solveSharpTurn(const MincoOptimizerConfig &cfg,
+                                double total_time,
+                                const Eigen::Matrix<double, 2, 3> &head_in) {
+    const int pieces = 24;
+    const double leg = 2.0;
+    std::vector<Eigen::Vector2d> pts;
+    for (int i = 0; i <= pieces; ++i) {
+        const double u = 2.0 * leg * i / pieces;
+        pts.emplace_back(u <= leg ? Eigen::Vector2d(u, 0.0)
+                                  : Eigen::Vector2d(leg, u - leg));
+    }
+    Eigen::Matrix<double, 2, 3> head = head_in;
+    Eigen::Matrix<double, 2, 3> tail = Eigen::Matrix<double, 2, 3>::Zero();
+    head.col(0) = pts.front();
+    tail.col(0) = pts.back();
+    Eigen::Matrix2Xd inner(2, pieces - 1);
+    for (int i = 0; i < pieces - 1; ++i) inner.col(i) = pts[i + 1];
+    MincoOptimizer optimizer;
+    optimizer.setConfig(cfg);
+    optimizer.initialize(head, tail, pieces);
+    EXPECT_TRUE(optimizer.optimize(
+        inner, Eigen::VectorXd::Constant(pieces, total_time / pieces)));
+    Trajectory<5, 2> traj;
+    optimizer.getTrajectory(traj);
+    return traj;
+}
+
+}  // namespace
+
+TEST(SpeedLimit, ReSolveWithMoreTimeKeepsHeadAndLowersPeak) {
+    const MincoOptimizerConfig cfg = realCarConfig();
+    Eigen::Matrix<double, 2, 3> head = Eigen::Matrix<double, 2, 3>::Zero();
+    head.col(1) << 0.3, 0.0;   // 头速度
+    head.col(2) << 0.2, 0.0;   // 头加速度
+    // 初始时间故意偏紧，逼出软约束超限
+    double total = 6.0;
+    auto t0 = std::chrono::steady_clock::now();
+    Trajectory<5, 2> best = solveSharpTurn(cfg, total, head);
+    const double first_ms = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+    const double first_peak = pb_minco::densePeakSpeed(best, 3.0);
+    double best_peak = first_peak;
+    int attempts = 0;
+    auto t1 = std::chrono::steady_clock::now();
+    for (; attempts < 2 && best_peak > cfg.max_vel * 1.02; ++attempts) {
+        total *= best_peak / (cfg.max_vel * 1.01);
+        Trajectory<5, 2> retry = solveSharpTurn(cfg, total, head);
+        const double peak = pb_minco::densePeakSpeed(retry, 3.0);
+        if (peak < best_peak) {
+            best_peak = peak;
+            best = retry;
+        }
+    }
+    const double extra_ms = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t1).count();
+    std::printf("SharpTurn: first_peak=%.4f final_peak=%.4f attempts=%d "
+                "first_solve=%.1f ms extra=%.1f ms\n",
+                first_peak, best_peak, attempts, first_ms, extra_ms);
+    // 头 PVA 精确保持
+    EXPECT_NEAR((best[0].getPos(0.0) - Eigen::Vector2d(0, 0)).norm(), 0.0, 1e-9);
+    EXPECT_NEAR((best[0].getVel(0.0) - head.col(1)).norm(), 0.0, 1e-9);
+    EXPECT_NEAR((best[0].getAcc(0.0) - head.col(2)).norm(), 0.0, 1e-9);
+    if (first_peak > cfg.max_vel * 1.02) {
+        EXPECT_LT(best_peak, first_peak);
+    }
+    EXPECT_LE(best_peak, cfg.max_vel * 1.02);
+}
+
+TEST(SpeedLimit, OverspeedBeyondCheckWindowIsIgnored) {
+    // 第 1 段 4 s、0.3 m/s 匀速；第 2 段 1 s、1.0 m/s 匀速（超速在窗口外）
+    Piece<5, 2>::CoefficientMat slow = Piece<5, 2>::CoefficientMat::Zero();
+    slow(0, 4) = 0.3;
+    Piece<5, 2>::CoefficientMat fast = Piece<5, 2>::CoefficientMat::Zero();
+    fast(0, 4) = 1.0;
+    fast(0, 5) = 1.2;
+    Trajectory<5, 2> traj;
+    traj.emplace_back(4.0, slow);
+    traj.emplace_back(1.0, fast);
+    EXPECT_GT(pb_minco::densePeakSpeed(traj), 0.9);
+    EXPECT_LE(pb_minco::densePeakSpeed(traj, 3.0), 0.3 + 1e-9);
+    // 窗口内含超速段则能检出
+    EXPECT_GT(pb_minco::densePeakSpeed(traj, 4.5), 0.9);
+}
+
+TEST(SpeedLimit, PlanSpeedFloorRespected) {
+    // 峰值 2.3 倍 max_vel：不降到 0.6*max_vel 以下
+    EXPECT_NEAR(pb_minco::nextPlanSpeed(0.5, 0.5, 0.5 * 2.3), 0.3, 1e-12);
+    // 小幅超速：按比例降低
+    EXPECT_NEAR(pb_minco::nextPlanSpeed(0.5, 0.5, 0.55), 0.5 * 1.01 / 1.1,
+                1e-12);
+}
+
+// ============================================================
+// 任务 2.3：障碍来源（costmap / dog_map 快照）与 ESDF 脏标记
+// ============================================================
+#include "pb_minco_smoother/obstacle_source.hpp"
+
+namespace {
+
+constexpr double kRes = 0.05;
+constexpr double kRadius = 0.37;  // nav2_params.yaml local/global_costmap.robot_radius
+
+// 按 fast_layer + Nav2 InflationLayer 的规则构造 costmap：
+// 占据点 -> LETHAL；欧氏距离(栅格) <= ceil(r/res) 的其他栅格 -> INSCRIBED。
+nav2_costmap_2d::Costmap2D makeInflatedCostmap(
+    const std::vector<dog_map::Point2f>& pts, double radius) {
+    nav2_costmap_2d::Costmap2D cm(160, 160, kRes, -4.0, -4.0,
+                                  nav2_costmap_2d::NO_INFORMATION);
+    std::vector<std::pair<int, int>> lethal;
+    for (const auto& p : pts) {
+        unsigned int mx = 0, my = 0;
+        if (cm.worldToMap(p.x, p.y, mx, my)) {
+            lethal.emplace_back(mx, my);
+        }
+    }
+    const int rc = static_cast<int>(std::ceil(radius / kRes));
+    for (const auto& c : lethal) {
+        for (int dy = -rc; dy <= rc; ++dy) {
+            for (int dx = -rc; dx <= rc; ++dx) {
+                if (std::hypot(dx, dy) > rc + 1e-9) continue;
+                int x = c.first + dx, y = c.second + dy;
+                if (x < 0 || y < 0 || x >= 160 || y >= 160) continue;
+                if (cm.getCost(x, y) == nav2_costmap_2d::LETHAL_OBSTACLE) continue;
+                cm.setCost(x, y, nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+            }
+        }
+    }
+    for (const auto& c : lethal) {
+        cm.setCost(c.first, c.second, nav2_costmap_2d::LETHAL_OBSTACLE);
+    }
+    return cm;
+}
+
+// 点取格中心，保证与 costmap 格一一对应。
+dog_map::Point2f cellCenter(int ix, int iy) {
+    return {static_cast<float>((ix + 0.5) * kRes),
+            static_cast<float>((iy + 0.5) * kRes)};
+}
+
+std::vector<dog_map::Point2f> makeObstaclePoints() {
+    std::vector<dog_map::Point2f> pts;
+    for (int iy = -20; iy <= 20; ++iy) pts.push_back(cellCenter(36, iy));  // 墙 x=1.8
+    for (int ix = -10; ix <= -6; ++ix)                                       // 小块
+        for (int iy = 12; iy <= 15; ++iy) pts.push_back(cellCenter(ix, iy));
+    return pts;
+}
+
+const std::vector<Eigen::Vector2d> kPath{{-1.0, 0.0}, {1.0, 0.0}};
+
+}  // namespace
+
+TEST(ObstacleSource, SnapshotEsdfMatchesCostmapEsdf) {
+    const auto pts = makeObstaclePoints();
+    auto costmap = makeInflatedCostmap(pts, kRadius);
+
+    CostmapESDFAdapter a_cost(rclcpp::get_logger("test"), 3.0, 1.0);
+    ASSERT_TRUE(a_cost.updateSnapshot(&costmap, kPath));
+    CostmapESDFAdapter a_snap(rclcpp::get_logger("test"), 3.0, 1.0);
+    ASSERT_TRUE(a_snap.updateFromPoints(pts, 1, kPath, kRes, kRadius, kRes));
+
+    // ROI 内逐格比较（两者各自的 ROI 取交集），差不超过一个栅格
+    int compared = 0;
+    double max_diff = 0.0;
+    for (unsigned int y = 0; y < a_cost.sizeY(); ++y) {
+        for (unsigned int x = 0; x < a_cost.sizeX(); ++x) {
+            const double wx = a_cost.originX() + x * kRes;
+            const double wy = a_cost.originY() + y * kRes;
+            const long sx = std::lround((wx - a_snap.originX()) / kRes);
+            const long sy = std::lround((wy - a_snap.originY()) / kRes);
+            if (sx < 0 || sy < 0 || sx >= static_cast<long>(a_snap.sizeX()) ||
+                sy >= static_cast<long>(a_snap.sizeY()))
+                continue;
+            const double d = std::fabs(a_cost.cellValue(x, y) -
+                                       a_snap.cellValue(sx, sy));
+            max_diff = std::max(max_diff, d);
+            ++compared;
+        }
+    }
+    EXPECT_GT(compared, 2500);
+    EXPECT_LE(max_diff, kRes + 1e-6);
+    // 两路径对关键点的判断一致
+    EXPECT_LE(a_cost.getDistance(1.5, 0.0), 0.0);  // 墙前 0.3 m 在 0.37 内
+    EXPECT_LE(a_snap.getDistance(1.5, 0.0), 0.0);
+    EXPECT_NEAR(a_snap.getDistance(0.0, 0.0), a_cost.getDistance(0.0, 0.0), kRes);
+    EXPECT_GT(a_snap.getDistance(0.0, 0.0), 0.0);
+}
+
+TEST(ObstacleSource, InflationRadiusSemantics) {
+    // 单个占据点；Nav2 内切圆阈值 = ceil(0.37/0.05) = 8 格 = 0.40 m
+    const std::vector<dog_map::Point2f> one{cellCenter(0, 0)};
+    CostmapESDFAdapter a(rclcpp::get_logger("test"), 3.0, 2.0);
+    ASSERT_TRUE(a.updateFromPoints(one, 1, kPath, kRes, kRadius, kRes));
+    auto cellAt = [&](int ix, int iy) {
+        return a.cellValue(std::lround((ix * kRes - a.originX()) / kRes),
+                           std::lround((iy * kRes - a.originY()) / kRes));
+    };
+    EXPECT_LE(cellAt(8, 0), 0.0f);   // 8 格：仍是障碍
+    EXPECT_GT(cellAt(9, 0), 0.0f);   // 9 格：自由
+    EXPECT_LE(cellAt(5, 5), 0.0f);   // hypot=7.07 <= 8
+    EXPECT_GT(cellAt(6, 6), 0.0f);   // hypot=8.49 > 8
+    // 半径 0.40 与 0.37 同一阈值（8 格）；0.41 变成 9 格
+    CostmapESDFAdapter b(rclcpp::get_logger("test"), 3.0, 2.0);
+    ASSERT_TRUE(b.updateFromPoints(one, 1, kPath, kRes, 0.41, kRes));
+    EXPECT_LE(b.cellValue(std::lround((9 * kRes - b.originX()) / kRes),
+                          std::lround((0 - b.originY()) / kRes)), 0.0f);
+}
+
+TEST(ObstacleSource, PointOutsideRoiStillInflatesIn) {
+    // 点在 ROI 外 0.2 m，膨胀应伸进 ROI（与 costmap 路径一致）
+    CostmapESDFAdapter probe(rclcpp::get_logger("test"), 3.0, 1.0);
+    const std::vector<dog_map::Point2f> none;
+    ASSERT_TRUE(probe.updateFromPoints(none, 1, kPath, kRes, kRadius, kRes));
+    const double x_edge = probe.originX() + probe.sizeX() * kRes;  // ROI 右边界
+    const std::vector<dog_map::Point2f> outside{
+        {static_cast<float>(x_edge + 0.2), 0.025f}};
+    CostmapESDFAdapter a(rclcpp::get_logger("test"), 3.0, 1.0);
+    ASSERT_TRUE(a.updateFromPoints(outside, 2, kPath, kRes, kRadius, kRes));
+    EXPECT_LE(a.cellValue(a.sizeX() - 1, a.sizeY() / 2), 0.0f);
+    // 空快照 = 全部自由（未知视为空闲）
+    EXPECT_GT(probe.cellValue(probe.sizeX() / 2, probe.sizeY() / 2), 0.5f);
+}
+
+TEST(ObstacleSource, SnapshotKeyUnchangedDoesNotRecompute) {
+    const auto pts = makeObstaclePoints();
+    CostmapESDFAdapter a(rclcpp::get_logger("test"), 3.0, 1.0);
+    ASSERT_TRUE(a.updateFromPoints(pts, 7, kPath, kRes, kRadius, kRes));
+    EXPECT_EQ(a.esdfComputeCount(), 1u);
+    ASSERT_TRUE(a.updateFromPoints(pts, 7, kPath, kRes, kRadius, kRes));
+    ASSERT_TRUE(a.updateFromPoints(pts, 7, kPath, kRes, kRadius, kRes));
+    EXPECT_EQ(a.esdfComputeCount(), 1u);  // version/ROI 不变 -> 复用
+    ASSERT_TRUE(a.updateFromPoints(pts, 8, kPath, kRes, kRadius, kRes));
+    EXPECT_EQ(a.esdfComputeCount(), 2u);  // version 变
+    const std::vector<Eigen::Vector2d> other{{-1.0, 0.5}, {1.0, 0.5}};
+    ASSERT_TRUE(a.updateFromPoints(pts, 8, other, kRes, kRadius, kRes));
+    EXPECT_EQ(a.esdfComputeCount(), 3u);  // ROI 变
+    ASSERT_TRUE(a.updateFromPoints(pts, 8, other, kRes, kRadius, kRes, 5));
+    EXPECT_EQ(a.esdfComputeCount(), 4u);  // 坐标变换变
+}
+
+TEST(ObstacleSource, CostmapKeyUnchangedDoesNotRecompute) {
+    auto costmap = makeInflatedCostmap(makeObstaclePoints(), kRadius);
+    CostmapESDFAdapter a(rclcpp::get_logger("test"), 3.0, 1.0);
+    ASSERT_TRUE(a.updateSnapshot(&costmap, kPath));
+    ASSERT_TRUE(a.updateSnapshot(&costmap, kPath));
+    EXPECT_EQ(a.esdfComputeCount(), 1u);
+    costmap.setCost(80, 80, nav2_costmap_2d::LETHAL_OBSTACLE);  // 内容变
+    ASSERT_TRUE(a.updateSnapshot(&costmap, kPath));
+    EXPECT_EQ(a.esdfComputeCount(), 2u);
+    const std::vector<Eigen::Vector2d> other{{-1.0, 0.5}, {1.0, 0.5}};
+    ASSERT_TRUE(a.updateSnapshot(&costmap, other));  // ROI 变
+    EXPECT_EQ(a.esdfComputeCount(), 3u);
+    // 命中缓存后 ESDF 内容仍然有效
+    EXPECT_TRUE(a.hasValidESDF());
+}
+
+TEST(ObstacleSource, ChoiceFallsBackWithoutFreshSnapshot) {
+    using pb_minco::ObstacleSourceChoice;
+    using pb_minco::chooseObstacleSource;
+    auto snap = std::make_shared<dog_map::OccSnapshot>();
+    snap->stamp_ns = 1'000'000'000;
+    std::shared_ptr<const dog_map::OccSnapshot> fresh = snap;
+    std::shared_ptr<const dog_map::OccSnapshot> none;
+    const int64_t now = 1'200'000'000;  // 0.2 s 后
+    EXPECT_EQ(chooseObstacleSource("costmap", fresh, now, 0.5),
+              ObstacleSourceChoice::Costmap);
+    EXPECT_EQ(chooseObstacleSource("dog_map_shared", fresh, now, 0.5),
+              ObstacleSourceChoice::Snapshot);
+    EXPECT_EQ(chooseObstacleSource("dog_map_shared", none, now, 0.5),
+              ObstacleSourceChoice::FallbackNoSnapshot);
+    EXPECT_EQ(chooseObstacleSource("dog_map_shared", fresh, 2'000'000'000, 0.5),
+              ObstacleSourceChoice::FallbackStale);
+    EXPECT_EQ(chooseObstacleSource("dog_map_shared", fresh, 2'000'000'000, 0.0),
+              ObstacleSourceChoice::Snapshot);  // 关闭过期检查
+    // 进程内 registry 在 dog_map 未发布时为空 -> 退回
+    // （本测试进程没有 DogMapNode；其他测试不会 publish）
+    EXPECT_EQ(dog_map::SnapshotRegistry::instance().latest(), nullptr);
+}
+
+TEST(ObstacleSource, EsdfTimingCachedVsRecompute) {
+    const auto pts = makeObstaclePoints();
+    CostmapESDFAdapter a(rclcpp::get_logger("test"), 5.0, 4.0);
+    using clk = std::chrono::steady_clock;
+    auto t0 = clk::now();
+    ASSERT_TRUE(a.updateFromPoints(pts, 1, kPath, kRes, kRadius, kRes));
+    auto t1 = clk::now();
+    for (int i = 0; i < 100; ++i)
+        ASSERT_TRUE(a.updateFromPoints(pts, 1, kPath, kRes, kRadius, kRes));
+    auto t2 = clk::now();
+    const double full = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const double hit = std::chrono::duration<double, std::milli>(t2 - t1).count() / 100;
+    std::printf("[ESDF timing] recompute %.3f ms, cache hit %.4f ms\n", full, hit);
+    EXPECT_EQ(a.esdfComputeCount(), 1u);
+    EXPECT_LT(hit, full);
+}

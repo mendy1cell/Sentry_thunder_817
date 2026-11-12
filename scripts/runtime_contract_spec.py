@@ -32,7 +32,6 @@ MODE_NAMES: Final = (
     "replay",
     "bench_loopback",
     "hardware_smoke",
-    "vision_standalone",
     "disabled",
 )
 BACKENDS: Final = frozenset(("super_lio", "small_point_lio", "disabled"))
@@ -52,10 +51,9 @@ COMMAND_NAMING: Final = {
     "remap_policy": "launch_remap_only",
     "single_chassis_publisher": "fake_vel_transform",
 }
-LEGACY_COMMAND_ALIASES: Final = (
-    ("/cmd_vel_chassis", "/control/chassis_cmd_vel", "rm_serial_driver"),
-    ("/cmd_spin", "/control/spin_cmd", "rm_serial_driver"),
-)
+# The legacy 526 aliases were remap targets of the retired rm_serial_driver;
+# no node subscribes to them any more.
+LEGACY_COMMAND_ALIASES: Final[tuple[tuple[str, str, str], ...]] = ()
 
 # Task 8 F2: /tovision -> bridge-owned 0xA3 routing. The frozen MCU protocol
 # hero_mapping (sentry_hardware_bridge/config/mcu_protocol.yaml) marks every
@@ -73,7 +71,7 @@ TOVISION_ADAPTER: Final = {
 }
 
 # Task 5 C1: single referee track. Exactly one rm_decision_interfaces
-# publisher per mode (bridge in integrated, driver in vision_standalone); the
+# publisher (hardware_bridge in integrated); the
 # referee_adapter converts those three packets into the legacy refree_msg that
 # the behavior tree's blackboard already consumes.
 REFEREE_TOPICS: Final = {
@@ -84,7 +82,6 @@ REFEREE_TOPICS: Final = {
 }
 REFEREE_SOURCES: Final = {
     "integrated": ("hardware_bridge",),
-    "vision_standalone": ("rm_serial_driver",),
 }
 REFEREE_ADAPTER: Final = {
     "node": "referee_adapter",
@@ -112,12 +109,12 @@ TRUSTED_OWNERS: Final = frozenset(
         "lifecycle_manager_navigation",
         "map_server",
         "dog_map_node",
+        "nav2_container",
         "test_command_source",
         "bench_reference_source",
         "teleop_command_source",
         "fake_vel_transform",
         "hardware_bridge",
-        "rm_serial_driver",
         "small_gicp_relocalization",
         "map_odom_identity",
         "target_adapter",
@@ -157,7 +154,7 @@ MODE_SPECS: Final = {
             "super_lio -> /control/chassis_cmd_vel",
             "super_lio -> mcu",
             "hardware_bridge -> mcu",
-            "rm_serial_driver -> mcu",
+            "autoaim -> mcu",
         ),
         motion=("no_motion", "none"),
     ),
@@ -188,7 +185,7 @@ MODE_SPECS: Final = {
             "small_point_lio -> /control/chassis_cmd_vel",
             "small_point_lio -> mcu",
             "hardware_bridge -> mcu",
-            "rm_serial_driver -> mcu",
+            "autoaim -> mcu",
         ),
         motion=("no_motion", "none"),
     ),
@@ -218,7 +215,7 @@ MODE_SPECS: Final = {
             "replay_source -> mcu",
             "super_lio -> /tf_static",
             "hardware_bridge -> mcu",
-            "rm_serial_driver -> mcu",
+            "autoaim -> mcu",
         ),
         motion=("no_motion", "none"),
     ),
@@ -236,6 +233,7 @@ MODE_SPECS: Final = {
             "fake_vel_transform -> /control/chassis_cmd_vel",
             "hardware_bridge -> /vision_state",
             "hardware_bridge -> /gimbal_state",
+            "hardware_bridge -> /tracker/target",
             "hardware_bridge -> /tf",
             "hardware_bridge -> /aiming_point",
             "hardware_bridge -> /all_robot_hp",
@@ -254,7 +252,7 @@ MODE_SPECS: Final = {
         forbidden_publishers=(
             "test_command_source -> /control/chassis_cmd_vel",
             "test_command_source -> mcu",
-            "rm_serial_driver -> mcu",
+            "autoaim -> mcu",
             "decision_node -> /control/chassis_cmd_vel",
             "decision_node -> mcu",
             "tovision_adapter -> mcu",
@@ -277,6 +275,7 @@ MODE_SPECS: Final = {
             "lifecycle_manager_navigation",
             "map_server",
             "dog_map_node",
+            "nav2_container",
             "test_command_source",
             "bench_reference_source",
             "fake_vel_transform",
@@ -310,6 +309,7 @@ MODE_SPECS: Final = {
             "map_odom_identity -> /tf_static",
             "velocity_smoother -> /control/nav_cmd_vel",
             "dog_map_node -> /rog_map/inf_occ",
+            "hardware_bridge -> /tracker/target",
             "map_server -> /map",
             "controller_server -> /cmd_vel_controller",
             "planner_server -> /plan",
@@ -350,34 +350,12 @@ MODE_SPECS: Final = {
             "test_command_source -> /control/chassis_cmd_vel",
             "test_command_source -> mcu",
             "fake_vel_transform -> mcu",
-            "rm_serial_driver -> mcu",
+            "autoaim -> mcu",
             "decision_node -> /control/chassis_cmd_vel",
             "decision_node -> mcu",
             "tovision_adapter -> mcu",
         ),
         motion=("profile_bounded", "robot_profile"),
-    ),
-    "vision_standalone": ModeSpec(
-        backend="disabled",
-        allowlist=("rm_serial_driver",),
-        required=("rm_serial_driver",),
-        owners=("none", "none", "none", "rm_serial_driver"),
-        profile_requirement="none",
-        serial=("required", "pty"),
-        permitted_publishers=(
-            "rm_serial_driver -> /tracker/target",
-            "rm_serial_driver -> /all_robot_hp",
-            "rm_serial_driver -> /robot_status",
-            "rm_serial_driver -> /game_status",
-            "rm_serial_driver -> /tf",
-            "rm_serial_driver -> /aiming_point",
-            "rm_serial_driver -> /latency",
-            "rm_serial_driver -> /tracker/rear_debug",
-        ),
-        forbidden_publishers=(
-            "hardware_bridge -> mcu",
-        ),
-        motion=("no_motion", "none"),
     ),
     "disabled": ModeSpec(
         backend="disabled",
@@ -399,11 +377,11 @@ MODE_SPECS: Final = {
 }
 
 # Task 9 unified top-level bringup (plan phase G1): sentry_bringup.launch.py
-# composes the six-mode contract surface into exactly three user-facing
+# composes the five-mode contract surface into exactly two user-facing
 # modes. The top level owns NO graph nodes of its own — every node, serial
 # policy, and ownership invariant is delegated to the underlying
 # launch_modes.yaml contract entries referenced here.
-TOP_LEVEL_MODE_NAMES: Final = ("integrated", "vision_standalone", "sim")
+TOP_LEVEL_MODE_NAMES: Final = ("integrated", "sim")
 TOP_LEVEL_ENTRYPOINT: Final = "sentry_bringup.launch.py"
 TOP_LEVEL_DEFAULT_SELECTION: Final = {
     "mode": "",
@@ -427,22 +405,6 @@ TOP_LEVEL_MODE_SPECS: Final = {
             ("no_device_path_profile_gate", "validated_profile_required_before_serial"),
             ("device_path_selection", "bench_loopback_pty_semantics"),
             ("default_motion", "zero"),
-        ),
-    ),
-    "vision_standalone": TopLevelModeSpec(
-        composes="modes_launch.py",
-        underlying_modes=("vision_standalone",),
-        required_owners=(
-            ("mcu_writer", "rm_serial_driver"),
-            ("chassis_command_publisher", "none"),
-            ("referee_publisher", "rm_serial_driver"),
-            ("carrot_pose_publisher", "none"),
-            ("rune_carrot_pose_publisher", "none"),
-        ),
-        serial=("required", "explicit_device"),
-        fail_closed=(
-            ("device_path_required", "explicit_no_fallback"),
-            ("bridge_serial", "forbidden"),
         ),
     ),
     "sim": TopLevelModeSpec(

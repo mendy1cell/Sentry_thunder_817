@@ -3,10 +3,10 @@ contract_version: "1.0.0"
 contract_set: "sentry27-runtime-v1"
 contract_digests:
   localization: {version: "1.0.0", sha256: "fb3bc771fbdc173f9606a33cb263ef09bb66c3fe853d0262a52a7dae8c2fe513"}
-  control: {version: "1.0.0", sha256: "6d9d54e4443010edb1cabf3fa5c58a053c3bfc1f751dcd483407605202e89817"}
-  referee: {version: "1.0.0", sha256: "c5d7df3c1abc1634c17e7ce160deaecace29b4822ca48b0fdf4571836d332e49"}
+  control: {version: "1.0.0", sha256: "089d24654d064b05b6d8b768fe2cc452f07b30ded4a3009f3531a035d5e488bd"}
+  referee: {version: "1.0.0", sha256: "9a51c3d1215520688a2daaeb0c0b935245ff37dcea3eeabafb5edf7eebd8c5f1"}
 
-allowed_modes: [super_lio, small_point_lio, replay, bench_loopback, hardware_smoke, vision_standalone, disabled]
+allowed_modes: [super_lio, small_point_lio, replay, bench_loopback, hardware_smoke, disabled]
 
 modes:
   super_lio:
@@ -19,7 +19,7 @@ modes:
     serial: {open_policy: forbidden, transport: none}
     publishers:
       permitted: ["super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static", "target_adapter -> /tracker/autoaim", "autoaim_tracker -> /global_targets", "autoaim_tracker -> /MaskID", "autoaim_tracker -> /autoaim_tracker/global_targets_marker", "map_odom_identity -> /tf_static", "lidar_driver -> /sensors/lidar", "lidar_driver -> /sensors/imu"]
-      forbidden: ["super_lio -> /tf_static", "super_lio -> /control/chassis_cmd_vel", "super_lio -> mcu", "hardware_bridge -> mcu", "rm_serial_driver -> mcu"]
+      forbidden: ["super_lio -> /tf_static", "super_lio -> /control/chassis_cmd_vel", "super_lio -> mcu", "hardware_bridge -> mcu", "autoaim -> mcu"]
     motion: {policy: no_motion, limits: none}
 
   small_point_lio:
@@ -32,7 +32,7 @@ modes:
     serial: {open_policy: forbidden, transport: none}
     publishers:
       permitted: ["small_point_lio -> /localization/odometry", "small_point_lio -> /localization/cloud_registered", "small_point_lio -> /tf", "robot_state_publisher -> /tf_static", "target_adapter -> /tracker/autoaim", "autoaim_tracker -> /global_targets", "autoaim_tracker -> /MaskID", "autoaim_tracker -> /autoaim_tracker/global_targets_marker", "map_odom_identity -> /tf_static", "lidar_driver -> /sensors/lidar", "lidar_driver -> /sensors/imu"]
-      forbidden: ["small_point_lio -> /tf_static", "small_point_lio -> /control/chassis_cmd_vel", "small_point_lio -> mcu", "hardware_bridge -> mcu", "rm_serial_driver -> mcu"]
+      forbidden: ["small_point_lio -> /tf_static", "small_point_lio -> /control/chassis_cmd_vel", "small_point_lio -> mcu", "hardware_bridge -> mcu", "autoaim -> mcu"]
     motion: {policy: no_motion, limits: none}
 
   replay:
@@ -45,7 +45,7 @@ modes:
     serial: {open_policy: forbidden, transport: none}
     publishers:
       permitted: ["replay_source -> /sensors/lidar", "replay_source -> /sensors/imu", "super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static", "target_adapter -> /tracker/autoaim", "autoaim_tracker -> /global_targets", "autoaim_tracker -> /MaskID", "autoaim_tracker -> /autoaim_tracker/global_targets_marker", "map_odom_identity -> /tf_static"]
-      forbidden: ["replay_source -> /control/chassis_cmd_vel", "replay_source -> mcu", "super_lio -> /tf_static", "hardware_bridge -> mcu", "rm_serial_driver -> mcu"]
+      forbidden: ["replay_source -> /control/chassis_cmd_vel", "replay_source -> mcu", "super_lio -> /tf_static", "hardware_bridge -> mcu", "autoaim -> mcu"]
     motion: {policy: no_motion, limits: none}
 
   bench_loopback:
@@ -57,35 +57,22 @@ modes:
     profile_requirement: none
     serial: {open_policy: required, transport: pty}
     publishers:
-      permitted: ["test_command_source -> /control/nav_cmd_vel", "bench_reference_source -> /localization/odometry", "bench_reference_source -> /local_plan", "fake_vel_transform -> /control/chassis_cmd_vel", "hardware_bridge -> /vision_state", "hardware_bridge -> /gimbal_state", "hardware_bridge -> /tf", "hardware_bridge -> /aiming_point", "hardware_bridge -> /all_robot_hp", "hardware_bridge -> /robot_status", "hardware_bridge -> /game_status", "referee_adapter -> /refree_msg", "decision_node -> /tovision", "decision_node -> /rune_carrot_pose", "decision_node -> /nav_output", "decision_node -> /RuneActivateCommand", "decision_node -> /arrived_at_goal", "decision_node -> /hp_danger_status", "decision_node -> /guard_attack_vis", "tovision_adapter -> /robot_control"]
-      forbidden: ["test_command_source -> /control/chassis_cmd_vel", "test_command_source -> mcu", "rm_serial_driver -> mcu", "decision_node -> /control/chassis_cmd_vel", "decision_node -> mcu", "tovision_adapter -> mcu"]
+      permitted: ["test_command_source -> /control/nav_cmd_vel", "bench_reference_source -> /localization/odometry", "bench_reference_source -> /local_plan", "fake_vel_transform -> /control/chassis_cmd_vel", "hardware_bridge -> /vision_state", "hardware_bridge -> /gimbal_state", "hardware_bridge -> /tracker/target", "hardware_bridge -> /tf", "hardware_bridge -> /aiming_point", "hardware_bridge -> /all_robot_hp", "hardware_bridge -> /robot_status", "hardware_bridge -> /game_status", "referee_adapter -> /refree_msg", "decision_node -> /tovision", "decision_node -> /rune_carrot_pose", "decision_node -> /nav_output", "decision_node -> /RuneActivateCommand", "decision_node -> /arrived_at_goal", "decision_node -> /hp_danger_status", "decision_node -> /guard_attack_vis", "tovision_adapter -> /robot_control"]
+      forbidden: ["test_command_source -> /control/chassis_cmd_vel", "test_command_source -> mcu", "autoaim -> mcu", "decision_node -> /control/chassis_cmd_vel", "decision_node -> mcu", "tovision_adapter -> mcu"]
     motion: {policy: synthetic_only, limits: synthetic_fixture}
 
   hardware_smoke:
     backend: super_lio
     nodes:
-      allowlist: [super_lio, robot_state_publisher, map_odom_identity, controller_server, smoother_server, planner_server, behavior_server, bt_navigator, waypoint_follower, velocity_smoother, lifecycle_manager_navigation, map_server, dog_map_node, test_command_source, bench_reference_source, fake_vel_transform, hardware_bridge, target_adapter, autoaim_tracker, referee_adapter, decision_node, tovision_adapter, lidar_driver]
+      allowlist: [super_lio, robot_state_publisher, map_odom_identity, controller_server, smoother_server, planner_server, behavior_server, bt_navigator, waypoint_follower, velocity_smoother, lifecycle_manager_navigation, map_server, dog_map_node, nav2_container, test_command_source, bench_reference_source, fake_vel_transform, hardware_bridge, target_adapter, autoaim_tracker, referee_adapter, decision_node, tovision_adapter, lidar_driver]
       required: [super_lio, robot_state_publisher, fake_vel_transform, hardware_bridge]
     required_owners: {odom_to_base: super_lio, static_base_to_lidar: robot_state_publisher, chassis_command_publisher: fake_vel_transform, mcu_writer: hardware_bridge}
     profile_requirement: validated_profile
     serial: {open_policy: required, transport: profile_device}
     publishers:
-      permitted: ["super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static", "map_odom_identity -> /tf_static", "velocity_smoother -> /control/nav_cmd_vel", "dog_map_node -> /rog_map/inf_occ", "map_server -> /map", "controller_server -> /cmd_vel_controller", "planner_server -> /plan", "smoother_server -> /smoother_server/minco_polynomial_trajectory", "bt_navigator -> /navigate_to_pose", "bt_navigator -> /navigate_through_poses", "test_command_source -> /control/nav_cmd_vel", "bench_reference_source -> /localization/odometry", "bench_reference_source -> /local_plan", "fake_vel_transform -> /control/chassis_cmd_vel", "hardware_bridge -> /vision_state", "hardware_bridge -> /gimbal_state", "hardware_bridge -> /tf", "hardware_bridge -> /aiming_point", "hardware_bridge -> /all_robot_hp", "hardware_bridge -> /robot_status", "hardware_bridge -> /game_status", "target_adapter -> /tracker/autoaim", "autoaim_tracker -> /global_targets", "autoaim_tracker -> /MaskID", "autoaim_tracker -> /autoaim_tracker/global_targets_marker", "referee_adapter -> /refree_msg", "decision_node -> /tovision", "decision_node -> /rune_carrot_pose", "decision_node -> /nav_output", "decision_node -> /RuneActivateCommand", "decision_node -> /arrived_at_goal", "decision_node -> /hp_danger_status", "decision_node -> /guard_attack_vis", "tovision_adapter -> /robot_control", "lidar_driver -> /sensors/lidar", "lidar_driver -> /sensors/imu"]
-      forbidden: ["super_lio -> /tf_static", "velocity_smoother -> /control/chassis_cmd_vel", "velocity_smoother -> mcu", "test_command_source -> /control/chassis_cmd_vel", "test_command_source -> mcu", "fake_vel_transform -> mcu", "rm_serial_driver -> mcu", "decision_node -> /control/chassis_cmd_vel", "decision_node -> mcu", "tovision_adapter -> mcu"]
+      permitted: ["super_lio -> /localization/odometry", "super_lio -> /localization/cloud_registered", "super_lio -> /tf", "robot_state_publisher -> /tf_static", "map_odom_identity -> /tf_static", "velocity_smoother -> /control/nav_cmd_vel", "dog_map_node -> /rog_map/inf_occ", "hardware_bridge -> /tracker/target", "map_server -> /map", "controller_server -> /cmd_vel_controller", "planner_server -> /plan", "smoother_server -> /smoother_server/minco_polynomial_trajectory", "bt_navigator -> /navigate_to_pose", "bt_navigator -> /navigate_through_poses", "test_command_source -> /control/nav_cmd_vel", "bench_reference_source -> /localization/odometry", "bench_reference_source -> /local_plan", "fake_vel_transform -> /control/chassis_cmd_vel", "hardware_bridge -> /vision_state", "hardware_bridge -> /gimbal_state", "hardware_bridge -> /tf", "hardware_bridge -> /aiming_point", "hardware_bridge -> /all_robot_hp", "hardware_bridge -> /robot_status", "hardware_bridge -> /game_status", "target_adapter -> /tracker/autoaim", "autoaim_tracker -> /global_targets", "autoaim_tracker -> /MaskID", "autoaim_tracker -> /autoaim_tracker/global_targets_marker", "referee_adapter -> /refree_msg", "decision_node -> /tovision", "decision_node -> /rune_carrot_pose", "decision_node -> /nav_output", "decision_node -> /RuneActivateCommand", "decision_node -> /arrived_at_goal", "decision_node -> /hp_danger_status", "decision_node -> /guard_attack_vis", "tovision_adapter -> /robot_control", "lidar_driver -> /sensors/lidar", "lidar_driver -> /sensors/imu"]
+      forbidden: ["super_lio -> /tf_static", "velocity_smoother -> /control/chassis_cmd_vel", "velocity_smoother -> mcu", "test_command_source -> /control/chassis_cmd_vel", "test_command_source -> mcu", "fake_vel_transform -> mcu", "autoaim -> mcu", "decision_node -> /control/chassis_cmd_vel", "decision_node -> mcu", "tovision_adapter -> mcu"]
     motion: {policy: profile_bounded, limits: robot_profile}
-
-  vision_standalone:
-    backend: disabled
-    nodes:
-      allowlist: [rm_serial_driver]
-      required: [rm_serial_driver]
-    required_owners: {odom_to_base: none, static_base_to_lidar: none, chassis_command_publisher: none, mcu_writer: rm_serial_driver}
-    profile_requirement: none
-    serial: {open_policy: required, transport: pty}
-    publishers:
-      permitted: ["rm_serial_driver -> /tracker/target", "rm_serial_driver -> /all_robot_hp", "rm_serial_driver -> /robot_status", "rm_serial_driver -> /game_status", "rm_serial_driver -> /tf", "rm_serial_driver -> /aiming_point", "rm_serial_driver -> /latency", "rm_serial_driver -> /tracker/rear_debug"]
-      forbidden: ["hardware_bridge -> mcu"]
-    motion: {policy: no_motion, limits: none}
 
   disabled:
     backend: disabled

@@ -1,0 +1,6 @@
+{
+    "listen_port": 11616,
+    "ros_side_host": "127.0.0.1",
+    "ros_side_port": 11617,
+    "min_tx_interval_ms": 20
+}

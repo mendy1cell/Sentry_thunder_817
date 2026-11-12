@@ -2,7 +2,7 @@
 # (the bridge clips every command to these; nav2 is configured for up to 2.2 m/s). Derived from sentry27.yaml (4 values + configured,
 # plus the inverted-mount imu_to_base x fix: +0.011, matching sentry27.urdf).
 # NOT validated: firmware.version, lidar serial, time_sync, camera serial/extrinsic stay null.
-# data_bits=8 is inferred (USB CDC; rm_serial_driver uses 8N1). watchdog_timeout=0.2 s is the
+# data_bits=8 is inferred (USB CDC; the retired rm_serial_driver used 8N1). watchdog_timeout=0.2 s is the
 # bridge README example, not a measured value. Evidence records of the edited fields are not filled.
 schema_version: 1
 profile_version: "1.1.0"

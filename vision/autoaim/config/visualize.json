@@ -1,0 +1,10 @@
+{
+    "enable": 1,
+    "windows": { "enable": 1 },
+    "foxglove": { "host": "0.0.0.0", "port": 8765 },
+    "modules": {
+        "detector": { "image_front": 1, "image_rear": 1, "metrics": 1 },
+        "tracker":  { "state": 1, "pos": 1, "scene": 1 },
+        "pnp":      { "armor_pose": 1, "reprojection": 1, "scene_raw": 1, "rune_pose": 0 }
+    }
+}

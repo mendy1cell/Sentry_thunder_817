@@ -32,6 +32,7 @@ find_package(OpenCV REQUIRED)
 find_package(interfaces REQUIRED)
 
 find_package(sensor_msgs REQUIRED)
+find_package(dog_map REQUIRED)
 
 # 设置库名称
 set(library_name ${PROJECT_NAME}_core)
@@ -70,6 +71,7 @@ ament_target_dependencies(${library_name}
 
 target_link_libraries(${library_name}
   ${OpenCV_LIBS}
+  dog_map::dog_map_core
 )
 
 # 导出插件描述文件
@@ -116,6 +118,7 @@ if(BUILD_TESTING)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     ${EIGEN3_INCLUDE_DIRS}
     ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(test_is_path_smoothable dog_map::dog_map_core)
   ament_target_dependencies(test_is_path_smoothable
     rclcpp
     rclcpp_lifecycle
@@ -139,7 +142,7 @@ if(BUILD_TESTING)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     ${EIGEN3_INCLUDE_DIRS}
     ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(test_minco_regressions ${OpenCV_LIBS})
+  target_link_libraries(test_minco_regressions ${OpenCV_LIBS} dog_map::dog_map_core)
   ament_target_dependencies(test_minco_regressions
     rclcpp
     nav2_costmap_2d
@@ -166,6 +169,7 @@ ament_export_dependencies(
   pluginlib
   Eigen3
   OpenCV
+  dog_map
 )
 
 ament_package()

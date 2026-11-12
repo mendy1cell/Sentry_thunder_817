@@ -1,0 +1,8 @@
+{
+    "b2v_name": "/sentry_b2v",
+    "v2b_name": "/sentry_v2b",
+    "attitude_time_offset_s": 0.0,
+    "max_extrapolation_s": 0.010,
+    "attach_retry_s": 1.0,
+    "heartbeat_period_s": 0.005
+}

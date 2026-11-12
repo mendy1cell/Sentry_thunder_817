@@ -1,0 +1,40 @@
+# REAR camera intrinsics (RearCameraManager / RearThunderDetector / blind-tracking chain).
+#
+# !! 需上车核对 (G16) !!
+# Provenance: copied from rm_vision_ws/src/ros2_hik_camera/config/camera_info.yaml
+# (that file only carries ONE intrinsics set, which corresponds to the
+# ros2_hik_camera node — the rear camera in the rm_vision bringup topology).
+# It was NOT independently recalibrated for the rear position during the
+# migration; before relying on rear PnP results, verify on the robot that
+# these values match the physically installed rear camera (serial DA9047663,
+# see rm_vision_ws launch_params.yaml) and recalibrate if not.
+#
+# Note: these values also appear (commented out) as the alternative block at
+# the top of rm_vision_bringup/config/camera_info.yaml — consistent with the
+# front file keeping the "#8mm" block active.
+image_width: 1440
+image_height: 1080
+camera_name: narrow_stereo
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [1774.223036, 0.000000, 740.431218,
+        0.000000, 1772.694834, 569.488977,
+        0.000000, 0.000000, 1.000000]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.134265, 0.143253, 0.002130, -0.000347, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.000000, 0.000000, 0.000000,
+         0.000000, 1.000000, 0.000000,
+         0.000000, 0.000000, 1.000000]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [1739.616455, 0.000000, 740.206293, 0.000000,
+         0.000000, 1750.185425, 570.672600, 0.000000,
+         0.000000, 0.000000, 1.000000, 0.000000]

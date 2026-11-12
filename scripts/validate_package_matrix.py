@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # The repo root IS the colcon workspace root (flat unified layout, task 3).
 WORKSPACE_ROOT = REPO_ROOT
 COLCON_IGNORE = "colcon-ignore"
-VALID_MODES = {"integrated", "vision_standalone", "sim"}
+VALID_MODES = {"integrated", "sim"}
 VALID_STATUS = {"required", "deferred"}
 VALID_OWNERS = {
     "vision-stack",

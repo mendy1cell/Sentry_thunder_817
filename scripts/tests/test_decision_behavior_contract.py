@@ -146,8 +146,7 @@ class DecisionWiringContractTests(unittest.TestCase):
                 self.assertIn(
                     node, self.launch_modes["modes"][mode]["nodes"]["allowlist"]
                 )
-        for mode in ("super_lio", "small_point_lio", "replay",
-                     "vision_standalone", "disabled"):
+        for mode in ("super_lio", "small_point_lio", "replay", "disabled"):
             with self.subTest(mode=mode):
                 self.assertNotIn(
                     "decision_node", MODE_SPECS[mode].allowlist,

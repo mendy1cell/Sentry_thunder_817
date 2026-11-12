@@ -23,6 +23,7 @@
 
 #include "sentry_hardware_bridge/bridge_core.hpp"
 #include "sentry_hardware_bridge/chassis_calibration.hpp"
+#include "sentry_hardware_bridge/shm_vision_link.hpp"
 
 namespace sentry_hardware_bridge {
 
@@ -35,7 +36,9 @@ public:
 
 private:
   void command_callback(const geometry_msgs::msg::Twist &message);
-  void vision_target_callback(const auto_aim_interfaces::msg::Target &message);
+  void vision_target_callback(const auto_aim_interfaces::msg::Target &message,
+                              const rclcpp::MessageInfo &info);
+  void publish_shm_selected_target();
   void rune_command_callback(const auto_aim_interfaces::msg::GimbalCmd &message);
   void robot_control_callback(
       const rm_decision_interfaces::msg::RobotControl &message);
@@ -45,6 +48,10 @@ private:
   void log_stop_transition(const BridgeSnapshot &snapshot);
 
   std::unique_ptr<BridgeCore> core_;
+  // Optional shared-memory link to the AutoAim vision process (null = off).
+  std::unique_ptr<ShmVisionLink> shm_link_;
+  rclcpp::Publisher<auto_aim_interfaces::msg::Target>::SharedPtr
+      shm_target_publisher_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr
       command_subscription_;
   rclcpp::Subscription<auto_aim_interfaces::msg::Target>::SharedPtr

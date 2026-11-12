@@ -1,0 +1,11 @@
+{
+    "serial_number": "DA9066224",   //00D40380183 //DA9047663 //DA9066115
+    "exposure_time": 3000.0,
+    "gain": 14.7,
+    "roi_offset_x": 0,
+    "roi_offset_y": 112,
+    "roi_width": 1440,
+    "roi_height": 800,
+    "frame_rate": 0.0,
+    "camera_info_path": "config/plugins/camera_info.yaml"
+}

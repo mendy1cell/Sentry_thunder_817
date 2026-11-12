@@ -75,7 +75,7 @@ source install/setup.bash
 
 ## 1. 统一顶层启动（推荐入口）
 
-一条命令起全车：`sentry_bringup.launch.py` 把六模式矩阵收口成三档。
+一条命令起全车：`sentry_bringup.launch.py` 把模式矩阵收口成两档（integrated / sim）；自瞄不再是 ROS 节点，见 §1.2。
 
 ```bash
 # 默认（不传 mode）= 零节点安全态：不启动任何节点、不动、不开串口
@@ -85,7 +85,6 @@ ros2 launch hero2025_nav_bringup sentry_bringup.launch.py
 | 顶层 mode | 底层映射 | 串口主权 | 说明 |
 |---|---|---|---|
 | `integrated` | `hardware_smoke`（无 `device_path`）或 `bench_loopback`（有 `device_path`） | 仅 `hardware_bridge` | 整车图：定位 + 目标适配 + 决策层 + 桥 |
-| `vision_standalone` | `modes_launch mode:=vision_standalone` | 仅 `rm_serial_driver`（显式 device_path，无回退） | 独立自瞄 + 旧 MCU 联调；不启动 bridge |
 | `sim` | `sim_launch.py`（world/backend/headless） | 无（禁止 `device_path`） | Gazebo Sim 8 场地，零物理串口 |
 
 ### 1.1 整机（integrated）
@@ -116,15 +115,39 @@ profile，否则在开串口前拒绝启动**（fail-closed）。带 `device_pat
 `bench_loopback` + `decision:=true`（台架语义；`vision_targets` 因无
 `map→odom→base_link` 链自动关闭）。
 
-### 1.2 独立自瞄（vision_standalone）
+### 1.2 自瞄（vision/autoaim，非 ROS）
+
+旧 ROS 自瞄栈（rm_serial_driver / armor_* / rune_* / hik_camera / rm_vision_bringup、
+`vision_standalone` 模式、`vision_source` 参数）已于 2026-11-12 删除。自瞄现在是
+`vision/autoaim`（纯 CMake，已加 `COLCON_IGNORE`，不参与 colcon），通过 POSIX 共享内存
+（`/sentry_b2v`、`/sentry_v2b`）与 `hardware_bridge` 通信；`hardware_bridge` 是唯一的 MCU 串口主人，
+并把 AutoAim 选中的目标发布到 `/tracker/target`（`target_adapter` → 决策）。
+协议头只有一份：`common/sentry_hardware_bridge/include/sentry_hardware_bridge/shm_protocol.hpp`。
+
+编译（只需一次，改代码后重做）：
 
 ```bash
-ros2 launch hero2025_nav_bringup sentry_bringup.launch.py \
-  mode:=vision_standalone device_path:=/dev/ttyUSB0
+cd ~/Sentry_thunder_817
+cmake -S vision/autoaim -B vision/autoaim/build -DCMAKE_BUILD_TYPE=Release
+cmake --build vision/autoaim/build --parallel 8
+ctest --test-dir vision/autoaim/build --output-on-failure   # camera_config_test 因相机序列号不符已知失败
 ```
 
-`rm_serial_driver` 直接开 MCU 串口（显式 `device_path`，无回退）；
-`hardware_bridge` 不启动。
+可执行文件和插件输出到 `vision/autoaim/output/`（`output/app`）。首次需要本机准备：
+`vision/autoaim/models/rm2022_ft.onnx`（有意不入库）、`third_party/sophus-install`
+（见 `vision/autoaim/docs/RUNTIME_ENV.md`）、`third_party/rosbag_io/3rdparty_downloads`、
+`src/core/utility/foxglove/lib/libfoxglove.{a,so}`（这些都是未入库的本地依赖）。
+
+启动顺序：**先** `hardware_bridge`/导航（§1.1，会创建共享内存；只调视觉时可用
+`ros2 launch sentry_hardware_bridge bridge_only.launch.py`），**再**起 AutoAim：
+
+```bash
+cd ~/Sentry_thunder_817/vision/autoaim
+./scripts/run_once.sh        # 等价于 cd vision/autoaim && ./output/app，插件组合 shm_sentry
+```
+
+AutoAim 先于 bridge 启动时会等待共享内存出现；bridge 退出后 AutoAim 在 50 ms 内判过期并清跟踪状态。
+开机自启见 `vision/autoaim/scripts/install_autostart.sh`（`ros_bridge` 部分已退役，不再需要）。
 
 ### 1.3 仿真（sim）
 
@@ -307,9 +330,9 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 
 | 参数 | 值 | 默认 | 说明 |
 |---|---|---|---|
-| `mode` | integrated / vision_standalone / sim | 空 | 空 = 零节点安全态 |
+| `mode` | integrated / sim | 空 | 空 = 零节点安全态 |
 | `backend` | super_lio / small_point_lio | small_point_lio | integrated 定位与 sim 后端 |
-| `device_path` | /dev/pts/N 或 /dev/ttyUSB0 | 空 | integrated→台架环回；vision_standalone 必需；sim 禁止 |
+| `device_path` | /dev/pts/N 或 /dev/ttyUSB0 | 空 | integrated→台架环回；sim 禁止 |
 | `relocalization` | none / small_gicp | none | integrated 实车路径 |
 | `prior_map` | 路径 | 空 | 重定位必需 |
 | `nav2` | true / false | false | integrated 实车全导航（nav2 栈 + map_server + dog_map）；默认关保 fail-closed |
@@ -323,12 +346,12 @@ bringup 层静态恒等 `map→odom` 补齐，`!= none` 时由重定位节点独
 
 | 参数 | 值 | 默认 | 说明 |
 |---|---|---|---|
-| `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / vision_standalone / disabled | disabled | 启动模式 |
+| `mode` | super_lio / small_point_lio / replay / bench_loopback / hardware_smoke / disabled | disabled | 启动模式 |
 | `backend` | super_lio / small_point_lio | small_point_lio | hardware_smoke/replay 用的后端 |
 | `relocalization` | none / small_gicp | none | 冷启动重定位选择 |
 | `prior_map` | 路径 | 空 | 重定位必需（单个 PCD 文件），`self_map:=true` 时不传 |
 | `self_map` | true/false | false | `relocalization:=small_gicp` 无先验地图模式；与 `prior_map` / `map_bundle` 互斥 |
-| `device_path` | /dev/pts/N | 空 | bench_loopback / vision_standalone；无回退 |
+| `device_path` | /dev/pts/N | 空 | bench_loopback；无回退 |
 | `vision_targets` | true/false | false | 定位模式可选；组合 target_adapter + autoaim_tracker |
 | `decision` | true/false | false | bench_loopback / hardware_smoke 可选；组合决策层 |
 | `nav2` | true/false | false | bench_loopback / hardware_smoke 可选；组合完整 nav2 栈（navigation_launch + map_server + dog_map），默认关保 fail-closed |

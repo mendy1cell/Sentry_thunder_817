@@ -1,0 +1,53 @@
+Log file created at: 2026/11/12 20:28:28
+Running on machine: ben-TX-Gaming-FA608UM-FA608UM
+Running duration (h:mm:ss): 0:00:00
+Log line format: [IWEF]yyyymmdd hh:mm:ss.uuuuuu threadid file:line] msg
+I20261112 20:28:28.550992 90745 ShmReceiveDecoder.cpp:38] [ShmReceiveDecoder] config ok: b2v='/sentry_b2v' attitude_time_offset_s=0 max_extrapolation_s=0.01
+I20261112 20:28:28.551657 90745 HikCameraManagerBase.cpp:51] [CameraManager] config ok: serial='DA9066224' exposure=3000us gain=14.7 roi=(0,112 1440x800) fps=0 camera_info=config/plugins/camera_info.yaml
+I20261112 20:28:28.552053 90745 ThunderDetector.cpp:276] [ThunderDetector] declare OK: model=/home/ben/VSG/Sentry_thunder_817/vision/autoaim/output/models/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx device=GPU conf=0.5 roi=(0,112) rune_model=/home/ben/VSG/Sentry_thunder_817/vision/autoaim/output/models/Rune-v8n-fp16-20260624.onnx rune_device=GPU
+I20261112 20:28:28.552099 90745 HikCameraManagerBase.cpp:51] [RearCameraManager] config ok: serial='DA9047663' exposure=3000us gain=14.7 roi=(0,0 1440x1024) fps=50 camera_info=config/plugins/camera_info_rear.yaml
+I20261112 20:28:28.554662 90745 ThunderDetector.cpp:276] [ThunderDetector] declare OK: model=/home/ben/VSG/Sentry_thunder_817/vision/autoaim/output/models/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx device=GPU conf=0.5 roi=(0,0) rune_model= rune_device=GPU
+I20261112 20:28:28.554858 90745 RmTrackerManager.cpp:192] [TrackerManager] declare OK: filter=ukf match_dist=0.75 match_yaw=1 dz_lpf_alpha=0.2 dz_max_step=0.012 extrinsics xyz=[0.15, 0, -0.01] rpy=[-1.5708, 0, -1.5708]
+I20261112 20:28:28.555044 90745 PlannerControl.cpp:134] [PlannerControl] config ok: front_fresh_timeout=0.25 rear_camera_yaw_offset=3.14159 rear_lock_rel_yaw_th=0.261799 rear_handoff_done_th=0.0872665 rear_handoff_timeout_sec=2 rear_lock_confirm_frames=3 rear_target_default_radius=0.26 rear_camera_info=/home/ben/VSG/Sentry_thunder_817/vision/autoaim/config/plugins/camera_info_rear.yaml (fx=1774.22 fy=1772.69) rune(bullet_speed=28 gravity=9.8) rune_engine=legacy
+I20261112 20:28:28.555100 90745 ShmSendEncoder.cpp:34] [ShmSendEncoder] config ok: v2b='/sentry_v2b' heartbeat_period_s=0.005 (no serial I/O, no 0xA4/0xA3)
+I20261112 20:28:28.555161 90745 main.cpp:187] [app] context initialized; plugin thread groups are running
+W20261112 20:28:28.555361 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:28.605326 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:28.605387 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:28.605499 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:28.605521 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+I20261112 20:28:29.555859 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:29.555915 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:29.556627 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:29.556653 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:29.569440 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:30.555819 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:30.555878 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:30.558171 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:30.558313 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:30.584424 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:31.557188 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:31.557317 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:31.561671 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:31.561749 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:31.599975 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:32.555850 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:32.555898 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:32.556675 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:32.556700 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:32.607963 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:33.555914 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:33.555984 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:33.556617 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:33.556660 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:33.619343 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:34.555881 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:34.555955 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:34.556602 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:34.556624 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:34.637024 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)
+I20261112 20:28:35.555888 90748 hik_camera.cpp:150] [RearCameraManager] Found camera count = 0
+W20261112 20:28:35.555969 90748 hik_camera.cpp:167] [RearCameraManager] device not found by serial 'DA9047663', retrying at 1 Hz
+I20261112 20:28:35.557025 90747 hik_camera.cpp:150] [CameraManager] Found camera count = 0
+W20261112 20:28:35.557058 90747 hik_camera.cpp:167] [CameraManager] device not found by serial 'DA9066224', retrying at 1 Hz
+W20261112 20:28:35.647210 90746 ShmReceiveDecoder.cpp:69] [ShmReceiveDecoder] attach /sentry_b2v failed: shm_open(attach): No such file or directory (retrying every 1 s)

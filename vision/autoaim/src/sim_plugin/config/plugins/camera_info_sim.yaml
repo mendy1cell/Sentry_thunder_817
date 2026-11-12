@@ -1,0 +1,33 @@
+# 仿真虚拟相机内参（rm_aim_sim，零畸变针孔模型）。
+# 与 src/sim_plugin/config/godot/thunder_826.cfg 配对，两处必须同时修改:
+#   分辨率 1440x1080，vertical_fov = 25.0511 度
+#   fx = fy = 1080 / (2 * tan(vfov / 2)) = 2430.6526096673756   (实车 fx=2430.29, fy=2431.03 的均值)
+#   cx, cy = 720, 540                                           (仿真主点固定在图像中心)
+# 这是整幅 1440x1080 的内参；SimCameraSource 按 SimLink.json 的 camera_roi 裁出 1440x800 送检测，
+# ThunderDetector 把检测点平移回全图坐标，所以这里仍然是全图内参（与实车 camera_info.yaml 同口径）。
+image_width: 1440
+image_height: 1080
+camera_name: rm_aim_sim
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [2430.6526096673756,    0.     , 720.0,
+            0.     , 2430.6526096673756, 540.0,
+            0.     ,    0.     ,    1.     ]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.0, 0.0, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0.,
+         0., 1., 0.,
+         0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [2430.6526096673756,    0.     , 720.0,    0.,
+            0.     , 2430.6526096673756, 540.0,    0.,
+            0.     ,    0.     ,    1.     ,    0.]

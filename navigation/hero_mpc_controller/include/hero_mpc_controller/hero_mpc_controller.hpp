@@ -101,6 +101,7 @@
 #include "interfaces/msg/minco_trajectory.hpp"
 
 // MPC Wrapper
+#include "hero_mpc_controller/command_shaping.hpp"
 #include "hero_mpc_controller/initial_velocity.hpp"
 #include "hero_mpc_controller/mpc_wrapper.hpp"
 #include "hero_mpc_controller/visibility_control.h"
@@ -501,6 +502,17 @@ class HeroMpcController : public nav2_core::Controller {
     /// MPC 前瞻级数：取第 N 级预测状态的速度作为指令 ≈ 0.05*(N-1)s 前瞻
     /// （MPC 步长 dt = 0.05 s；默认 3 与历史硬编码行为一致）
     int lookahead_stage_{3};
+
+    /// 延迟补偿 [s]：初始位置按上一周期指令外推 delay_time，参考采样时间同样
+    /// 后移 delay_time；0 = 与旧行为完全一致
+    double delay_time_{0.02};
+
+    /// true：指令 = 初始速度 + 第 0 步控制量 * 控制周期（每周期变化不超过
+    /// a_max*dt_ctrl）；false：旧做法，取第 lookahead_stage_ 步预测状态
+    bool command_from_control_input_{true};
+
+    /// controller_server 的名义控制周期 [s]（无历史调用时的回退值）
+    double nominal_control_period_{0.02};
 
     /// 实测速度与上一指令偏差超过此值才回到实测作为 MPC 初始速度 [m/s]；
     /// <= 0 关闭（默认）

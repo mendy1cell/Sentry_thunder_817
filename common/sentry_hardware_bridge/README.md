@@ -12,7 +12,7 @@
   上行解码后发布 `/vision_state`、`/gimbal_state`、`/tf`
   （odom→gimbal_link）、`/aiming_point`，以及裁判数据
   `/all_robot_hp`、`/robot_status`、`/game_status`
-  （rm_decision_interfaces，与 rm_serial_driver 同名同型）。启动先写精确
+  （rm_decision_interfaces，与已退役的 rm_serial_driver 同名同型）。启动先写精确
   零帧；看门狗超时/任何故障写一次零帧后永久停止、无重连；只有底盘命令
   刷新看门狗，视觉/云台/控制下行不刷新（fail-closed 保持）。
 

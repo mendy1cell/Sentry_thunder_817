@@ -183,6 +183,11 @@ if(BUILD_TESTING)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 
+  # 指令整形 / 延迟补偿 / 航向展开（纯函数）+ 真实 acados 求解器闭环检查
+  ament_add_gtest(test_command_shaping test/test_command_shaping.cpp
+    ENV "LD_LIBRARY_PATH=${ACADOS_LIB_DIR}:$ENV{LD_LIBRARY_PATH}")
+  target_link_libraries(test_command_shaping ${PROJECT_NAME})
+
   ament_add_gtest(test_mpc_clamp test/test_mpc_clamp.cpp)
   target_include_directories(test_mpc_clamp PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

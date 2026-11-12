@@ -41,7 +41,7 @@ OWNER_SPECS: Final = {
     "chassis_command_publishers": ["fake_vel_transform"],
     "chassis_command_subscribers": ["hardware_bridge"],
     "spin_command_subscribers": ["fake_vel_transform"],
-    "robot_control_subscribers": ["hardware_bridge", "rm_serial_driver"],
+    "robot_control_subscribers": ["hardware_bridge"],
     "robot_control_publishers": [TOVISION_ADAPTER["node"]],
     "tovision_publishers": [TOVISION_ADAPTER["publisher"]],
     "tovision_subscribers": [TOVISION_ADAPTER["node"]],
@@ -421,7 +421,7 @@ def validate_sentry_bringup(root: JsonMap, contracts: RuntimeContractSet) -> tup
                     )
     # The control contract tables describe the integrated command chain, so
     # only the integrated top-level mode is cross-checked against them;
-    # vision_standalone runs its own driver track and sim runs no chain.
+    # sim runs no chain.
     integrated = dict(TOP_LEVEL_MODE_SPECS["integrated"].required_owners)
     control_owners = contracts.control.get("owners")
     if isinstance(control_owners, dict):

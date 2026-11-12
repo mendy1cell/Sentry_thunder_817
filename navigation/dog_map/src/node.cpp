@@ -15,6 +15,9 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 #include "dog_map/occ_map.hpp"
+#include "dog_map/publish_policy.hpp"
+#include "dog_map/snapshot_registry.hpp"
+#include <rclcpp_components/register_node_macro.hpp>
 #include "pcl_ros/transforms.hpp"
 
 using namespace analy_utils;
@@ -176,7 +179,21 @@ class DogMapNode : public rclcpp::Node {
         pcl::PointCloud<pcl::PointXYZI> occ_pc;
         occ_map_->PubRes(occ_pc);
         
-        if (!occ_pc.empty()) {
+        // Task 1.4: an empty result must be published too, otherwise
+        // consumers keep the last non-empty frame of obstacles forever.
+        const int64_t stamp_ns = this->get_clock()->now().nanoseconds();
+        {
+            auto snap = std::make_shared<dog_map::OccSnapshot>();
+            snap->frame_id = "map";
+            snap->stamp_ns = stamp_ns;
+            snap->points.reserve(occ_pc.size());
+            for (const auto& pt : occ_pc.points) {
+                snap->points.push_back({pt.x, pt.y});
+            }
+            dog_map::SnapshotRegistry::instance().publish(std::move(snap));
+        }
+        if (dog_map::shouldPublishInfOcc(
+                shared_mode_, cost_pub_.cost_pc_pub->get_subscription_count())) {
             auto msg = sensor_msgs::msg::PointCloud2();
             pcl::toROSMsg(occ_pc, msg);
 
@@ -215,7 +232,10 @@ class DogMapNode : public rclcpp::Node {
                      time_consuming);
     }
 
-    DogMapNode() : Node("dog_map_node") {
+    explicit DogMapNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+        : Node("dog_map_node", options) {
+        this->declare_parameter<bool>("shared_mode", false);
+        this->get_parameter("shared_mode", shared_mode_);
         this->declare_parameter<std::string>("cloud_topic", cloud_topic);
         this->declare_parameter<std::string>("map_yaml_path", "");
         this->declare_parameter<double>("heighter_than_ground_threshold", 0.05);
@@ -327,6 +347,7 @@ class DogMapNode : public rclcpp::Node {
    private:
     OccMap* occ_map_{nullptr};
     bool map_empty_{true};
+    bool shared_mode_{false};  // fast_layer reads SnapshotRegistry in-process
 
     std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
     std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
@@ -347,10 +368,4 @@ class DogMapNode : public rclcpp::Node {
     int frame_save{10};
     std::string map_yaml_path{""};
 };
-int main(int argc, char** argv) {
-    rclcpp::init(argc, argv);
-    auto node = std::make_shared<DogMapNode>();
-    rclcpp::spin(node);
-    rclcpp::shutdown();
-    return 0;
-}
+RCLCPP_COMPONENTS_REGISTER_NODE(DogMapNode)

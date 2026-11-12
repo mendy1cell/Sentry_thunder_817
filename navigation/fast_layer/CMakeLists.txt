@@ -18,6 +18,7 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_eigen REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(PCL REQUIRED)
+find_package(dog_map REQUIRED)
 include_directories(
   include
 )
@@ -34,6 +35,7 @@ ament_target_dependencies(fast_layer
   pcl_conversions
   PCL
 )
+target_link_libraries(fast_layer dog_map::dog_map_core)
 install(TARGETS fast_layer
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -53,6 +55,9 @@ if(BUILD_TESTING)
   # a copyright and license is added to all source files
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_cloud_age test/test_cloud_age.cpp)
+  target_include_directories(test_cloud_age PRIVATE include)
 endif()
 
 ament_package()

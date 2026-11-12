@@ -1,0 +1,26 @@
+{
+    "channel": "default",
+    "command_rate_hz": 100,
+    "packet_timeout": 0.25,
+    "use_sim_weapon": 1,
+    "camera_roi": {
+        "offset_x": 0,
+        "offset_y": 112,
+        "width": 1440,
+        "height": 800
+    },
+    "mcu": {
+        "v0": 23.0,
+        "gravity": 9.8,
+        "k": 0.0,
+        "s_static": 0.11,
+        "z_static": 0.0,
+        "bias_time_ms": 25,
+        "yaw_offset": 0.0,
+        "pitch_offset": 0.0,
+        "max_aim_error_pitch": 0.03,
+        "max_aim_error_yaw": 0.08,
+        "max_fire_face_angle": 0.44,
+        "fire_continue_ms": 100
+    }
+}

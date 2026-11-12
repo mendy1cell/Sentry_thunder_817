@@ -2,6 +2,7 @@
 
 dog_map_node:
     ros__parameters:
+      use_sim_time: false  # launch rewrites; snapshot stamps are compared against fast_layer's clock
       cloud_topic: "/localization/cloud_registered"
       half_map_size: 10.0 #以车为中心的局部地图,也就是点云分析范围
       resolution_z: 0.01 #z方向分辨率,用于高层分析
@@ -31,6 +32,9 @@ bt_navigator:
     # (non-nav2) plugins belong in this list.
     plugin_lib_names:
       - pb_is_stuck_condition_bt_node
+      - pb_is_path_valid_debounced_bt_node
+      - pb_snap_goal_once_bt_node
+      - pb_is_trajectory_still_good_bt_node
 
 controller_server:
   ros__parameters:
@@ -64,7 +68,7 @@ controller_server:
       # profile cap (design value for the final car: 2.2).
       max_velocity: 0.5
       max_omega: 1.5
-      max_acceleration: 3.0
+      max_acceleration: 2.0
       max_alpha: 1.0
       enable_yaw_tracking: false
       reference_yaw: 0.0
@@ -72,6 +76,12 @@ controller_server:
       weight_r: [1.0, 1.0, 0.5]
       carrot_point_index: 8
       lookahead_stage: 1
+      # Latency compensation [s]: extrapolate the initial pose by the last command and shift
+      # reference sampling by this; 0 = exactly the old behaviour.
+      delay_time: 0.02
+      # true: command = initial velocity + first-stage acceleration * control period (limits the
+      # per-cycle change to a_max*dt_ctrl); false: old, predicted state at lookahead_stage.
+      command_from_control_input: true
     
 local_costmap:
   local_costmap:
@@ -90,6 +100,8 @@ local_costmap:
       fast_layer:
         plugin: fast_layer::FastLayer
         pointcloud_topic: /rog_map/inf_occ
+        max_cloud_age: 0.5  # s; cloud older than this counts as empty so vanished obstacles clear (<=0 disables)
+        source: topic  # topic | shared; launch rewrites to shared when dog_map runs in the nav2 container
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: "/map"
@@ -123,6 +135,8 @@ global_costmap:
       fast_layer:
         plugin: fast_layer::FastLayer
         pointcloud_topic: /rog_map/inf_occ
+        max_cloud_age: 0.5  # s; cloud older than this counts as empty so vanished obstacles clear (<=0 disables)
+        source: topic  # topic | shared; launch rewrites to shared when dog_map runs in the nav2 container
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: "/map"
@@ -208,14 +222,19 @@ smoother_server:
       # ========== 平均时间约束参数 ==========
       mean_time_lower_bound: 0.9      # T_i 下界 = avg_T * 0.9
       mean_time_upper_bound: 1.1      # T_i 上界 = avg_T * 1.1
+      speed_check_horizon: 3.0        # s；只检查轨迹前这段的峰值速度，超 max_vel*1.02 才降速重解（重解速度不低于 0.6*max_vel）
       # ========== 动力学约束 ==========
       # 与实车底盘上限一致（robot profile chassis.max_linear_speed，sentry27_onsite
       # = 0.5 m/s），和 FollowPath.max_velocity 同步调整。规划速度高于底盘实际
       # 能走的速度时，轨迹会远远跑在车前面，热启动的"投影速度"也会和车速差很多。
       # 最终车体设计值为 2.2。
       max_vel: 0.5                 # 最大速度 (m/s)
-      max_acc: 3.0                 # 最大加速度 (m/s²)
+      max_acc: 2.0                 # 最大加速度 (m/s²)
       safe_distance: 0.3           # 安全距离 (m)
+      # ========== 障碍来源（任务 2.3）==========
+      obstacle_source: "dog_map_shared"  # costmap | dog_map_shared；取不到进程内快照（dog_map 不在同进程/快照过期）时自动退回 costmap
+      robot_radius: 0.37           # 快照路径的膨胀半径 (m)，须等于 local/global_costmap 的 robot_radius
+      esdf_resolution: 0.025       # 快照路径栅格分辨率 (m)，须等于 costmap resolution
       # ========== 路径处理参数 ==========
       min_waypoints: 2             # 最少路点数
       max_waypoints: 50            # 最多路点数（代码默认值）
@@ -280,8 +299,8 @@ velocity_smoother:
     smoothing_frequency: 50.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [3.0, 3.0, 3.5]
-    min_velocity: [-3.0, -3.0, -3.5]
+    max_velocity: [0.55, 0.55, 3.5]
+    min_velocity: [-0.55, -0.55, -3.5]
     # 2.0 m/s^2 (was 4.5): limits how fast the commanded velocity vector can
     # change, so swerve modules are not asked to flip direction on path jitter.
     max_accel: [2.0, 2.0, 5.0]

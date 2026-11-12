@@ -22,7 +22,6 @@ topics:
 
 sources:
   integrated: [hardware_bridge]
-  vision_standalone: [rm_serial_driver]
 
 adapter:
   node: referee_adapter

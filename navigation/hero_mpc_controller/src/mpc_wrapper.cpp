@@ -440,6 +440,26 @@ StateVector MpcWrapper::get_state(int stage) const {
     return x;
 }
 
+InputVector MpcWrapper::get_control(int stage) const {
+    InputVector u;
+    u.setZero();
+
+    if (!is_initialized_) {
+        std::cerr << "[MpcWrapper] 错误: 求解器未初始化" << std::endl;
+        return u;
+    }
+
+    if (stage < 0 || stage >= kHorizonSteps) {
+        std::cerr << "[MpcWrapper] 错误: 无效的控制步索引 " << stage
+                  << std::endl;
+        return u;
+    }
+
+    ocp_nlp_out_get(nlp_config_, nlp_dims_, nlp_out_, stage, "u", u.data());
+
+    return u;
+}
+
 std::vector<StateVector> MpcWrapper::get_predicted_states() const {
     std::vector<StateVector> states(kHorizonSteps + 1);
 

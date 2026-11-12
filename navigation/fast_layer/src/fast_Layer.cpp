@@ -1,5 +1,8 @@
 #include "fast_layer/fast_Layer.hpp"
 
+#include "dog_map/snapshot_registry.hpp"
+#include "fast_layer/cloud_age.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -16,6 +19,8 @@ void FastLayer::onInitialize()
 
   declareParameter("pointcloud_topic", rclcpp::ParameterValue("pointcloud"));
   declareParameter("cloud_resolution", rclcpp::ParameterValue(0.05));
+  declareParameter("max_cloud_age", rclcpp::ParameterValue(0.5));
+  declareParameter("source", rclcpp::ParameterValue(std::string("topic")));
   auto node = node_.lock();
   if (!node) {
     throw std::runtime_error{"Failed to lock node"};
@@ -26,6 +31,19 @@ void FastLayer::onInitialize()
   matchSize();
   node->get_parameter(name_ + ".pointcloud_topic", topics_string);
   node->get_parameter(name_ + ".cloud_resolution", cloud_resolution_);
+  node->get_parameter(name_ + ".max_cloud_age", max_cloud_age_);
+  std::string source = "topic";
+  node->get_parameter(name_ + ".source", source);
+  clock_ = node->get_clock();
+  if (source != "topic" && source != "shared") {
+    RCLCPP_WARN(logger_, "fast_layer: unknown source '%s', using 'topic'", source.c_str());
+    source = "topic";
+  }
+  shared_source_ = (source == "shared");
+  if (shared_source_) {
+    RCLCPP_INFO(logger_, "fast_layer: reading dog_map in-process snapshot (source=shared)");
+    return;
+  }
   rclcpp::QoS qos(10);
   qos.best_effort();
   pointcloud_sub_ = node->create_subscription<sensor_msgs::msg::PointCloud2>(
@@ -39,11 +57,23 @@ void FastLayer::updateBounds(
   if (rolling_window_)
     updateOrigin(robot_x - getSizeInMetersX() / 2, robot_y - getSizeInMetersY() / 2);
 
+  if (shared_source_) {
+    refreshFromSnapshot();
+  }
+
   // Only a pointer copy under the cloud lock
   pcl::PointCloud<pcl::PointXYZ>::ConstPtr cloud;
+  int64_t stamp_ns = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_cloud);
     cloud = cloud_;
+    stamp_ns = cloud_stamp_ns_;
+  }
+  // Task 1.4: obstacles no longer observed (or a stalled LIO/dog_map) must
+  // disappear. The stale cloud is dropped here; the revisit of the last bounds
+  // just below still happens, so the previously marked cells get cleared.
+  if (cloud && clock_ && isCloudStale(clock_->now().nanoseconds(), stamp_ns, max_cloud_age_)) {
+    cloud.reset();
   }
 
   // Previously marked region must be revisited so stale obstacles get cleared
@@ -107,6 +137,48 @@ void FastLayer::updateBounds(
   has_last_bounds_ = true;
 }
 
+// Shared mode: turn the latest dog_map snapshot into cloud_ (global frame).
+// Rebuilt only when the snapshot version changes.
+void FastLayer::refreshFromSnapshot()
+{
+  auto snap = dog_map::SnapshotRegistry::instance().latest();
+  if (!snap) {
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 5000, "fast_layer: no dog_map snapshot yet (source=shared), treating as empty");
+    return;
+  }
+  if (snap->version == shared_version_) {
+    return;
+  }
+  global_frame_ = layered_costmap_->getGlobalFrameID();
+  auto cloud = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+  cloud->reserve(snap->points.size());
+  for (const auto & p : snap->points) {
+    cloud->points.emplace_back(p.x, p.y, 0.0f);
+  }
+  cloud->width = static_cast<uint32_t>(cloud->points.size());
+  cloud->height = 1;
+  if (snap->frame_id != global_frame_ && !cloud->empty()) {
+    try {
+      geometry_msgs::msg::TransformStamped ts =
+        tf_->lookupTransform(global_frame_, snap->frame_id, tf2::TimePointZero);
+      Eigen::Matrix4f m = tf2::transformToEigen(ts).matrix().cast<float>();
+      auto transformed = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+      pcl::transformPointCloud(*cloud, *transformed, m);
+      cloud = transformed;
+    } catch (...) {
+      RCLCPP_WARN_THROTTLE(
+        logger_, *clock_, 5000, "Could not transform snapshot from frame %s to frame %s",
+        snap->frame_id.c_str(), global_frame_.c_str());
+      return;  // keep the previous cloud; the age check still applies
+    }
+  }
+  shared_version_ = snap->version;
+  std::lock_guard<std::mutex> lock(mutex_cloud);
+  cloud_ = cloud;
+  cloud_stamp_ns_ = snap->stamp_ns;
+}
+
 // void FastLayer::matchSize() {}
 
 void FastLayer::reset() {}
@@ -146,6 +218,7 @@ void FastLayer::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPt
       pcl::transformPointCloud(cloud_temp, *transformed_cloud, eigen_transform);
       std::lock_guard<std::mutex> lock(mutex_cloud);
       cloud_ = transformed_cloud;
+      cloud_stamp_ns_ = clock_->now().nanoseconds();
 
     } catch (...) {
       RCLCPP_WARN(
@@ -158,6 +231,7 @@ void FastLayer::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPt
     pcl::fromROSMsg(*msg, *cloud);
     std::lock_guard<std::mutex> lock(mutex_cloud);
     cloud_ = cloud;
+    cloud_stamp_ns_ = clock_->now().nanoseconds();
   }
 }
 

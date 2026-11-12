@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -197,8 +198,28 @@ HardwareBridgeNode::HardwareBridgeNode(const rclcpp::NodeOptions &options)
   }
   auto transport = std::move(std::get<std::unique_ptr<FrameTransport>>(opened));
   core_ = std::make_unique<BridgeCore>(std::move(config), std::move(transport));
+  if (declare_parameter<bool>("shm_enable", true)) {
+    ShmLinkConfig shm_config;
+    shm_config.b2v_name =
+        declare_parameter<std::string>("shm_b2v_name", shm_config.b2v_name);
+    shm_config.v2b_name =
+        declare_parameter<std::string>("shm_v2b_name", shm_config.v2b_name);
+    std::string shm_error;
+    shm_link_ = ShmVisionLink::create(shm_config, shm_error);
+    if (shm_link_) {
+      RCLCPP_INFO(get_logger(), "shm vision link ready: %s (b2v) %s (v2b)",
+                  shm_config.b2v_name.c_str(), shm_config.v2b_name.c_str());
+    } else {
+      RCLCPP_ERROR(get_logger(),
+                   "shm vision link disabled, bridge continues without it: %s",
+                   shm_error.c_str());
+    }
+  }
   core_->set_packet_observer([this](const Packet &packet) {
     publish_uplink(packet);
+    if (shm_link_) {
+      shm_link_->on_packet(packet);
+    }
   });
   if (!core_->start(std::chrono::steady_clock::now())) {
     throw std::runtime_error("hardware bridge startup zero failed");
@@ -239,8 +260,9 @@ HardwareBridgeNode::HardwareBridgeNode(const rclcpp::NodeOptions &options)
   vision_target_subscription_ =
       create_subscription<auto_aim_interfaces::msg::Target>(
           "/tracker/target", rclcpp::SensorDataQoS(),
-          [this](const auto_aim_interfaces::msg::Target &message) {
-            vision_target_callback(message);
+          [this](const auto_aim_interfaces::msg::Target &message,
+                 const rclcpp::MessageInfo &info) {
+            vision_target_callback(message, info);
           },
           subscription_options);
   rune_command_subscription_ =
@@ -257,6 +279,16 @@ HardwareBridgeNode::HardwareBridgeNode(const rclcpp::NodeOptions &options)
             robot_control_callback(message);
           },
           subscription_options);
+  // Empty (default) = do not publish the shm selected target to ROS. When set
+  // (e.g. "/tracker/target" for the decision's target_adapter) make sure no
+  // other node publishes that topic.
+  const auto selected_topic =
+      declare_parameter<std::string>("shm_publish_selected_target_topic", "");
+  if (shm_link_ && !selected_topic.empty()) {
+    shm_target_publisher_ =
+        create_publisher<auto_aim_interfaces::msg::Target>(
+            selected_topic, rclcpp::SensorDataQoS());
+  }
   timer_ = create_wall_timer(
       std::chrono::milliseconds(5), [this]() { timer_callback(); },
       callback_group_);
@@ -290,7 +322,17 @@ void HardwareBridgeNode::command_callback(
 }
 
 void HardwareBridgeNode::vision_target_callback(
-    const auto_aim_interfaces::msg::Target &message) {
+    const auto_aim_interfaces::msg::Target &message,
+    const rclcpp::MessageInfo &info) {
+  // The shm selected target may be published on this very topic; never feed
+  // the bridge's own publication back into the 0xA5 path.
+  if (shm_target_publisher_) {
+    const auto own = shm_target_publisher_->get_gid();
+    const auto &from = info.get_rmw_message_info().publisher_gid;
+    if (std::memcmp(own.data, from.data, sizeof(own.data)) == 0) {
+      return;
+    }
+  }
   const auto command = checked_vision_target(message);
   core_->handle_vision_target(command ? *command : rejected_vision_target(),
                               std::chrono::steady_clock::now());
@@ -430,6 +472,10 @@ void HardwareBridgeNode::publish_uplink(const Packet &packet) {
 void HardwareBridgeNode::timer_callback() {
   const auto now = std::chrono::steady_clock::now();
   core_->tick(now);
+  if (shm_link_) {
+    shm_link_->poll(*core_, now, core_->snapshot().state == BridgeState::active);
+    publish_shm_selected_target();
+  }
   const auto snapshot = core_->snapshot();
   log_stop_transition(snapshot);
   if (snapshot.state == BridgeState::stopped) {
@@ -448,6 +494,37 @@ void HardwareBridgeNode::timer_callback() {
     publish_diagnostics(snapshot);
     last_diagnostics_ = now;
   }
+}
+
+void HardwareBridgeNode::publish_shm_selected_target() {
+  if (!shm_target_publisher_) {
+    return;
+  }
+  const auto selected = shm_link_->take_selected_target();
+  if (!selected) {
+    return;
+  }
+  static const char *const kIds[8] = {"outpost", "1", "2", "3",
+                                      "4",       "5", "guard", "base"};
+  auto_aim_interfaces::msg::Target message;
+  message.header.stamp = now();
+  message.header.frame_id = "odom";
+  message.tracking = selected->tracking != 0U;
+  message.id = message.tracking ? kIds[selected->id & 7U] : "";
+  message.armors_num = selected->armors_num;
+  message.position.x = selected->state[0];
+  message.position.y = selected->state[1];
+  message.position.z = selected->state[2];
+  message.yaw = selected->state[3];
+  message.velocity.x = selected->state[4];
+  message.velocity.y = selected->state[5];
+  message.velocity.z = selected->state[6];
+  message.v_yaw = selected->state[7];
+  message.radius_1 = selected->state[8];
+  message.radius_2 = selected->state[9];
+  message.dz = selected->state[10];
+  message.dz2 = selected->state[11];
+  shm_target_publisher_->publish(message);
 }
 
 void HardwareBridgeNode::publish_diagnostics(const BridgeSnapshot &snapshot) {

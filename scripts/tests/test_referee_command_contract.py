@@ -5,17 +5,15 @@ Asserts two convergences across the artifacts that must agree:
 1. Command naming (plan phase B): the canonical command chain is
    ``/control/nav_cmd_vel -> /control/chassis_cmd_vel`` with ``/control/spin_cmd``
    folded in by fake_vel_transform and ``/robot_control`` carried on its own
-   canonical topic. The vision consumer keeps its legacy source topic names
-   (``/cmd_vel_chassis``, ``/cmd_spin``) but reaches the canonical topics ONLY
-   through launch remaps recorded on the ``rm_serial_driver`` node in
-   ``modes_launch.py`` - never through a source-topic rename. No ghost legacy
-   command subscriber may remain unaccounted (every alias is declared in the
-   ``command_naming`` block of ``control.yaml``).
+   canonical topic. The legacy 526 names (``/cmd_vel_chassis``, ``/cmd_spin``)
+   were remap targets of the retired ``rm_serial_driver``; with that node gone
+   no legacy alias may exist (``command_naming.legacy_aliases`` is empty) and
+   no node in ``modes_launch.py`` may remap onto them.
 
 2. Referee single-track (plan phase C): ``sentry_hardware_bridge`` is the sole
    publisher of the canonical rm_decision_interfaces referee topics
    (``/all_robot_hp``, ``/robot_status``, ``/game_status``) in integrated modes,
-   while ``rm_serial_driver`` publishes them only in vision_standalone. A thin
+   (AutoAim never publishes them; it only talks to the bridge over shm). A thin
    ``referee_adapter`` node in decision/bt converts those three messages into
    the frozen ``serial_interfaces/msg/Refree`` on ``refree_msg`` so the behavior
    tree's blackboard keys keep working unchanged.
@@ -54,7 +52,6 @@ CONTROL_YAML = CONTRACTS / "control.yaml"
 REFEREE_YAML = CONTRACTS / "referee.yaml"
 LAUNCH_MODES_YAML = CONTRACTS / "launch_modes.yaml"
 MODES_LAUNCH = REPO / "navigation" / "hero2025_nav_bringup" / "launch" / "modes_launch.py"
-DRIVER_SOURCE = REPO / "vision" / "rm_serial_driver" / "src" / "rm_serial_driver.cpp"
 BT_DIR = REPO / "decision" / "bt"
 BT_CMAKELISTS = BT_DIR / "CMakeLists.txt"
 BT_PACKAGE_XML = BT_DIR / "package.xml"
@@ -62,7 +59,6 @@ ADAPTER_SOURCE = BT_DIR / "src" / "referee_adapter.cpp"
 DECISION_LAUNCH = BT_DIR / "launch" / "decision_launch.py"
 BRIDGE_NODE = REPO / "common" / "sentry_hardware_bridge" / "src" / "hardware_bridge_node.cpp"
 
-LEGACY_COMMAND_TOPICS = ("/cmd_vel_chassis", "/cmd_spin", "/robot_control")
 EXPECTED_ALIASES = [
     {"legacy": legacy, "canonical": canonical, "subscriber": subscriber}
     for legacy, canonical, subscriber in LEGACY_COMMAND_ALIASES
@@ -92,7 +88,6 @@ class RefereeCommandContractTests(unittest.TestCase):
         self.control = yaml.safe_load(CONTROL_YAML.read_text(encoding="utf-8"))
         self.referee = yaml.safe_load(REFEREE_YAML.read_text(encoding="utf-8"))
         self.launch_source = MODES_LAUNCH.read_text(encoding="utf-8")
-        self.driver_source = DRIVER_SOURCE.read_text(encoding="utf-8")
         self.bridge_source = BRIDGE_NODE.read_text(encoding="utf-8")
 
     # --- command naming: spec <-> control.yaml ------------------------------
@@ -118,30 +113,23 @@ class RefereeCommandContractTests(unittest.TestCase):
         owners = self.control["owners"]
         self.assertEqual(owners["spin_command_subscribers"], ["fake_vel_transform"])
         self.assertEqual(
-            owners["robot_control_subscribers"], ["hardware_bridge", "rm_serial_driver"]
+            owners["robot_control_subscribers"], ["hardware_bridge"]
         )
 
     # --- command naming: launch remap seam -----------------------------------
 
-    def test_driver_source_keeps_legacy_command_topic_names(self) -> None:
-        for topic in LEGACY_COMMAND_TOPICS:
-            with self.subTest(topic=topic):
-                self.assertIn(topic, self.driver_source)
+    def test_no_legacy_command_aliases_remain(self) -> None:
+        self.assertEqual(EXPECTED_ALIASES, [])
+        self.assertEqual(self.control["command_naming"]["legacy_aliases"], [])
 
-    def test_driver_node_remaps_legacy_command_topics(self) -> None:
-        driver_nodes = [
-            action
-            for action in _node_actions(self.launch_source)
-            if action.get("name") == "rm_serial_driver"
-        ]
-        self.assertEqual(len(driver_nodes), 1, "exactly one rm_serial_driver node expected")
-        self.assertEqual(
-            dict(driver_nodes[0]["remappings"]),
-            {
-                "/cmd_vel_chassis": COMMAND_NAMING["canonical_chassis"],
-                "/cmd_spin": COMMAND_NAMING["canonical_spin"],
-            },
-        )
+    def test_no_node_remaps_onto_legacy_command_topics(self) -> None:
+        for action in _node_actions(self.launch_source):
+            with self.subTest(node=action.get("name")):
+                targets = {pair[0] for pair in action["remappings"]}
+                self.assertFalse(
+                    targets & {"/cmd_vel_chassis", "/cmd_spin"},
+                    "legacy 526 command names must not be revived by a remap",
+                )
 
     def test_bridge_subscribes_canonical_command_topics(self) -> None:
         self.assertIn(COMMAND_NAMING["canonical_chassis"], self.bridge_source)
@@ -206,9 +194,7 @@ class RefereeCommandContractTests(unittest.TestCase):
                 allowlist = modes[mode]["nodes"]["allowlist"]
                 self.assertIn("hardware_bridge", allowlist)
                 self.assertNotIn("rm_serial_driver", allowlist)
-        self.assertIn(
-            "rm_serial_driver", modes["vision_standalone"]["nodes"]["allowlist"]
-        )
+        self.assertNotIn("vision_standalone", modes)
 
     # --- CLI failing-first rejections -----------------------------------------
 
@@ -218,20 +204,21 @@ class RefereeCommandContractTests(unittest.TestCase):
                 mutation=(
                     "referee.yaml",
                     "sources.integrated",
-                    ["hardware_bridge", "rm_serial_driver"],
+                    ["hardware_bridge", "autoaim"],
                 )
             )
         )
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("referee.sources.integrated", result.stderr)
 
-    def test_rejects_dropped_legacy_command_alias(self) -> None:
+    def test_rejects_ghost_legacy_command_alias(self) -> None:
         result = run_contract_cli(
             ContractFixture(
                 mutation=(
                     "control.yaml",
                     "command_naming.legacy_aliases",
-                    [EXPECTED_ALIASES[-1]],
+                    [{"legacy": "/cmd_spin", "canonical": COMMAND_NAMING["canonical_spin"],
+                      "subscriber": "ghost_node"}],
                 )
             )
         )

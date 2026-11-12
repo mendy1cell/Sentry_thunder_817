@@ -18,8 +18,9 @@ requires supplying profile-backed `color_map_file`/`yaml_file` artifacts
 (readable files validated per profile by scripts/robot_profile_validation.py);
 without them the node fails closed loudly at startup by design (task 7).
 Other nav_cv_bridge parameters (radar thresholds) stay at their package
-defaults here. The full integrated vision bringup (camera, tracker, serial)
-is task 9's scope.
+defaults here. AutoAim (camera, detector, tracker) is not composed here: it
+runs as a separate process from vision/autoaim and talks to hardware_bridge
+over shared memory (bridge republishes its target on /tracker/target).
 """
 
 from launch import LaunchDescription

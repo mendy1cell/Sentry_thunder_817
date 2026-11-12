@@ -44,6 +44,7 @@
 #include "gcopter/trajectory.hpp"
 #include "pb_minco_smoother/costmap_esdf_adapter.hpp"
 #include "pb_minco_smoother/minco_optimizer.hpp"
+#include "pb_minco_smoother/obstacle_source.hpp"
 #include "pb_minco_smoother/warm_start.hpp"
 
 namespace pb_minco {
@@ -62,6 +63,15 @@ struct MincoSmootherParams {
     double max_vel = 2.0;        ///< 最大速度 (m/s)
     double max_acc = 2.0;        ///< 最大加速度 (m/s²)
     double safe_distance = 0.5;  ///< 安全距离 (m)
+
+    // ========== 障碍来源（任务 2.3）==========
+    /// "costmap"（默认，订阅 costmap_raw）或 "dog_map_shared"（与 dog_map 同进程时
+    /// 直接读 SnapshotRegistry；取不到快照时退回 costmap 并节流 WARN）
+    std::string obstacle_source = "costmap";
+    double robot_radius = 0.37;           ///< 快照路径的膨胀半径 (m)，须等于 costmap 的 robot_radius
+    double esdf_resolution = 0.025;       ///< 快照路径栅格分辨率 (m)，须等于 costmap 分辨率
+    double snapshot_point_resolution = 0.05;  ///< 快照点覆盖的方块边长 (m)，同 fast_layer.cloud_resolution
+    double snapshot_max_age = 0.5;        ///< s；快照比这更旧视为不可用（<=0 关闭），与 fast_layer.max_cloud_age 一致
 
     // ========== 优化器参数 ==========
     int max_iterations = 200;     ///< 最大迭代次数
@@ -97,6 +107,8 @@ struct MincoSmootherParams {
     // ========== 输出参数 ==========
     double output_dt = 0.1;            ///< 输出轨迹采样间隔 (s)
     bool publish_trajectory = true;    ///< 是否发布轨迹可视化
+    double speed_check_horizon = 3.0;  ///< 峰值速度检查窗口 (s)，只看轨迹前这段
+    bool enforce_max_vel = true;       ///< 解出后峰值速度超 max_vel*1.02 则降低规划速度重解（关闭=旧行为）
     std::string odom_topic = "/odom";  ///< 里程计话题
 
     // ========== 两阶段优化参数 ==========
@@ -226,7 +238,8 @@ class MincoSmoother : public nav2_core::Smoother {
      */
     PathProcessingResult processPath(const nav_msgs::msg::Path &path,
                                      const Eigen::Vector2d &start_velocity,
-                                     const Eigen::Vector2d &start_pose);
+                                     const Eigen::Vector2d &start_pose,
+                                     double plan_speed = -1.0);
 
     /**
      * @brief 从 MINCO 轨迹生成 Nav2 路径
@@ -293,6 +306,10 @@ class MincoSmoother : public nav2_core::Smoother {
 
     // ESDF 适配器（用于连接 costmap 层的 ESDF）
     std::shared_ptr<CostmapESDFAdapter> esdf_adapter_;
+
+    /// 任务 2.3：从 dog_map 共享快照更新 ESDF；false = 需退回 costmap
+    bool updateEsdfFromSnapshot(const std::vector<Eigen::Vector2d> &path_points,
+                                const std::string &path_frame);
 
     // 更新订阅器
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;

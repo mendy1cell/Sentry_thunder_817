@@ -1,0 +1,7 @@
+CompileFlags:
+    CompilationDatabase:
+        ./build/debug
+    Compiler: /usr/bin/g++
+    BuiltinHeaders: QueryDriver
+Completion:
+    HeaderInsertion: Never
