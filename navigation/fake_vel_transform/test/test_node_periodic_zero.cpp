@@ -13,6 +13,7 @@
 
 #include <geometry_msgs/msg/twist.hpp>
 #include <example_interfaces/msg/float32.hpp>
+#include <example_interfaces/msg/bool.hpp>
 #include <gtest/gtest.h>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
@@ -191,7 +192,7 @@ TEST_F(PeriodicZeroTest, BoundsUnsafeBackupPublicationRate) {
   EXPECT_TRUE(std::all_of(outputs.begin(), outputs.end(), exact_zero));
 }
 
-TEST_F(PeriodicZeroTest, SpinIsLatchedUntilTheNextNavigationCommand) {
+TEST_F(PeriodicZeroTest, SpinChangesAreAppliedImmediatelyWithFreshCommand) {
   auto source = std::make_shared<rclcpp::Node>("spin_latch_source");
   std::vector<geometry_msgs::msg::Twist> outputs;
   auto output = source->create_subscription<geometry_msgs::msg::Twist>(
@@ -244,11 +245,12 @@ TEST_F(PeriodicZeroTest, SpinIsLatchedUntilTheNextNavigationCommand) {
   example_interfaces::msg::Float32 spin_message;
   spin_message.data = 0.5F;
   spin->publish(spin_message);
-  static_cast<void>(spin_until(executor, []() { return false; }, 20ms));
-  EXPECT_FALSE(std::any_of(outputs.begin(), outputs.end(),
-                           [](const geometry_msgs::msg::Twist &message) {
-                             return message.angular.z == 0.5;
-                           }));
+  ASSERT_TRUE(spin_until(executor, [&]() {
+    return std::any_of(outputs.begin(), outputs.end(),
+                       [](const geometry_msgs::msg::Twist &message) {
+                         return message.angular.z == 0.5;
+                       });
+  }, 30ms));
 
   odometry->publish(odometry_message);
   plan->publish(plan_message);
@@ -261,6 +263,76 @@ TEST_F(PeriodicZeroTest, SpinIsLatchedUntilTheNextNavigationCommand) {
                        });
   }, 100ms));
   EXPECT_DOUBLE_EQ(outputs.back().angular.z, 0.5);
+  ASSERT_NE(output, nullptr);
+}
+
+TEST_F(PeriodicZeroTest, GuardIdleAndSpinHeartbeatsExpireSafely) {
+  auto source = std::make_shared<rclcpp::Node>("guard_heartbeat_test");
+  std::vector<geometry_msgs::msg::Twist> outputs;
+  auto output = source->create_subscription<geometry_msgs::msg::Twist>(
+      "/control/chassis_cmd_vel", rclcpp::QoS(10).reliable(),
+      [&outputs](const geometry_msgs::msg::Twist &m) { outputs.push_back(m); });
+  auto odom = source->create_publisher<nav_msgs::msg::Odometry>(
+      "/localization/odometry", rclcpp::QoS(10).reliable());
+  auto spin = source->create_publisher<example_interfaces::msg::Float32>(
+      "/control/spin_cmd", rclcpp::QoS(10).reliable());
+  auto idle = source->create_publisher<example_interfaces::msg::Bool>(
+      "/control/guard_idle", rclcpp::QoS(1).reliable());
+  ExternalTransformProcess transform;
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(source);
+  ASSERT_TRUE(spin_until(executor, [&]() {
+    return odom->get_subscription_count() && spin->get_subscription_count() &&
+           idle->get_subscription_count();
+  }, 500ms));
+  nav_msgs::msg::Odometry o;
+  o.header.frame_id = "map";
+  o.child_frame_id = "base_link";
+  o.pose.pose.orientation = yaw(0.0);
+  example_interfaces::msg::Float32 w;
+  w.data = 0.5F;
+  example_interfaces::msg::Bool i;
+  i.data = true;
+  for (int n = 0; n < 40; ++n) {
+    odom->publish(o); spin->publish(w); idle->publish(i);
+    spin_until(executor, []() { return false; }, 20ms);
+    if (std::any_of(outputs.begin(), outputs.end(), [](const auto &m) {
+          return m.linear.x == 0.0 && m.linear.y == 0.0 && m.angular.z == 0.5;
+        })) break;
+  }
+  ASSERT_TRUE(std::any_of(outputs.begin(), outputs.end(), [](const auto &m) {
+    return m.linear.x == 0.0 && m.linear.y == 0.0 && m.angular.z == 0.5;
+  }));
+  // Keep odometry and idle fresh, but stop the spin heartbeat.
+  outputs.clear();
+  for (int n = 0; n < 18; ++n) {
+    odom->publish(o); idle->publish(i);
+    spin_until(executor, []() { return false; }, 20ms);
+  }
+  ASSERT_FALSE(outputs.empty());
+  EXPECT_TRUE(exact_zero(outputs.back()));
+  // Resume spin then revoke explicit stationary permission.
+  spin->publish(w); odom->publish(o); idle->publish(i);
+  ASSERT_TRUE(spin_until(executor, [&]() {
+    return !outputs.empty() && outputs.back().angular.z == 0.5;
+  }, 100ms));
+  i.data = false;
+  idle->publish(i);
+  ASSERT_TRUE(spin_until(executor, [&]() {
+    return !outputs.empty() && exact_zero(outputs.back());
+  }, 100ms));
+  // A lost idle heartbeat must stop, even while spin and odometry remain fresh.
+  i.data = true;
+  idle->publish(i); spin->publish(w); odom->publish(o);
+  ASSERT_TRUE(spin_until(executor, [&]() {
+    return !outputs.empty() && outputs.back().angular.z == 0.5;
+  }, 100ms));
+  for (int n = 0; n < 18; ++n) {
+    odom->publish(o); spin->publish(w);
+    spin_until(executor, []() { return false; }, 20ms);
+  }
+  ASSERT_FALSE(outputs.empty());
+  EXPECT_TRUE(exact_zero(outputs.back()));
   ASSERT_NE(output, nullptr);
 }
 

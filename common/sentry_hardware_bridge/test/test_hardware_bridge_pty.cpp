@@ -181,6 +181,42 @@ TEST_F(HardwareBridgePty, WatchdogZerosThenResumesAndInvalidCommandStillLatches)
             sentry_hardware_bridge::StopReason::rejected_command);
 }
 
+TEST_F(HardwareBridgePty, TwistSpinCrossesPtyAndWatchdogStopsBothFrames) {
+  PtyPair pty;
+  ASSERT_GE(pty.master, 0);
+  auto node_options = options(pty, 0.1);
+  node_options.append_parameter_override("twist_spin_control", true);
+  node_options.append_parameter_override("shm_enable", false);
+  auto bridge = std::make_shared<sentry_hardware_bridge::HardwareBridgeNode>(node_options);
+  auto source = std::make_shared<rclcpp::Node>("split_twist_pty_source");
+  auto publisher = source->create_publisher<geometry_msgs::msg::Twist>(
+      "/control/chassis_cmd_vel", rclcpp::QoS(10).reliable());
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(bridge);
+  executor.add_node(source);
+  const auto spin_frame = [](float speed) {
+    return std::get<sentry_hardware_bridge::EncodedFrame>(
+        sentry_hardware_bridge::encode(
+            sentry_hardware_bridge::RobotControl{false, {speed}, 1U},
+            sentry_hardware_bridge::kSupportedSchemaVersion)).bytes;
+  };
+  auto expected_start = spin_frame(0.0F);
+  const auto zero = zero_frame();
+  expected_start.insert(expected_start.end(), zero.begin(), zero.end());
+  EXPECT_EQ(read_frame(pty.master, 100ms), expected_start);
+  geometry_msgs::msg::Twist cmd;
+  cmd.linear.x = 0.25; cmd.linear.y = 0.1; cmd.angular.z = 0.2;
+  publisher->publish(cmd);
+  spin_for(executor, 30ms);
+  auto expected_command = encoded_command_frame();
+  const auto spin = spin_frame(0.2F);
+  expected_command.insert(expected_command.end(), spin.begin(), spin.end());
+  EXPECT_EQ(read_frame(pty.master, 100ms), expected_command);
+  spin_for(executor, 120ms);
+  EXPECT_EQ(read_frame(pty.master, 100ms), expected_start);
+  EXPECT_TRUE(bridge->bridge_snapshot().watchdog_expired);
+}
+
 TEST_F(HardwareBridgePty, ChassisCalibrationRotatesAndScalesTheCommandOnTheWire) {
   // Given: a bridge configured for the sentry27 firmware (gain 5x, axes rotated -90 deg) and a profile
   // cap of 0.4 m/s. A ROS "forward 0.2 m/s" must reach the MCU as vx=0, vy=-1.0 (= forward after the

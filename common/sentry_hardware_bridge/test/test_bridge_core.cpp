@@ -254,4 +254,60 @@ TEST(BridgeCore, ReadDisconnectAttemptsZeroClosesAndNeverReadsAgain) {
   EXPECT_EQ(core.snapshot().stop_reason, StopReason::read_fault);
 }
 
+TEST(BridgeCore, TwistSpinUsesTwoFramesAndStopsBothOnTimeout) {
+  auto transport = std::make_unique<RecordingTransport>();
+  auto *wire = transport.get();
+  BridgeCore core(bench_config(), std::move(transport), true);
+  const BridgeCore::TimePoint now{};
+  ASSERT_TRUE(core.start(now));
+  ASSERT_EQ(wire->writes.size(), 2U);
+  EXPECT_EQ(wire->writes[0][0], 0xA3);
+  EXPECT_EQ(wire->writes[1][0], 0xA4);
+  ASSERT_TRUE(core.handle_robot_control({true, {0.0F}, 0U}, now));
+  ASSERT_TRUE(core.handle_command(command(0.3F), now));
+  ASSERT_EQ(wire->writes.size(), 4U);
+  EXPECT_EQ(wire->writes[2][0], 0xA4);
+  EXPECT_EQ(wire->writes[3][0], 0xA3);
+  EXPECT_EQ(wire->writes[3][1], 0x03U);  // scan flag + constant spin
+  auto expected = std::get<EncodedFrame>(sentry_hardware_bridge::encode(
+      sentry_hardware_bridge::RobotControl{true, {0.2F}, 1U},
+      sentry_hardware_bridge::kSupportedSchemaVersion)).bytes;
+  EXPECT_EQ(wire->writes[3], expected);
+  core.tick(now + std::chrono::milliseconds(101));
+  ASSERT_EQ(wire->writes.size(), 6U);
+  expected = std::get<EncodedFrame>(sentry_hardware_bridge::encode(
+      sentry_hardware_bridge::RobotControl{true, {0.0F}, 1U},
+      sentry_hardware_bridge::kSupportedSchemaVersion)).bytes;
+  EXPECT_EQ(wire->writes[4], expected);
+  EXPECT_EQ(wire->writes[5], watchdog_frame());
+  EXPECT_TRUE(core.snapshot().watchdog_expired);
+}
+
+TEST(BridgeCore, FailedSpinFrameAttemptsBothStopFramesAndLatchesFault) {
+  auto transport = std::make_unique<RecordingTransport>();
+  auto *wire = transport.get();
+  BridgeCore core(bench_config(), std::move(transport), true);
+  const BridgeCore::TimePoint now{};
+  ASSERT_TRUE(core.start(now));
+  wire->fail_write_number = 4U;
+  EXPECT_FALSE(core.handle_command(command(0.3F), now));
+  ASSERT_EQ(wire->writes.size(), 6U);
+  EXPECT_EQ(wire->writes[4][0], 0xA3);
+  EXPECT_EQ(wire->writes[5], watchdog_frame());
+  EXPECT_EQ(core.snapshot().state, BridgeState::stopped);
+}
+
+TEST(BridgeCore, ConflictingExternalSpinCannotOverwriteTwist) {
+  auto transport = std::make_unique<RecordingTransport>();
+  auto *wire = transport.get();
+  BridgeCore core(bench_config(), std::move(transport), true);
+  const BridgeCore::TimePoint now{};
+  ASSERT_TRUE(core.start(now));
+  EXPECT_FALSE(core.handle_robot_control({false, {0.5F}, 1U}, now));
+  EXPECT_EQ(core.snapshot().state, BridgeState::stopped);
+  ASSERT_EQ(wire->writes.size(), 4U);
+  EXPECT_EQ(wire->writes[2][0], 0xA3);
+  EXPECT_EQ(wire->writes[3][0], 0xA4);
+}
+
 } // namespace

@@ -94,7 +94,8 @@ enum class TransformStatus : std::uint8_t {
   invalid_command,
   invalid_odometry,
   invalid_plan,
-  invalid_spin
+  invalid_spin,
+  stale_spin
 };
 
 struct TransformEvaluation {
@@ -121,6 +122,7 @@ public:
                              const Quaternion &orientation,
                              SteadyTime received_at);
   void update_spin(double spin);
+  void update_spin(double spin, SteadyTime received_at);
   TransformEvaluation evaluate(SteadyTime now) const;
 
 private:
@@ -142,6 +144,7 @@ private:
   std::optional<TimedYaw> plan_;
   double dynamic_spin_{0.0};
   bool spin_valid_{true};
+  std::optional<SteadyTime> spin_received_at_;
 };
 
 } // namespace fake_vel_transform

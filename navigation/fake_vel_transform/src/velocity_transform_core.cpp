@@ -183,6 +183,11 @@ void VelocityTransformCore::update_spin(const double spin) {
   }
 }
 
+void VelocityTransformCore::update_spin(const double spin, const SteadyTime received_at) {
+  update_spin(spin);
+  spin_received_at_ = received_at;
+}
+
 TransformEvaluation
 VelocityTransformCore::evaluate(const SteadyTime now) const {
   if (!command_) {
@@ -206,6 +211,10 @@ VelocityTransformCore::evaluate(const SteadyTime now) const {
   }
   if (!spin_valid_) {
     return fault(TransformStatus::invalid_spin);
+  }
+  if (spin_received_at_ && dynamic_spin_ != 0.0 &&
+      now - *spin_received_at_ >= std::chrono::milliseconds(250)) {
+    return fault(TransformStatus::stale_spin);
   }
   if (now - command_->received_at >= config_.command_timeout) {
     return fault(TransformStatus::stale_command);

@@ -62,7 +62,7 @@
 <text x="870.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">静态栅格 → /map</text>
 <rect x="1060.0" y="514.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
 <text x="1210.0" y="540.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">行为树决策</text>
-<text x="1210.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">decision/bt (RMUL.xml)</text>
+<text x="1210.0" y="561.0" text-anchor="middle" font-size="12" fill="#57606a">decision/bt (RMUL_26_11_13.xml)</text>
 <rect x="380.0" y="708.0" width="300.0" height="64" rx="8" fill="#ffffff" stroke="#8250df" stroke-width="1.5"/>
 <text x="530.0" y="734.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">planner_server</text>
 <text x="530.0" y="755.0" text-anchor="middle" font-size="12" fill="#57606a">SmacPlanner2D (2D A*)</text>

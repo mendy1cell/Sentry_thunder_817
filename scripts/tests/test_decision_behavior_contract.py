@@ -165,7 +165,7 @@ class DecisionWiringContractTests(unittest.TestCase):
     def test_decision_launch_resolves_tree_from_package_share(self) -> None:
         source = DECISION_LAUNCH.read_text(encoding="utf-8")
         self.assertIn("get_package_share_directory('bt')", source)
-        self.assertIn("RMUC_26_5_29.xml", source)
+        self.assertIn("RMUL_26_11_13.xml", source)
 
     # --- F2: /tovision routed onto the bridge-owned 0xA3 surface -------------
 

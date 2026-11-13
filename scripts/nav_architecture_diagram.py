@@ -116,7 +116,7 @@ BOXES = [
     Box("dogmap", 0, R_ENV, "dog_map_node", "实时占据 → /rog_map/inf_occ", "env"),
     Box("costmap", 1, R_ENV, "global / local costmap", "static + fast + inflation", "env"),
     Box("mapsrv", 2, R_ENV, "map_server", "静态栅格 → /map", "env"),
-    Box("bt", 3, R_ENV, "行为树决策", "decision/bt (RMUL.xml)", "env"),
+    Box("bt", 3, R_ENV, "行为树决策", "decision/bt (RMUL_26_11_13.xml)", "env"),
     Box("planner", 1, R_NAV1, "planner_server", "SmacPlanner2D (2D A*)", "nav2"),
     Box("btnav", 3, R_NAV1, "bt_navigator", "NavigateToPose action", "nav2"),
     Box("smoother", 1, R_NAV2, "smoother_server", "pb_minco/MincoSmoother", "nav2"),

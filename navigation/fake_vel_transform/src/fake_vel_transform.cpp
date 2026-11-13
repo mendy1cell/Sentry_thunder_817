@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <example_interfaces/msg/float32.hpp>
+#include <example_interfaces/msg/bool.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
@@ -41,6 +42,7 @@ constexpr char kOutputTopic[] = "/control/chassis_cmd_vel";
 constexpr char kOdometryTopic[] = "/localization/odometry";
 constexpr char kPlanTopic[] = "/local_plan";
 constexpr char kSpinTopic[] = "/control/spin_cmd";
+constexpr char kGuardIdleTopic[] = "/control/guard_idle";
 constexpr auto kWatchdogPeriod = std::chrono::milliseconds(10);
 constexpr auto kDeadlineAdvance = std::chrono::milliseconds(5);
 
@@ -115,6 +117,20 @@ public:
               spin(input);
             },
             options);
+    idle_subscription_ = node_.create_subscription<example_interfaces::msg::Bool>(
+        kGuardIdleTopic, rclcpp::QoS(1).reliable(),
+        [this](const example_interfaces::msg::Bool &input) {
+          const bool was_idle = guard_idle_;
+          guard_idle_ = input.data;
+          idle_received_at_ = std::chrono::steady_clock::now();
+          if (was_idle && !guard_idle_) {
+            idle_override_active_ = false;
+            // Do not retain the synthetic zero as a fresh navigation command.
+            core_.update_command({0, 0, 0, 0, 0, 0},
+                                 *idle_received_at_ - command_timeout_);
+            publish(core_.evaluate(*idle_received_at_), false, false);
+          }
+        }, options);
     timer_ = node_.create_wall_timer(
         kWatchdogPeriod, [this]() { watchdog(); }, callback_group_);
     RCLCPP_INFO(node_.get_logger(), "fake_vel_transform active");
@@ -123,9 +139,13 @@ public:
 private:
   void command(const geometry_msgs::msg::Twist &input) {
     const auto now = std::chrono::steady_clock::now();
-    core_.update_command({input.linear.x, input.linear.y, input.linear.z,
-                          input.angular.x, input.angular.y, input.angular.z},
-                         now);
+    if (idle_fresh(now)) {
+      idle_override_active_ = true;
+      core_.update_command({0, 0, 0, 0, 0, 0}, now);
+    } else {
+      core_.update_command({input.linear.x, input.linear.y, input.linear.z,
+                            input.angular.x, input.angular.y, input.angular.z}, now);
+    }
     schedule_deadline(command_deadline_, command_timeout_);
 #ifdef FAKE_VEL_TRANSFORM_TEST_TIMING
     timing_observer->input_received({test::InputKind::command, now});
@@ -162,11 +182,29 @@ private:
 
   void spin(const example_interfaces::msg::Float32 &input) {
     const auto now = std::chrono::steady_clock::now();
-    core_.update_spin(static_cast<double>(input.data));
-    publish(core_.evaluate(now), false, false);
+    core_.update_spin(static_cast<double>(input.data), now);
+    publish(core_.evaluate(now), true, false);
+  }
+
+  bool idle_fresh(const std::chrono::steady_clock::time_point now) const {
+    return guard_idle_ && idle_received_at_ &&
+           now - *idle_received_at_ < std::chrono::milliseconds(250);
   }
 
   void watchdog() {
+    const auto now = std::chrono::steady_clock::now();
+    if (idle_fresh(now)) {
+      // An explicit fresh guard-idle heartbeat permits only zero translation.
+      idle_override_active_ = true;
+      core_.update_command({0, 0, 0, 0, 0, 0}, now);
+      publish(core_.evaluate(now), true, false);
+      return;
+    }
+    if (idle_override_active_) {
+      idle_override_active_ = false;
+      core_.update_command({0, 0, 0, 0, 0, 0}, now - command_timeout_);
+      publish(core_.evaluate(now), false, false);
+    }
     backup_zero_due_ = !backup_zero_due_;
     publish(core_.evaluate(std::chrono::steady_clock::now()), false,
             backup_zero_due_);
@@ -237,6 +275,10 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr plan_subscription_;
   rclcpp::Subscription<example_interfaces::msg::Float32>::SharedPtr
       spin_subscription_;
+  rclcpp::Subscription<example_interfaces::msg::Bool>::SharedPtr idle_subscription_;
+  bool guard_idle_{false};
+  bool idle_override_active_{false};
+  std::optional<std::chrono::steady_clock::time_point> idle_received_at_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr command_deadline_;
   rclcpp::TimerBase::SharedPtr odometry_deadline_;

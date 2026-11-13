@@ -285,7 +285,7 @@ def generate_launch_description():
             'command_timeout': 0.05,
             'reference_timeout': 0.08,
             'static_spin': 0.0,
-            'forward_input_angular_z': True,
+            'forward_input_angular_z': False,
             'odometry_frame': 'odom',
             # The MPC already outputs base_link velocity (world->base_link
             # with the LIO yaw; base_link = the big-yaw/gimbal frame the MCU
@@ -308,6 +308,7 @@ def generate_launch_description():
             'profile_path': profile_path,
             'device_path': device_path,
             'watchdog_timeout': 0.2,
+            'twist_spin_control': True,
             'linear_limit': 0.5,
             'angular_limit': 1.0,
             # Opt-in compensation for the MCU firmware conventions (identity by

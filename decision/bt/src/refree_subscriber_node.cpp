@@ -9,6 +9,7 @@
 #include "behavior_node.hpp"
 #include "cruiser_node.hpp"
 #include "guard_with_attack_node.hpp"
+#include "spin_node.hpp"
 #include "thread_node.hpp"
 using namespace std::literals;
 
@@ -129,6 +130,7 @@ int main(int argc, char** argv) {
     factory.registerNodeType<GuardWithAttackNode>("GuardWithAttack");
     factory.registerNodeType<PublishNavOutputNode>("PublishNavOutput");
     factory.registerNodeType<RuneStateMachineNode>("RuneStateMachine");
+    factory.registerNodeType<SpinWhileNode>("SpinWhile");
 
     RCLCPP_INFO(rclcpp::get_logger("refree_sub"), "行为树节点登记成功");
     auto tree = factory.createTreeFromFile(xml_path, blackboard);

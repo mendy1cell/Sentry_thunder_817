@@ -9,17 +9,19 @@
 - **legacy 模式**（`plan_heading_rotation:=true`）：按 `/local_plan` 四分之一
   处朝向与里程计朝向之差旋转（老上位机假底盘系策略），且要求路径新鲜。
 - 订阅 `/control/nav_cmd_vel`、`/localization/odometry`、`/control/spin_cmd`
-  （legacy 模式另订阅 `/local_plan`）；发布 `/control/chassis_cmd_vel`。
+  和 `/control/guard_idle`（legacy 模式另订阅 `/local_plan`）；发布 `/control/chassis_cmd_vel`。
 - **帧语义显式分离**：`map_frame` 校验路径帧（恒为 map，仅 legacy 模式），
   `odometry_frame` 校验里程计帧（恒为 odom，后端统一链路
   map→odom→base_link，由顶层 launch 派生）。
 - **stale-zero**：任一参考过期/非法/NaN 时只发精确正零；steady_clock
   计时；发布边界时限有上下界断言。
 - **单实例**：Linux 抽象 socket 锁，无文件路径攻击面。
-- **spin**：`/control/spin_cmd` 的有限值锁存到下一条
-  `/control/nav_cmd_vel` 才进入输出；spin 自身不触发 chassis 发布。数值不会
-  因超时清零，停止协议是显式发布 `0.0`。叠加后的角速度仍受
-  `max_angular` 钳制；NaN spin fail-close 为零。
+- **spin**：`/control/spin_cmd` 的非零请求需要在 250 ms 内持续刷新，
+  过期、非法或导航/定位参考失效时输出全零。新请求立即应用，角速度按
+  `max_angular` 钳制。行为节点每 50 ms 刷新一次。
+- **驻守原地旋转**：仅当行为节点持续发布 `/control/guard_idle=true` 且
+  里程计新鲜时，允许零平移并旋转。许可 250 ms 未刷新或被撤销即清零；
+  导航速度断流本身不等于允许原地旋转。
 - 不发布 TF、不依赖串口。
 
 启动：

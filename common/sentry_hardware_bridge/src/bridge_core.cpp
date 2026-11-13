@@ -26,8 +26,9 @@ zero_frame(const std::string_view schema_version) {
 } // namespace
 
 BridgeCore::BridgeCore(RuntimeConfig config,
-                       std::unique_ptr<FrameTransport> transport)
-    : config_(std::move(config)), transport_(std::move(transport)),
+                       std::unique_ptr<FrameTransport> transport,
+                       const bool twist_spin_control)
+    : twist_spin_control_(twist_spin_control), config_(std::move(config)), transport_(std::move(transport)),
       parser_(config_.schema_version) {}
 
 bool BridgeCore::start(const TimePoint now) {
@@ -37,7 +38,7 @@ bool BridgeCore::start(const TimePoint now) {
   }
   const auto frame = zero_frame(config_.schema_version);
   ++counters_.startup_zero_attempts;
-  if (!frame || transport_->write_frame(*frame, kWriteTimeout)) {
+  if (!frame || !send_motion_zero()) {
     ++counters_.transport_faults;
     safe_stop(StopReason::startup_write, false);
     return false;
@@ -52,13 +53,22 @@ bool BridgeCore::handle_command(const ChassisTwist &command,
   if (state_ != BridgeState::active) {
     return false;
   }
-  if (dispatch_encoded(
-          encode(command, config_.command_limits, config_.schema_version))) {
-    last_command_ = now;
-    watchdog_expired_ = false;
-    return true;
+  const auto encoded = encode(command, config_.command_limits, config_.schema_version);
+  if (std::holds_alternative<ProtocolError>(encoded)) {
+    return dispatch_encoded(encoded);
   }
-  return false;
+  // A4 must arrive first: the MCU accepts A3 only after a fresh A4.
+  // For a stop, clear A3 first to avoid retaining rotation after an A4 zero.
+  const RobotControl spin{stop_gimbal_scan_, command.angular_z,
+                          kChassisSpinModeConstant};
+  if (twist_spin_control_ && command.angular_z.value == 0.0F &&
+      !dispatch_encoded(encode(spin, config_.schema_version))) return false;
+  if (!dispatch_encoded(encoded)) return false;
+  if (twist_spin_control_ && command.angular_z.value != 0.0F &&
+      !dispatch_encoded(encode(spin, config_.schema_version))) return false;
+  last_command_ = now;
+  watchdog_expired_ = false;
+  return true;
 }
 
 bool BridgeCore::handle_vision_target(const VisionTarget &command,
@@ -87,8 +97,19 @@ bool BridgeCore::handle_robot_control(const RobotControl &command,
   if (state_ != BridgeState::active) {
     return false;
   }
-  return dispatch_encoded(
-      encode(command, config_.schema_version));
+  if (twist_spin_control_) {
+    // The Twist path owns A3 rotation. Cache only the independent scan flag.
+    // Reject nonzero external spin rather than letting two writers race.
+    if (command.chassis_spin_velocity.value != 0.0F ||
+        command.chassis_spin_mode > kChassisSpinModeConstant) {
+      ++counters_.rejected_commands;
+      safe_stop(StopReason::rejected_command, true);
+      return false;
+    }
+    stop_gimbal_scan_ = command.stop_gimbal_scan;
+    return true;
+  }
+  return dispatch_encoded(encode(command, config_.schema_version));
 }
 
 bool BridgeCore::dispatch_encoded(const EncodeResult &encoded) {
@@ -130,8 +151,7 @@ void BridgeCore::tick(const TimePoint now) {
 void BridgeCore::expire_watchdog() {
   ++counters_.watchdog_trips;
   ++counters_.safety_zero_attempts;
-  const auto frame = zero_frame(config_.schema_version);
-  if (!frame || transport_->write_frame(*frame, kWriteTimeout)) {
+  if (!send_motion_zero()) {
     ++counters_.transport_faults;
     safe_stop(StopReason::command_write, false);
     return;
@@ -162,16 +182,29 @@ void BridgeCore::safe_stop(const StopReason reason, const bool attempt_zero) {
   }
   if (attempt_zero && transport_ && transport_->is_open()) {
     ++counters_.safety_zero_attempts;
-    const auto frame = zero_frame(config_.schema_version);
-    if (frame) {
-      transport_->write_frame(*frame, kWriteTimeout);
-    }
+    (void)send_motion_zero();
   }
   if (transport_) {
     transport_->close();
   }
   stop_reason_ = reason;
   state_ = BridgeState::stopped;
+}
+
+bool BridgeCore::send_motion_zero() {
+  bool ok = true;
+  if (twist_spin_control_) {
+    const auto encoded = encode(RobotControl{stop_gimbal_scan_, {0.0F},
+                                               kChassisSpinModeConstant},
+                                config_.schema_version);
+    if (std::holds_alternative<ProtocolError>(encoded) ||
+        transport_->write_frame(std::get<EncodedFrame>(encoded).bytes, kWriteTimeout)) {
+      ok = false;
+    }
+  }
+  const auto frame = zero_frame(config_.schema_version);
+  if (!frame || transport_->write_frame(*frame, kWriteTimeout)) ok = false;
+  return ok;
 }
 
 void BridgeCore::handle_packets(const std::vector<Packet> &packets) {

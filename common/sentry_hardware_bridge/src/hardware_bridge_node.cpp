@@ -197,7 +197,9 @@ HardwareBridgeNode::HardwareBridgeNode(const rclcpp::NodeOptions &options)
     throw std::runtime_error("hardware bridge serial open rejected");
   }
   auto transport = std::move(std::get<std::unique_ptr<FrameTransport>>(opened));
-  core_ = std::make_unique<BridgeCore>(std::move(config), std::move(transport));
+  const bool twist_spin_control = declare_parameter<bool>("twist_spin_control", false);
+  core_ = std::make_unique<BridgeCore>(std::move(config), std::move(transport),
+                                       twist_spin_control);
   if (declare_parameter<bool>("shm_enable", true)) {
     ShmLinkConfig shm_config;
     shm_config.b2v_name =

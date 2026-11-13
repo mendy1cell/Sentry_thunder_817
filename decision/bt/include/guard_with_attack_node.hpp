@@ -15,6 +15,9 @@
 // limitations under the License.
 
 #include <behaviortree_cpp/action_node.h>
+#include <example_interfaces/msg/bool.hpp>
+#include <chrono>
+#include <cstdint>
 #include <behaviortree_cpp/bt_factory.h>
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
@@ -74,11 +77,6 @@ class GuardWithAttackNode : public StatefulActionNode {
         }
         node_ = node_result;
 
-        // 初始化 Nav2 action client
-        nav_client_ =
-            rclcpp_action::create_client<nav2_msgs::action::NavigateToPose>(
-                node_, "navigate_to_pose");
-
         // 初始化 TF
         tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
         tf_listener_ =
@@ -94,6 +92,11 @@ class GuardWithAttackNode : public StatefulActionNode {
             rclcpp::CallbackGroupType::MutuallyExclusive, false);
         cb_executor_.add_callback_group(cb_group_,
                                         node_->get_node_base_interface());
+        // Action callbacks share the explicitly spun group. The decision node
+        // itself is not added to a general ROS executor.
+        nav_client_ =
+            rclcpp_action::create_client<nav2_msgs::action::NavigateToPose>(
+                node_, "navigate_to_pose", cb_group_);
 
         rclcpp::SubscriptionOptions sub_opts;
         sub_opts.callback_group = cb_group_;
@@ -157,6 +160,9 @@ class GuardWithAttackNode : public StatefulActionNode {
             node_->create_publisher<visualization_msgs::msg::MarkerArray>(
                 "/guard_attack_vis", 1);
 
+        idle_pub_ = node_->create_publisher<example_interfaces::msg::Bool>(
+            "/control/guard_idle", rclcpp::QoS(1).reliable());
+
         // 启动 callback executor 线程
         cb_thread_ = std::thread([this]() { cb_executor_.spin(); });
 
@@ -197,6 +203,7 @@ class GuardWithAttackNode : public StatefulActionNode {
     //  onStart: 记录初始状态
     // =====================================================================
     NodeStatus onStart() override {
+        publishGuardIdle(false);
         // 读取参数
         if (!getInput("guard_duration", guard_duration_)) {
             RCLCPP_WARN(node_->get_logger(),
@@ -209,9 +216,8 @@ class GuardWithAttackNode : public StatefulActionNode {
         getInput("occ_threshold", occ_threshold_);
         getInput("nav_update_interval", nav_update_interval_);
 
-        // 重置状态
-        goal_handle_.reset();
-        nav_active_ = false;
+        // Cancel or invalidate any previous action before re-entering.
+        cancelNavigation();
 
         // 确保 Nav2 可用
         if (!nav_client_->wait_for_action_server(std::chrono::seconds(1))) {
@@ -247,6 +253,7 @@ class GuardWithAttackNode : public StatefulActionNode {
         // ---- 1. 驻守时间到期 → 成功退出 ----
         double elapsed = (node_->now() - start_time_).seconds();
         if (elapsed >= guard_duration_) {
+            publishGuardIdle(false);
             cancelNavigation();
             RCLCPP_INFO(node_->get_logger(),
                         "GuardWithAttack: 驻守时间到 (%.1fs), 正常退出",
@@ -257,12 +264,14 @@ class GuardWithAttackNode : public StatefulActionNode {
         // ---- 2. 节流：是否到了重新计算/发送导航目标的时间 ----
         double since_last_nav = (node_->now() - last_nav_time_).seconds();
         if (since_last_nav < nav_update_interval_) {
+            publishGuardIdle(false);
             return NodeStatus::RUNNING;
         }
 
         // ---- 3. 获取自身位置 ----
         double self_x, self_y;
         if (!getCurrentPosition(self_x, self_y)) {
+            publishGuardIdle(false);
             return NodeStatus::RUNNING;  // TF 暂时不可用，跳过这轮
         }
 
@@ -274,6 +283,7 @@ class GuardWithAttackNode : public StatefulActionNode {
         double target_x, target_y;
 
         if (has_enemy) {
+            publishGuardIdle(false);
             // 计算候选追击点
             if (!computeAttackPoint(self_x, self_y, enemy_x, enemy_y, target_x,
                                     target_y)) {
@@ -289,7 +299,15 @@ class GuardWithAttackNode : public StatefulActionNode {
             double dist_to_origin =
                 std::hypot(self_x - guard_origin_x_, self_y - guard_origin_y_);
             if (dist_to_origin < 0.3) {
-                // 已经在锚点附近，不需要导航
+                // Revoke outstanding goals before granting stationary spin.
+                bool active;
+                { std::lock_guard<std::mutex> lock(nav_mutex_); active = nav_active_; }
+                if (active) {
+                    publishGuardIdle(false);
+                    cancelNavigation();
+                } else {
+                    publishGuardIdle(true);
+                }
                 return NodeStatus::RUNNING;
             }
             target_x = guard_origin_x_;
@@ -297,6 +315,7 @@ class GuardWithAttackNode : public StatefulActionNode {
         }
 
         // ---- 6. 发送导航目标 ----
+        publishGuardIdle(false);
         sendNavigationGoal(target_x, target_y);
         last_nav_time_ = node_->now();
 
@@ -307,6 +326,7 @@ class GuardWithAttackNode : public StatefulActionNode {
     //  onHalted: 被 ReactiveSequence 打断
     // =====================================================================
     void onHalted() override {
+        publishGuardIdle(false);
         cancelNavigation();
         RCLCPP_WARN(node_->get_logger(),
                     "GuardWithAttack: 被打断 (已驻守 %.1fs)",
@@ -572,71 +592,74 @@ class GuardWithAttackNode : public StatefulActionNode {
     //  导航控制
     // =================================================================
 
-    void sendNavigationGoal(double x, double y) {
-        // 先取消旧的（如果有）
-        cancelNavigation();
+    void publishGuardIdle(bool value) {
+        const auto now = std::chrono::steady_clock::now();
+        if (value != idle_published_ || !idle_published_once_ ||
+            now - idle_last_publish_ >= std::chrono::milliseconds(50)) {
+            example_interfaces::msg::Bool msg;
+            msg.data = value;
+            idle_pub_->publish(msg);
+            idle_published_ = value;
+            idle_published_once_ = true;
+            idle_last_publish_ = now;
+        }
+    }
 
+    void sendNavigationGoal(double x, double y) {
+        cancelNavigation();
         auto goal = nav2_msgs::action::NavigateToPose::Goal();
         goal.pose.header.frame_id = "map";
         goal.pose.header.stamp = node_->now();
         goal.pose.pose.position.x = x;
         goal.pose.pose.position.y = y;
-        goal.pose.pose.position.z = 0.0;
         tf2::Quaternion q;
         q.setRPY(0, 0, 0);
         goal.pose.pose.orientation = tf2::toMsg(q);
-
-        auto send_options = rclcpp_action::Client<
-            nav2_msgs::action::NavigateToPose>::SendGoalOptions();
-        send_options.result_callback =
-            [this](const rclcpp_action::ClientGoalHandle<
-                   nav2_msgs::action::NavigateToPose>::WrappedResult& result) {
-                std::lock_guard<std::mutex> lock(nav_mutex_);
-                nav_active_ = false;
-                if (result.code == rclcpp_action::ResultCode::SUCCEEDED) {
-                    RCLCPP_DEBUG(node_->get_logger(),
-                                 "GuardWithAttack: 导航目标到达");
-                } else {
-                    RCLCPP_DEBUG(node_->get_logger(),
-                                 "GuardWithAttack: 导航结束 (code=%d)",
-                                 static_cast<int>(result.code));
-                }
-            };
-
-        auto future = nav_client_->async_send_goal(goal, send_options);
-
-        // 非阻塞地尝试获取 goal_handle（如果马上可用）
-        if (future.wait_for(std::chrono::milliseconds(100)) ==
-            std::future_status::ready) {
+        using GoalHandle = rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>;
+        uint64_t generation;
+        {
             std::lock_guard<std::mutex> lock(nav_mutex_);
-            goal_handle_ = future.get();
-            nav_active_ = (goal_handle_ != nullptr);
-        } else {
-            std::lock_guard<std::mutex> lock(nav_mutex_);
-            nav_active_ = true;  // 乐观假设会被接受
+            generation = ++goal_generation_;
+            nav_active_ = true;
         }
-
-        RCLCPP_DEBUG(node_->get_logger(),
-                     "GuardWithAttack: 导航目标 → (%.2f, %.2f)", x, y);
+        auto options = rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SendGoalOptions();
+        options.goal_response_callback = [this, generation](GoalHandle::SharedPtr handle) {
+            bool stale;
+            {
+                std::lock_guard<std::mutex> lock(nav_mutex_);
+                stale = generation != goal_generation_;
+                if (!stale) {
+                    goal_handle_ = handle;
+                    nav_active_ = (handle != nullptr);
+                }
+            }
+            if (stale && handle) nav_client_->async_cancel_goal(handle);
+        };
+        options.result_callback = [this, generation](const GoalHandle::WrappedResult&) {
+            std::lock_guard<std::mutex> lock(nav_mutex_);
+            if (generation == goal_generation_) {
+                nav_active_ = false;
+                goal_handle_.reset();
+            }
+        };
+        nav_client_->async_send_goal(goal, options);
     }
 
     void cancelNavigation() {
-        std::lock_guard<std::mutex> lock(nav_mutex_);
-        if (goal_handle_) {
-            try {
-                auto status = goal_handle_->get_status();
-                if (status == action_msgs::msg::GoalStatus::STATUS_ACCEPTED ||
-                    status == action_msgs::msg::GoalStatus::STATUS_EXECUTING) {
-                    nav_client_->async_cancel_goal(goal_handle_);
-                }
-            } catch (const std::exception& e) {
-                RCLCPP_DEBUG(node_->get_logger(),
-                             "GuardWithAttack: 取消导航异常 (已忽略): %s",
-                             e.what());
-            }
+        rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr handle;
+        {
+            std::lock_guard<std::mutex> lock(nav_mutex_);
+            ++goal_generation_;
+            handle = goal_handle_;
             goal_handle_.reset();
+            nav_active_ = false;
         }
-        nav_active_ = false;
+        if (handle) {
+            try { nav_client_->async_cancel_goal(handle); }
+            catch (const std::exception& e) {
+                RCLCPP_WARN(node_->get_logger(), "GuardWithAttack: cancel failed: %s", e.what());
+            }
+        }
     }
 
     // =================================================================
@@ -724,6 +747,11 @@ class GuardWithAttackNode : public StatefulActionNode {
         nav2_msgs::action::NavigateToPose>::SharedPtr goal_handle_;
     std::mutex nav_mutex_;
     bool nav_active_{false};
+    uint64_t goal_generation_{0};
+    rclcpp::Publisher<example_interfaces::msg::Bool>::SharedPtr idle_pub_;
+    std::chrono::steady_clock::time_point idle_last_publish_{};
+    bool idle_published_{false};
+    bool idle_published_once_{false};
 
     // TF
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;

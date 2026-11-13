@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  RMUL 哨兵行为树。比赛 5 分钟，赛前 3 分钟准备（重定位）。
+
+  流程：
+    非比赛阶段   原地待命，不发任何导航目标
+    比赛开始     立即前往攻击点，到达后驻守；敌人进入警戒范围就追击，丢失后回攻击点
+    血量低       回补给点等血；血量恢复后回攻击点
+
+  需要按场地修改的坐标（沿用旧版 RMUL 树的数值，未在当前地图上核对）：
+    攻击点  (0.80, -0.50)
+    补给点  (-5.10, 3.10)
+
+  没有检查 competition_type。decision_launch.py 把它固定为 1（RMUC），
+  这里若检查 4 会让整棵树在比赛中一直待命。
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+
+    <BehaviorTree ID="MainTree">
+        <ReactiveFallback>
+            <!-- 只有裁判系统报告“比赛中”且剩余时间大于 0，才执行比赛逻辑 -->
+            <ReactiveSequence>
+                <CheckValue value="{competition_stage}" expected="4" operator="eq"/>
+                <CheckValue value="{stage_time}" expected="0" operator="gt"/>
+                <SubTree ID="InMatch" _autoremap="true"/>
+            </ReactiveSequence>
+
+            <!-- 赛前、自检、倒计时、结算：原地待命 -->
+            <SubTree ID="Standby" _autoremap="true"/>
+        </ReactiveFallback>
+    </BehaviorTree>
+
+    <!-- 待命：每秒打一条日志，不动 -->
+    <BehaviorTree ID="Standby">
+        <Sequence>
+            <LogMessage message="待命，比赛阶段={competition_stage}，剩余时间={stage_time}"/>
+            <Guardian guard_duration="1.0"/>
+        </Sequence>
+    </BehaviorTree>
+
+    <!-- 比赛中：补血优先于进攻 -->
+    <BehaviorTree ID="InMatch">
+        <ReactiveFallback>
+            <SubTree ID="GoHealing" _autoremap="true"/>
+            <SubTree ID="AttackPost" _autoremap="true"/>
+        </ReactiveFallback>
+    </BehaviorTree>
+
+    <!-- 补血：血量 <=230 进入，>300 退出（DoubleCheckValue 用 is_recovering 锁存，避免在 230 附近来回切换） -->
+    <BehaviorTree ID="GoHealing">
+        <ReactiveSequence>
+            <DoubleCheckValue value="{current_hp}" trigger_value="230" trigger_operator="le"
+                              exit_value="300" exit_operator="gt"
+                              flag_name="is_recovering" blackboard_key="current_hp"/>
+            <Sequence>
+                <LogMessage message="血量不足({current_hp})，回补给点"/>
+                <Nav x="-5.10" y="3.10"/>
+                <LogMessage message="到达补给点，等待血量恢复"/>
+                <!-- 时长大于整场比赛；血量恢复后上面的条件失败，ReactiveSequence 会中止它 -->
+                <Guardian guard_duration="600.0"/>
+            </Sequence>
+        </ReactiveSequence>
+    </BehaviorTree>
+
+    <!-- 进攻：去攻击点，到达后以当前位置为锚点驻守，追击后回锚点 -->
+    <BehaviorTree ID="AttackPost">
+        <Sequence>
+            <LogMessage message="前往攻击点"/>
+            <Nav x="0.80" y="-0.50"/>
+            <LogMessage message="到达攻击点，开始驻守"/>
+            <!-- 追击条件：敌人在 sense_radius 内，且追击点离锚点不超过 move_radius。
+                 敌人丢失后自动回锚点。以下数值是起始值，需要实测调整。 -->
+            <!-- 小陀螺：驻守和追击期间持续发 /control/spin_cmd，被补血打断或结束时发 0。
+                 fake_vel_transform 按实车 profile 的 max_angular 钳制角速度。 -->
+            <SpinWhile spin_speed="1.0">
+                <GuardWithAttack guard_duration="300.0" sense_radius="8.0" move_radius="4.0"
+                                 engage_distance="3.0" occ_threshold="20" nav_update_interval="2.0"/>
+            </SpinWhile>
+        </Sequence>
+    </BehaviorTree>
+
+</root>

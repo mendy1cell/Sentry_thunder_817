@@ -264,4 +264,17 @@ TEST(VelocityTransformCore, RejectsInvalidOdometryFrame) {
           fake_vel_transform::make_transform_config(invalid)));
 }
 
+TEST(VelocityTransformCore, ExpiredSpinCannotContinueWithFreshNavigation) {
+  VelocityTransformCore core(kConfig);
+  const SteadyTime start{};
+  core.update_spin(0.5, start);
+  core.update_odometry("map", "base_link", kIdentity, start + 250ms);
+  core.update_plan("map", {kIdentity}, start + 250ms);
+  core.update_command(kCommand, start + 250ms);
+  EXPECT_EQ(core.evaluate(start + 250ms).status, TransformStatus::stale_spin);
+  expect_positive_zero(core.evaluate(start + 250ms).output);
+  core.update_spin(0.5, start + 250ms);
+  EXPECT_EQ(core.evaluate(start + 250ms).status, TransformStatus::ready);
+}
+
 } // namespace

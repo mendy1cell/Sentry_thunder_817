@@ -59,7 +59,8 @@ public:
   // only while the bridge is active. Never called after a permanent stop.
   using PacketObserver = std::function<void(const Packet &)>;
 
-  BridgeCore(RuntimeConfig config, std::unique_ptr<FrameTransport> transport);
+  BridgeCore(RuntimeConfig config, std::unique_ptr<FrameTransport> transport,
+             bool twist_spin_control = false);
   bool start(TimePoint now);
   bool handle_command(const ChassisTwist &command, TimePoint now);
   // Vision/rune/control downlink frames share the fail-closed encode/write
@@ -77,7 +78,10 @@ private:
   void safe_stop(StopReason reason, bool attempt_zero);
   void handle_packets(const std::vector<Packet> &packets);
   void expire_watchdog();
+  bool send_motion_zero();
 
+  bool twist_spin_control_{false};
+  bool stop_gimbal_scan_{false};
   RuntimeConfig config_;
   std::unique_ptr<FrameTransport> transport_;
   StreamParser parser_;
