@@ -42,6 +42,11 @@ void Tracker::init(const Armors &armors_msg) {
     }
   }
 
+  initFromArmor(tracked_armor);
+}
+
+void Tracker::initFromArmor(const Armor &armor) {
+  tracked_armor = armor;
   initEKF(tracked_armor);
   VLOG(1) << "[TrackerManager] Init EKF!";
 
@@ -51,6 +56,16 @@ void Tracker::init(const Armors &armors_msg) {
   tracker_state = DETECTING;
 
   updateArmorsNum(tracked_armor);
+}
+
+void Tracker::initSelected(const Armor &armor) {
+  initFromArmor(armor);
+  // 手动选靶从任意状态切入（含 TRACKING），清掉上一目标残留的计数与 NIS 窗口，
+  // 新目标完整走一遍 DETECTING -> TRACKING 确认。
+  detect_count_ = 0;
+  lost_count_ = 0;
+  nis_window_.clear();
+  nis_cooldown_counter_ = 0;
 }
 
 void Tracker::update(const Armors &armors_msg) {
@@ -543,7 +558,7 @@ Eigen::Vector3d Tracker::getArmorPositionFromState(const Eigen::VectorXd &x) {
   return Eigen::Vector3d(xa, ya, za + z_offset);
 }
 
-void Tracker::applyAdaptivePrediction(double dt, double camera_yaw) {
+void Tracker::applyAdaptivePrediction() {
   // 自适应速度衰减策略
   double vx = target_state(1), vy = target_state(3);
   double v_xy = std::sqrt(vx * vx + vy * vy);
@@ -569,40 +584,10 @@ void Tracker::applyAdaptivePrediction(double dt, double camera_yaw) {
     // v_yaw 保持不变（旋转惯性较强，短时间内可信）
   }
 
-  // ── 主动切板：face_angle 超过 45° 时翻转 armor_pair ──
-  // 计算当前跟踪面的装甲板朝向
-  double yaw = target_state(6);
-  int armors_n = static_cast<int>(tracked_armors_num);
-  double armor_interval = 2.0 * M_PI / armors_n; // 板间角
-
-  // 当前面板的法向量 yaw = target_yaw + current_pair * interval/2
-  // (pair 0 对应 yaw 方向，pair 1 对应 yaw + PI/2)
-  double current_plate_yaw = yaw + current_armor_pair_ * armor_interval / 2.0;
-
-  // face_angle = 当前板朝向与相机方向的夹角
-  double face_angle = std::abs(
-      shortest_angular_distance(current_plate_yaw, camera_yaw));
-
-  // 板间角的一半 = 45°(4板) / 60°(3板) / 90°(2板)
-  // 超过此角度时下位机会切到下一块板
-  double switch_threshold = armor_interval / 2.0;
-
-  if (face_angle > switch_threshold) {
-    if (armors_n == 4) {
-      current_armor_pair_ ^= 1;
-    } else if (armors_n == 3) {
-      double vyaw = target_state(7);
-      if (vyaw > 0) {
-        current_armor_pair_ = (current_armor_pair_ + 1) % 3;
-      } else {
-        current_armor_pair_ = (current_armor_pair_ + 2) % 3;
-      }
-    }
-    LOG(INFO) << "[TrackerManager] Predictive pair switch: face_angle="
-              << face_angle * 180.0 / M_PI
-              << "° > threshold=" << switch_threshold * 180.0 / M_PI
-              << "°, new pair=" << current_armor_pair_;
-  }
+  // 原"主动切板"（face_angle 超阈值翻转 current_armor_pair_）已删除：
+  // 它翻转 pair 却不旋转 yaw，且 face 计算多加了 pair*interval/2，会与随后
+  // handleArmorJump 的翻转叠加，使 pair 奇偶与物理装甲板错位。选哪块板由
+  // MCU 按 12 维状态自行展开选择，跟踪器无需提前切板。
 
   filterSetState(target_state);
 }

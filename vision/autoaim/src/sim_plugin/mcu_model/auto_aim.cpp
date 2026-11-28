@@ -64,6 +64,7 @@ AutoAimCommand AutoAim::step(const std::optional<VisionPacket> &packet, const Gi
         cmd.yaw = rear_guide_frame ? wrapAngle(packet->target.yaw) : rear_guide_hold_yaw_;
         cmd.pitch = gimbal.pitch;
         cmd.fire = false;
+        solver_.resetSelection(); // MCU: GimbalControlResetSelection()
         return cmd;
     }
 
@@ -97,6 +98,7 @@ AutoAimCommand AutoAim::step(const std::optional<VisionPacket> &packet, const Gi
     cmd.yaw = gimbal.yaw;
     cmd.pitch = gimbal.pitch;
     cmd.fire = false;
+    solver_.resetSelection(); // MCU: GimbalControlResetSelection()
     return cmd;
 }
 

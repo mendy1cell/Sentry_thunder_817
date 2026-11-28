@@ -173,6 +173,20 @@ TrackerConfig loadTrackerConfig(const std::filesystem::path & json_path,
     if (config.node.nis_window_size <= 0)
         throw std::runtime_error("TrackerManager: 'tracker.nis_window_size' must be positive");
 
+    // --- target_select block (manual target select timings; the on/off switch
+    // is switches.json modules.target_select.enable, read by the plugin) -----
+    const cv::FileNode ts = fs["target_select"];
+    if (ts.empty() || !ts.isMap())
+        throw std::runtime_error("TrackerManager: missing mapping 'target_select'");
+    config.node.target_select_lock_timeout =
+        common::readRequired<double>(ts, "lock_timeout", "target_select", "TrackerManager");
+    config.node.target_select_pending_timeout =
+        common::readRequired<double>(ts, "pending_timeout", "target_select", "TrackerManager");
+    if (config.node.target_select_lock_timeout < 0.0)
+        throw std::runtime_error("TrackerManager: 'target_select.lock_timeout' must be >= 0");
+    if (config.node.target_select_pending_timeout < 0.0)
+        throw std::runtime_error("TrackerManager: 'target_select.pending_timeout' must be >= 0");
+
     // --- rune solver block (node_params.yaml /rune_solver, T11) --------------
     // Required mapping (fail-fast): the rune branch depends on these params, so
     // a missing/partial block is a config error, not a silent default.

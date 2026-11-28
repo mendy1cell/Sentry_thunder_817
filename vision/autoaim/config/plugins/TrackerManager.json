@@ -45,6 +45,10 @@
         "nis_failure_rate_threshold": 0.4,
         "nis_cooldown_after_jump": 5
     },
+    "target_select": {
+        "lock_timeout": 1.5,
+        "pending_timeout": 0.2
+    },
     "rune": {
         "compensator_type": "resistance",
         "gravity": 9.8,

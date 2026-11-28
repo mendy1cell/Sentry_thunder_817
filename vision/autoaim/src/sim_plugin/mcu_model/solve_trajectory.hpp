@@ -78,6 +78,8 @@ public:
 
     // 清空跨帧记忆（上一次瞄准角、上一次选板、飞行时间初值），对应 MCU 重启。
     void reset();
+    // MCU GimbalControlResetSelection: 目标丢失/后视引导时清选板记忆
+    void resetSelection();
 
     // GimbalControlInit + GimbalControlTransform。
     // 跨帧状态: 选板代价函数引用上一次的输出角与板号（MCU 里是全局变量）。
@@ -109,9 +111,11 @@ private:
     TargetState target_{}; // MCU: st.*（每帧 Init 时整体覆盖）
 
     float t_ = 0.5f;          // MCU: 全局 t，上一次飞行时间，作迭代初值
-    float last_yaw_ = 0.0f;   // MCU: aim_traj.yaw（上一次输出）
-    float last_pitch_ = 0.0f; // MCU: aim_traj.pitch
-    int last_armor_idx_ = 0;  // MCU: last_armor_idx
+    // MCU: has_last_sel / last_sel_*（选板记忆，按绝对朝向）
+    bool has_last_sel_ = false;
+    float last_sel_armor_yaw_ = 0.0f;
+    float last_sel_yaw_ = 0.0f;
+    float last_sel_pitch_ = 0.0f;
 };
 
 } // namespace sim_plugin::mcu

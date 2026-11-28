@@ -104,6 +104,9 @@ inline ControlSignal to_control_signal(const frame_protocol::ReceivePacketVision
     signal.reset_tracker = packet.reset_tracker != 0;
     // bit2 = rune_enable 接真值（new404 现恒 0；MCU 接入开关后端到端激活）。
     signal.rune_enable = packet.rune_enable != 0;
+    signal.select_relock = packet.select_relock != 0;
+    signal.select_left = packet.select_left != 0;
+    signal.select_right = packet.select_right != 0;
     return signal;
 }
 

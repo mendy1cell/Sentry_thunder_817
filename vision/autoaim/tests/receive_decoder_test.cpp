@@ -121,6 +121,33 @@ TEST(ReceiveDecoder, VisionFrameMapsToEcsDataAndControlSignal)
     EXPECT_FALSE(signal.rune_enable);                // bit2=0 → false
 }
 
+TEST(ReceiveDecoder, VisionFrameTargetSelectBits)
+{
+    // bit3 relock / bit4 left / bit5 right, one at a time (byte1 layout check).
+    for (int bit = 3; bit <= 5; ++bit)
+    {
+        frame_protocol::ReceivePacketVision p{};
+        p.select_relock = bit == 3;
+        p.select_left = bit == 4;
+        p.select_right = bit == 5;
+        const auto raw = encode(p);
+        ASSERT_GE(raw.size(), 2u);
+        EXPECT_EQ(static_cast<unsigned>(static_cast<std::uint8_t>(raw[1])), 1u << bit) << bit;
+
+        const auto packets = frame_protocol::parse_stream(raw);
+        ASSERT_EQ(packets.size(), 1u);
+        const auto *q = std::get_if<frame_protocol::ReceivePacketVision>(&packets[0]);
+        ASSERT_NE(q, nullptr);
+        const ControlSignal signal =
+            receive_decoder::to_control_signal(*q, std::nullopt, std::nullopt);
+        EXPECT_EQ(signal.select_relock, bit == 3);
+        EXPECT_EQ(signal.select_left, bit == 4);
+        EXPECT_EQ(signal.select_right, bit == 5);
+        EXPECT_FALSE(signal.reset_tracker);
+        EXPECT_FALSE(signal.rune_enable);
+    }
+}
+
 TEST(ReceiveDecoder, VisionFrameRedColorRuneEnableAndTrackerReset)
 {
     frame_protocol::ReceivePacketVision p;

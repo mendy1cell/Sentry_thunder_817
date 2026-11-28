@@ -1,6 +1,8 @@
 // 下位机模型（solve_trajectory / auto_aim）单测。
 //
-// golden 值由原 C 代码 thunder_sentry_new404/application/solve_trajectory.c 直接编译运行得到
+// golden 值由 C 代码 thunder_sentry_mcu-main/gimbal/application/solve_trajectory.c 直接编译运行得到
+// （2026-11-28 重新生成：启用 SOLVE_USE_ARMOR_DZ、选板迟滞改按装甲板绝对朝向、
+//  yaw/pitch 变化量改与上次选中板的几何视线角比较；b 组因此选中 z+dz 的那块板）
 // （同一输入序列，先后调用，包含跨帧的选板记忆），20000 组随机输入的逐位对拍结果为 0 误差。
 // 这里固化其中 4 组，保证移植后算法不被无意改动。
 
@@ -43,23 +45,23 @@ TEST(McuSolveTrajectory, MatchesOriginalCGolden)
     EXPECT_FLOAT_EQ(a.face_angle, 0.0f);
 
     const AimSolution b = solver.solve(makeTarget(6.0f, 1.5f, 0.1f, 0.5f, -1.0f, 0, 2.5f, 6.0f, 0.22f, 0.26f, 0.03f, 0, 4));
-    EXPECT_FLOAT_EQ(b.pitch, -0.110710144f);
-    EXPECT_FLOAT_EQ(b.yaw, 0.215263948f);
-    EXPECT_FLOAT_EQ(b.aim_x, 5.91646957f);
-    EXPECT_FLOAT_EQ(b.aim_y, 1.35577774f);
-    EXPECT_FLOAT_EQ(b.aim_z, 0.100000001f);
-    EXPECT_FLOAT_EQ(b.face_angle, 0.767405033f);
+    EXPECT_FLOAT_EQ(b.pitch, -0.115730777f);
+    EXPECT_FLOAT_EQ(b.yaw, 0.215252206f);
+    EXPECT_FLOAT_EQ(b.aim_x, 5.91646004f);
+    EXPECT_FLOAT_EQ(b.aim_y, 1.3557024f);
+    EXPECT_FLOAT_EQ(b.aim_z, 0.129999995f); // z + dz：高低差生效
+    EXPECT_FLOAT_EQ(b.face_angle, 0.767199516f);
 
     const AimSolution c = solver.solve(makeTarget(3.0f, -1.0f, 0.05f, 0, 0, 0, -2.0f, -9.0f, 0.28f, 0.28f, 0, 0, 4));
     EXPECT_FLOAT_EQ(c.pitch, -0.0917452574f);
-    EXPECT_FLOAT_EQ(c.yaw, -0.336165696f);
-    EXPECT_FLOAT_EQ(c.face_angle, 0.0498845875f);
+    EXPECT_FLOAT_EQ(c.yaw, -0.336157203f);
+    EXPECT_FLOAT_EQ(c.face_angle, 0.0497883558f);
 
     // 平衡步兵（2 块板）
     const AimSolution d = solver.solve(makeTarget(7.0f, 0.5f, 0.2f, 1.0f, 0.0f, 0, 1.0f, 2.0f, 0.2f, 0.2f, 0, 0, 2));
-    EXPECT_FLOAT_EQ(d.pitch, -0.132123396f);
-    EXPECT_FLOAT_EQ(d.yaw, 0.0309329536f);
-    EXPECT_FLOAT_EQ(d.face_angle, 1.60732818f);
+    EXPECT_FLOAT_EQ(d.pitch, -0.132109225f);
+    EXPECT_FLOAT_EQ(d.yaw, 0.0853893757f);
+    EXPECT_FLOAT_EQ(d.face_angle, 1.58624506f);
 }
 
 // 物理自洽: 把解出的 pitch 代入同一个弹道模型，弹丸应在命中点附近落在装甲板高度。

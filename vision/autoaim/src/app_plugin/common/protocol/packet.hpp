@@ -41,7 +41,12 @@ struct ReceivePacketVision {
   bool rune_enable : 1;     // 0-off 1-on（MCU 告知上位机进入打符模式；new404
                             // auto_control.c 由 rune_enable_flag 写入，其
                             // SetRuneEnable 现无调用者 → 线上恒 0）
-  uint8_t reserved : 5;
+  // bit3-5：手动选靶（操作手按键，MCU 每次按键把对应位保持 >=50ms 后清零；
+  // 上位机取上升沿，且仅在 switches.json target_select.enable=1 时生效）
+  bool select_relock : 1;   // bit3 重锁准星（图像中心）附近目标
+  bool select_left : 1;     // bit4 切到当前目标左侧的目标
+  bool select_right : 1;    // bit5 切到当前目标右侧的目标
+  uint8_t reserved : 2;
   float roll;
   float pitch;
   float yaw;

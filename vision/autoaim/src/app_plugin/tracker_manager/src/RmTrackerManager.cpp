@@ -175,6 +175,13 @@ void RmTrackerManager::declare(app::Context & context)
         throw std::runtime_error("TrackerManager: camera_matrix must be 3x3");
 
     pnp_ = std::make_unique<tracker_manager::ArmorPnPSolver>(cam.camera_matrix, cam.dist_coeffs);
+    // Manual target select (0x5A bit3-5) on/off: switches.json
+    // modules.target_select.enable (Sentry: 0).
+    config_.node.target_select_enable = switch_cfg::switch_enabled("target_select", "enable");
+    LOG(INFO) << "[TrackerManager] target_select="
+              << (config_.node.target_select_enable ? "enabled" : "disabled")
+              << " lock_timeout=" << config_.node.target_select_lock_timeout
+              << " pending_timeout=" << config_.node.target_select_pending_timeout;
     core_ = std::make_unique<tracker_manager::TrackerNodeCore>(config_.node);
     rune_solver_ = std::make_unique<tracker_manager::RuneSolver>(
         config_.rune, cam.camera_matrix, cam.dist_coeffs);
@@ -737,7 +744,10 @@ tracker_manager::TargetSnapshot RmTrackerManager::runTrackerCore(
     const tracker_manager::CameraExtrinsics & ext)
 {
     // ---- tracker core (armorsCallback parity) + 12D mapping ----
-    const tracker_manager::TargetSnapshot snapshot = core_->process(armors);
+    // ecs yaw = gimbal azimuth in odom: reference direction for manual
+    // left/right select when nothing is tracked.
+    const tracker_manager::TargetSnapshot snapshot =
+        core_->process(armors, frame.input_frame.ecs_data.yaw);
     if (estimator_recorder_ && estimator_recorder_->active())
     {
         tracker_manager::EstimatorRecord record;
@@ -791,8 +801,9 @@ void RmTrackerManager::buildAndPublishCarScene(const tracker_manager::TargetSnap
     // ---- 3D car model (odom frame, ~30 Hz): armor plates on the tracked
     // circle (tracked plate red), car-center sphere, velocity arrow, id
     // label. Cleared once when tracking is lost (no ghosting, README §4.3).
-    // Model: armor_i at angle yaw + i*2pi/N on radius r1/r2 (pair parity
-    // from the tracker's current_armor_pair_), height za / za+dz2.
+    // Model (snapshot.state is re-based on the tracked armor, see
+    // toCurrentArmorBasis): armor_i at yaw + i*2pi/N; 4 plates: even r1/z,
+    // odd r2/z+dz; 3 plates: r1, z+{0,dz,dz2}[i]; 2 plates: r1/z.
     // Null-guarded publish (creation above is switch-gated; tracking
     // check + 33ms throttle + loss-clear semantics unchanged).
     if (car_scene_pub_)
@@ -806,17 +817,24 @@ void RmTrackerManager::buildAndPublishCarScene(const tracker_manager::TargetSnap
 
                 const Eigen::VectorXd & s = snapshot.state;
                 const double xc = s(0), yc = s(2), za = s(4);
-                const double yaw = s(6), r1 = s(8), r2 = s(9), dz2 = s(11);
+                const double yaw = s(6), r1 = s(8), r2 = s(9), dz = s(10), dz2 = s(11);
                 const int n = std::max(snapshot.armors_num, 2);
-                const int base_pair = core_->tracker().current_armor_pair_;
 
                 foxglove::schemas::SceneEntity entity;
                 for (int i = 0; i < n; ++i)
                 {
                     const double a = yaw + i * 2.0 * M_PI / n;
-                    const int pair = (base_pair + i) % 2;
-                    const double r = (pair == 0) ? r1 : r2;
-                    const double z = (pair == 0) ? za : za + dz2;
+                    double r = r1;
+                    double z = za;
+                    if (n == 4 && (i % 2) == 1)
+                    {
+                        r = r2;
+                        z = za + dz;
+                    }
+                    else if (n == 3)
+                    {
+                        z = za + (i == 1 ? dz : (i == 2 ? dz2 : 0.0));
+                    }
 
                     foxglove::schemas::Pose pose;
                     pose.position = {.x = xc - r * std::cos(a),

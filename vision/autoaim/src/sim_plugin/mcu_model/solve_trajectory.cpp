@@ -35,9 +35,15 @@ void TrajectorySolver::reset()
 {
     target_ = TargetState{};
     t_ = 0.5f;
-    last_yaw_ = 0.0f;
-    last_pitch_ = 0.0f;
-    last_armor_idx_ = 0;
+    resetSelection();
+}
+
+void TrajectorySolver::resetSelection()
+{
+    has_last_sel_ = false;
+    last_sel_armor_yaw_ = 0.0f;
+    last_sel_yaw_ = 0.0f;
+    last_sel_pitch_ = 0.0f;
 }
 
 // get_armor_count
@@ -102,9 +108,8 @@ void TrajectorySolver::armorAtTime(float flight_time, int armor_idx, int armor_c
     const float center_z = target_.z + target_.vz * delay;
     const float yaw = target_.yaw + target_.v_yaw * delay;
 
-    // MCU 原样: 三个分支里 dz / dz2 的高度偏移都没有加到 out.z 上（z_offset 只是算了
-    // 没用，out.z 恒为 center_z），即下位机目前把所有装甲板当作同高。这里保持一致；
-    // 若要修，请先改 MCU 再改这里，否则仿真与实车会不一致。
+    // MCU（SOLVE_USE_ARMOR_DZ=1）: 上位机按"当前跟踪板"基准发状态，
+    //   4 板: 偶数序号 z，奇数序号 z+dz；3 板: 第 i 块 z+{0,dz,dz2}[i]；2 板: z。
     if (armor_count == 2)
     {
         const float armor_yaw = yaw + static_cast<float>(armor_idx) * kPi;
@@ -119,9 +124,10 @@ void TrajectorySolver::armorAtTime(float flight_time, int armor_idx, int armor_c
         // 前哨站: 3 块板，间隔 120 度，半径都是 r1
         const float armor_yaw = yaw + static_cast<float>(armor_idx) * 2.0f * kPi / 3.0f;
         const float r = target_.r1;
+        const float z_offset = armor_idx == 1 ? target_.dz : (armor_idx == 2 ? target_.dz2 : 0.0f);
         out.x = center_x - r * std::cos(armor_yaw);
         out.y = center_y - r * std::sin(armor_yaw);
-        out.z = center_z;
+        out.z = center_z + z_offset;
         out.yaw = armor_yaw;
     }
     else
@@ -129,9 +135,10 @@ void TrajectorySolver::armorAtTime(float flight_time, int armor_idx, int armor_c
         // 普通 4 板: 偶数序号 r1，奇数序号 r2，间隔 90 度
         const float armor_yaw = yaw + static_cast<float>(armor_idx) * kPi / 2.0f;
         const float r = ((armor_idx & 1) == 0) ? target_.r1 : target_.r2;
+        const float z_offset = ((armor_idx & 1) == 0) ? 0.0f : target_.dz;
         out.x = center_x - r * std::cos(armor_yaw);
         out.y = center_y - r * std::sin(armor_yaw);
-        out.z = center_z;
+        out.z = center_z + z_offset;
         out.yaw = armor_yaw;
     }
 }
@@ -223,10 +230,9 @@ AimSolution TrajectorySolver::solve(const TargetState &target)
     float best_t = t_;
     float best_cost = 1e9f;
     float best_face = 1e9f;
+    float best_yaw_geo = 0.0f;
+    float best_pitch_geo = 0.0f;
     ArmorPose best_armor{};
-
-    if (last_armor_idx_ >= armor_count)
-        last_armor_idx_ = 0;
 
     for (int i = 0; i < armor_count; i++)
     {
@@ -242,12 +248,16 @@ AimSolution TrajectorySolver::solve(const TargetState &target)
             shoot_dist_candidate = 0.01f;
         const float pitch_candidate = std::atan2(armor.z - config_.z_static, shoot_dist_candidate);
 
-        // MCU 原样: 这里的"上一次输出角"是 aim_traj（上一次 solve 的结果），
-        // pitch_candidate 是向上为正而 last_pitch_ 是向下为正，符号约定混用；
-        // 权重只有 0.10，保持原样以和实车选板一致。
-        const float yaw_change = normalizeAngleAbs(yaw_candidate - last_yaw_);
-        const float pitch_change = std::fabs(pitch_candidate - last_pitch_);
-        const float switch_cost = (i == last_armor_idx_) ? 0.0f : 0.04f;
+        // MCU 同: 与上一次选中板的几何视线角比较（yaw 左正、pitch 上正，同一约定），
+        // 迟滞按装甲板绝对朝向判断是否同一块物理板。
+        const float yaw_change =
+            has_last_sel_ ? normalizeAngleAbs(yaw_candidate - last_sel_yaw_) : 0.0f;
+        const float pitch_change =
+            has_last_sel_ ? std::fabs(pitch_candidate - last_sel_pitch_) : 0.0f;
+        const bool same_plate =
+            has_last_sel_ && normalizeAngleAbs(armor.yaw - last_sel_armor_yaw_) <
+                                 kPi / static_cast<float>(armor_count);
+        const float switch_cost = same_plate ? 0.0f : 0.04f;
         const float cost = face + 0.20f * yaw_change + 0.10f * pitch_change + switch_cost;
 
         if (cost < best_cost)
@@ -256,11 +266,16 @@ AimSolution TrajectorySolver::solve(const TargetState &target)
             best_face = face;
             best_t = t_candidate;
             best_armor = armor;
+            best_yaw_geo = yaw_candidate;
+            best_pitch_geo = pitch_candidate;
             idx = i;
         }
     }
 
-    last_armor_idx_ = idx;
+    has_last_sel_ = true;
+    last_sel_armor_yaw_ = best_armor.yaw;
+    last_sel_yaw_ = best_yaw_geo;
+    last_sel_pitch_ = best_pitch_geo;
     t_ = best_t;
 
     AimSolution out;
@@ -277,8 +292,6 @@ AimSolution TrajectorySolver::solve(const TargetState &target)
     out.yaw = std::atan2(out.aim_y, out.aim_x) - config_.yaw_offset;
     out.flight_time = t_;
 
-    last_yaw_ = out.yaw;
-    last_pitch_ = out.pitch;
     return out;
 }
 

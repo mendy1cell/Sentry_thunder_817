@@ -2,6 +2,7 @@
     "dialect": "sentry",
     "modules": {
         "referee": { "enable": 1 },
-        "estimator_record": { "enable": 0 }
+        "estimator_record": { "enable": 0 },
+        "target_select": { "enable": 0 }
     }
 }

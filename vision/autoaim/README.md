@@ -49,7 +49,7 @@
 
 | Header | 方向 | 包 | 字节 | 内容 |
 |---:|---|---|---:|---|
-| 0x5A | MCU→PC | vision_state | 28 | 敌方色/复位/rune_enable + 云台姿态 |
+| 0x5A | MCU→PC | vision_state | 28 | 敌方色/复位/rune_enable/手动选靶(bit3 重锁, bit4 左, bit5 右；`switches.json` target_select 门控) + 云台姿态 |
 | 0x5E | MCU→PC | gimbal_state | 24 | 小陀螺云台姿态（后端盲跟硬门控） |
 | 0x5B/0x5C/0x5D | MCU→PC | 裁判系统 | 35/6/10 | 血量/比赛/机器人状态 |
 | 0xA5 | PC→MCU | vision_target | 52 | 12 维目标状态（含 dz2，对齐 new404 MCU 弹道解算），装甲弹道在 MCU；byte1 位域双方言（见表下注） |

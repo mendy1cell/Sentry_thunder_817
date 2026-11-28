@@ -467,3 +467,229 @@ TEST(TrackerNodeCore, OutOfOrderTimestampsDoNotCrash)
     // it strictly positive, which the ResetControlSignal/TempLost sequences
     // above already exercised.
 }
+
+// ---------------------------------------------------------------------------
+// 6) Current-armor basis: r1/z always describe the tracked armor
+// ---------------------------------------------------------------------------
+namespace
+{
+Eigen::VectorXd sampleState()
+{
+    Eigen::VectorXd s(12);
+    // xc vxc yc vyc za vza yaw vyaw r1 r2 dz dz2
+    s << 3.0, 0.1, 1.0, -0.2, 0.30, 0.0, 0.4, 6.0, 0.20, 0.25, 0.05, -0.03;
+    return s;
+}
+}  // namespace
+
+TEST(CurrentArmorBasis, FourPlatesPair0Unchanged)
+{
+    const Eigen::VectorXd s = sampleState();
+    const Eigen::VectorXd out = toCurrentArmorBasis(s, rm_auto_aim::ArmorsNum::NORMAL_4, 0);
+    EXPECT_TRUE(out.isApprox(s));
+}
+
+TEST(CurrentArmorBasis, FourPlatesPair1SwapsRadiusAndHeight)
+{
+    const Eigen::VectorXd s = sampleState();
+    const Eigen::VectorXd out = toCurrentArmorBasis(s, rm_auto_aim::ArmorsNum::NORMAL_4, 1);
+    EXPECT_DOUBLE_EQ(out(8), 0.25);         // tracked armor radius = old r2
+    EXPECT_DOUBLE_EQ(out(9), 0.20);         // adjacent pair radius = old r1
+    EXPECT_DOUBLE_EQ(out(4), 0.30 + 0.05);  // tracked armor height za+dz
+    EXPECT_DOUBLE_EQ(out(10), -0.05);       // adjacent pair = za = z - dz
+    // Physical heights preserved: tracked z and adjacent z+dz' map back.
+    EXPECT_DOUBLE_EQ(out(4) + out(10), s(4));
+    for (int i : {0, 1, 2, 3, 5, 6, 7, 11})
+        EXPECT_DOUBLE_EQ(out(i), s(i)) << i;
+}
+
+TEST(CurrentArmorBasis, OutpostRotatesOffsets)
+{
+    const Eigen::VectorXd s = sampleState();  // off = {0, 0.05, -0.03}
+    for (int k = 0; k < 3; ++k)
+    {
+        const Eigen::VectorXd out =
+            toCurrentArmorBasis(s, rm_auto_aim::ArmorsNum::OUTPOST_3, k);
+        const double off[3] = {0.0, 0.05, -0.03};
+        // plate i (yaw + i*120deg) is pair (k+i)%3: absolute heights preserved
+        EXPECT_NEAR(out(4), s(4) + off[k], 1e-12) << k;
+        EXPECT_NEAR(out(4) + out(10), s(4) + off[(k + 1) % 3], 1e-12) << k;
+        EXPECT_NEAR(out(4) + out(11), s(4) + off[(k + 2) % 3], 1e-12) << k;
+        EXPECT_DOUBLE_EQ(out(8), s(8)) << k;
+    }
+}
+
+TEST(CurrentArmorBasis, BalanceUnchanged)
+{
+    const Eigen::VectorXd s = sampleState();
+    EXPECT_TRUE(toCurrentArmorBasis(s, rm_auto_aim::ArmorsNum::BALANCE_2, 1).isApprox(s));
+}
+
+// ---------------------------------------------------------------------------
+// 7) Manual target select (0x5A bit3-5)
+// ---------------------------------------------------------------------------
+namespace
+{
+// Armor at azimuth `az` (odom, CCW positive), 3 m away, facing the origin.
+rm_auto_aim::Armor armorAt(const std::string & number, double az, double center_px)
+{
+    rm_auto_aim::Armor a;
+    a.number = number;
+    a.type = "small";
+    a.position = Eigen::Vector3d(3.0 * std::cos(az), 3.0 * std::sin(az), 0.3);
+    a.orientation = Eigen::Quaterniond(Eigen::AngleAxisd(az, Eigen::Vector3d::UnitZ()));
+    a.distance_to_image_center = center_px;
+    return a;
+}
+
+TrackerNodeParams selectParams()
+{
+    TrackerNodeParams p = makeParams();
+    p.target_select_enable = true;
+    p.target_select_lock_timeout = 0.5;
+    p.target_select_pending_timeout = 0.05;
+    return p;
+}
+
+ControlSignal bits(bool relock, bool left, bool right)
+{
+    ControlSignal c{};
+    c.select_relock = relock;
+    c.select_left = left;
+    c.select_right = right;
+    return c;
+}
+
+// Three vehicles: "3" left (+0.2 rad), "2" middle (0), "4" right (-0.2 rad).
+std::vector<rm_auto_aim::Armor> threeCars()
+{
+    return {armorAt("3", 0.2, 200.0), armorAt("2", 0.0, 5.0), armorAt("4", -0.2, 220.0)};
+}
+
+void trackUntilTracking(TrackerNodeCore & core, double & t)
+{
+    for (int i = 0; i <= 6; ++i, t += 0.01)
+        (void)core.process(makeArmors(atSeconds(t), threeCars()), 0.0);
+    ASSERT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::TRACKING);
+}
+}  // namespace
+
+TEST(TargetSelect, PickSideArmor)
+{
+    const auto armors = makeArmors(atSeconds(0.0), threeCars());
+    EXPECT_EQ(pickSideArmor(armors, 0.0, /*left=*/true, "2"), 0);    // "3"
+    EXPECT_EQ(pickSideArmor(armors, 0.0, /*left=*/false, "2"), 2);   // "4"
+    EXPECT_EQ(pickSideArmor(armors, 0.2, /*left=*/true, "3"), -1);   // nothing left of "3"
+    EXPECT_EQ(pickSideArmor(armors, 0.1, /*left=*/false, ""), 1);    // nearest right = "2"
+}
+
+TEST(TargetSelect, LeftRightSwitchesVehicleAndLocks)
+{
+    TrackerNodeCore core(selectParams());
+    double t = 0.0;
+    trackUntilTracking(core, t);
+    EXPECT_EQ(core.tracker().tracked_id, "2");  // nearest image center
+
+    core.apply_control(bits(false, true, false));  // rising edge: left
+    (void)core.process(makeArmors(atSeconds(t), threeCars()), 0.0);
+    t += 0.01;
+    EXPECT_EQ(core.tracker().tracked_id, "3");
+    EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::DETECTING);
+    EXPECT_EQ(core.locked_id(), "3");
+
+    // Held bit (no new edge) does not re-trigger.
+    core.apply_control(bits(false, true, false));
+    EXPECT_EQ(core.pending_select(), SelectCommand::None);
+
+    // Release then right: from "3" the nearest vehicle on the right is "2".
+    core.apply_control(bits(false, false, false));
+    core.apply_control(bits(false, false, true));
+    (void)core.process(makeArmors(atSeconds(t), threeCars()), 0.0);
+    EXPECT_EQ(core.tracker().tracked_id, "2");
+    EXPECT_EQ(core.locked_id(), "2");
+}
+
+TEST(TargetSelect, RelockPicksImageCenterAndLockReacquiresSameId)
+{
+    TrackerNodeCore core(selectParams());
+    double t = 0.0;
+    // Only "3" and "4" visible first; auto init picks "3" (closer to center).
+    std::vector<rm_auto_aim::Armor> two = {armorAt("3", 0.2, 50.0), armorAt("4", -0.2, 60.0)};
+    for (int i = 0; i <= 6; ++i, t += 0.01)
+        (void)core.process(makeArmors(atSeconds(t), two), 0.0);
+    ASSERT_EQ(core.tracker().tracked_id, "3");
+
+    // Operator moves crosshair onto "4" and presses relock.
+    two[1].distance_to_image_center = 1.0;
+    core.apply_control(bits(true, false, false));
+    (void)core.process(makeArmors(atSeconds(t), two), 0.0);
+    t += 0.01;
+    EXPECT_EQ(core.tracker().tracked_id, "4");
+    EXPECT_EQ(core.locked_id(), "4");
+
+    // reset_tracker (session change) drops the manual lock as well.
+    ControlSignal reset{};
+    reset.reset_tracker = true;
+    core.apply_control(reset);
+    EXPECT_TRUE(core.locked_id().empty());
+    EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::LOST);
+}
+
+TEST(TargetSelect, LockBlocksOtherIdsUntilTimeout)
+{
+    TrackerNodeCore core(selectParams());
+    double t = 0.0;
+    trackUntilTracking(core, t);
+    core.apply_control(bits(false, false, true));  // right -> "4"
+    (void)core.process(makeArmors(atSeconds(t), threeCars()), 0.0);
+    t += 0.01;
+    ASSERT_EQ(core.locked_id(), "4");
+
+    // "4" disappears; tracker goes TEMP_LOST -> LOST (lost_time_thres 0.05 s).
+    const std::vector<rm_auto_aim::Armor> others = {armorAt("3", 0.2, 200.0),
+                                                    armorAt("2", 0.0, 5.0)};
+    for (int i = 0; i < 20 && core.tracker().tracker_state != rm_auto_aim::Tracker::LOST;
+         ++i, t += 0.01)
+        (void)core.process(makeArmors(atSeconds(t), others), 0.0);
+    ASSERT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::LOST);
+
+    // Within lock_timeout (0.5 s): other ids are ignored, stays LOST.
+    for (int i = 0; i < 10; ++i, t += 0.01)
+        (void)core.process(makeArmors(atSeconds(t), others), 0.0);
+    EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::LOST);
+    EXPECT_EQ(core.locked_id(), "4");
+
+    // After the timeout the lock releases and auto init resumes ("2").
+    for (int i = 0; i < 60 && core.tracker().tracker_state == rm_auto_aim::Tracker::LOST;
+         ++i, t += 0.01)
+        (void)core.process(makeArmors(atSeconds(t), others), 0.0);
+    EXPECT_TRUE(core.locked_id().empty());
+    EXPECT_EQ(core.tracker().tracked_id, "2");
+}
+
+TEST(TargetSelect, PendingCommandTimesOutWithoutCandidate)
+{
+    TrackerNodeCore core(selectParams());
+    double t = 0.0;
+    trackUntilTracking(core, t);
+    // Only "2" visible: nothing to the left -> command waits, then drops.
+    const std::vector<rm_auto_aim::Armor> only = {armorAt("2", 0.0, 5.0)};
+    core.apply_control(bits(false, true, false));
+    for (int i = 0; i < 10; ++i, t += 0.01)
+        (void)core.process(makeArmors(atSeconds(t), only), 0.0);
+    EXPECT_EQ(core.pending_select(), SelectCommand::None);
+    EXPECT_EQ(core.tracker().tracked_id, "2");
+    EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::TRACKING);
+}
+
+TEST(TargetSelect, DisabledSwitchIgnoresBits)
+{
+    TrackerNodeCore core(makeParams());  // target_select_enable = false
+    double t = 0.0;
+    trackUntilTracking(core, t);
+    core.apply_control(bits(true, true, true));
+    (void)core.process(makeArmors(atSeconds(t), threeCars()), 0.0);
+    EXPECT_EQ(core.pending_select(), SelectCommand::None);
+    EXPECT_EQ(core.tracker().tracked_id, "2");
+    EXPECT_TRUE(core.locked_id().empty());
+}

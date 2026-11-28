@@ -51,6 +51,10 @@ public:
 
   void init(const Armors &armors_msg);
 
+  // 手动选靶：以指定装甲板重新初始化（任意状态切入 DETECTING，并清空
+  // 检测/丢失计数与 NIS 窗口）。
+  void initSelected(const Armor &armor);
+
   void update(const Armors &armors_msg);
 
   using FilterVariant =
@@ -94,13 +98,14 @@ public:
     return (current_armor_pair_ == 0) ? target_state(8) : target_state(9);
   }
 
-  // TEMP_LOST 期间的自适应预测：速度衰减 + 主动切板
-  // camera_yaw: 相机朝向（用于判断 face_angle）
-  void applyAdaptivePrediction(double dt, double camera_yaw);
+  // TEMP_LOST 期间的自适应预测：速度衰减（不再切板，见 tracker.cpp）
+  void applyAdaptivePrediction();
 
   int lost_count_{0};
 
 private:
+  void initFromArmor(const Armor &a);
+
   void initEKF(const Armor &a);
 
   void updateArmorsNum(const Armor &a);

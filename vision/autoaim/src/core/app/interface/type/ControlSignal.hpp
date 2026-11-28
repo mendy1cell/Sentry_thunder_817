@@ -10,4 +10,8 @@ struct ControlSignal
     bool detect_color_changed = false;
     bool reset_tracker = false;
     bool rune_enable = false;
+    // 0x5A bit3-5 手动选靶（电平；TrackerManager 取上升沿，受 target_select 开关门控）
+    bool select_relock = false;
+    bool select_left = false;
+    bool select_right = false;
 };

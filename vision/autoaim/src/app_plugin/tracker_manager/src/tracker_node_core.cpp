@@ -189,8 +189,13 @@ TrackerNodeCore::TrackerNodeCore(const TrackerNodeParams & params) : p_(params)
 
 void TrackerNodeCore::reset()
 {
-    // /tracker/reset service parity: only the state flips to LOST.
+    // /tracker/reset service parity: the state flips to LOST. The manual
+    // select lock / pending command belong to the old session and are dropped.
     tracker_->tracker_state = Tracker::LOST;
+    locked_id_.clear();
+    lock_lost_since_.reset();
+    pending_cmd_ = SelectCommand::None;
+    pending_since_.reset();
     LOG(INFO) << "[TrackerManager] Tracker reset!";
 }
 
@@ -198,9 +203,189 @@ void TrackerNodeCore::apply_control(const ControlSignal & signal)
 {
     if (signal.reset_tracker)
         reset();
+
+    // Manual select bits are levels held by the MCU for >= 50 ms per key press;
+    // act on rising edges only so a held bit cannot re-trigger every frame.
+    if (p_.target_select_enable)
+    {
+        if (signal.select_relock && !prev_relock_)
+            request_select(SelectCommand::Relock);
+        if (signal.select_left && !prev_left_)
+            request_select(SelectCommand::Left);
+        if (signal.select_right && !prev_right_)
+            request_select(SelectCommand::Right);
+    }
+    prev_relock_ = signal.select_relock;
+    prev_left_ = signal.select_left;
+    prev_right_ = signal.select_right;
 }
 
-TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg)
+void TrackerNodeCore::request_select(SelectCommand cmd)
+{
+    if (!p_.target_select_enable || cmd == SelectCommand::None)
+        return;
+    pending_cmd_ = cmd;  // a newer key press replaces an unserved older one
+    pending_since_.reset();
+}
+
+namespace
+{
+const char * selectName(SelectCommand cmd)
+{
+    switch (cmd)
+    {
+        case SelectCommand::Relock: return "relock";
+        case SelectCommand::Left: return "left";
+        case SelectCommand::Right: return "right";
+        default: return "none";
+    }
+}
+}  // namespace
+
+bool TrackerNodeCore::apply_pending_select(const Armors & armors, const timetool::Timestamp & time,
+                                           std::optional<double> view_azimuth)
+{
+    if (pending_cmd_ == SelectCommand::None)
+        return false;
+    if (!pending_since_)
+        pending_since_ = time;
+    else if (timetool::minus<std::chrono::seconds>(time, *pending_since_) >
+             p_.target_select_pending_timeout)
+    {
+        LOG(INFO) << "[TrackerManager] select " << selectName(pending_cmd_)
+                  << " dropped: no candidate within "
+                  << p_.target_select_pending_timeout << "s";
+        pending_cmd_ = SelectCommand::None;
+        pending_since_.reset();
+        return false;
+    }
+    if (armors.armors.empty())
+        return false;
+
+    int idx = -1;
+    if (pending_cmd_ == SelectCommand::Relock)
+    {
+        double min_distance = DBL_MAX;
+        for (std::size_t i = 0; i < armors.armors.size(); ++i)
+        {
+            if (armors.armors[i].distance_to_image_center < min_distance)
+            {
+                min_distance = armors.armors[i].distance_to_image_center;
+                idx = static_cast<int>(i);
+            }
+        }
+    }
+    else
+    {
+        const bool left = pending_cmd_ == SelectCommand::Left;
+        if (tracker_->tracker_state != Tracker::LOST)
+        {
+            // Reference = current target center; another vehicle only.
+            const auto & x = tracker_->target_state;
+            idx = pickSideArmor(armors, std::atan2(x(2), x(0)), left, tracker_->tracked_id);
+        }
+        else if (view_azimuth)
+        {
+            idx = pickSideArmor(armors, *view_azimuth, left, "");
+        }
+        else
+        {
+            // No target and no gimbal yaw: use the armor nearest the image
+            // center as the reference and pick a different vehicle beside it.
+            const rm_auto_aim::Armor * center = &armors.armors.front();
+            for (const auto & a : armors.armors)
+                if (a.distance_to_image_center < center->distance_to_image_center)
+                    center = &a;
+            idx = pickSideArmor(armors, std::atan2(center->position.y(), center->position.x()),
+                                left, center->number);
+        }
+    }
+    if (idx < 0)
+        return false;  // keep pending until timeout; current tracking untouched
+
+    const auto & chosen = armors.armors[static_cast<std::size_t>(idx)];
+    tracker_->initSelected(chosen);
+    locked_id_ = chosen.number;
+    lock_lost_since_.reset();
+    LOG(INFO) << "[TrackerManager] select " << selectName(pending_cmd_)
+              << " -> id=" << chosen.number << " (locked)";
+    pending_cmd_ = SelectCommand::None;
+    pending_since_.reset();
+    return true;
+}
+
+void TrackerNodeCore::update_id_lock(const timetool::Timestamp & time)
+{
+    if (locked_id_.empty())
+        return;
+    if (!lock_lost_since_)
+    {
+        lock_lost_since_ = time;
+        return;
+    }
+    if (timetool::minus<std::chrono::seconds>(time, *lock_lost_since_) >
+        p_.target_select_lock_timeout)
+    {
+        LOG(INFO) << "[TrackerManager] select lock id=" << locked_id_ << " released after "
+                  << p_.target_select_lock_timeout << "s lost";
+        locked_id_.clear();
+        lock_lost_since_.reset();
+    }
+}
+
+Eigen::VectorXd toCurrentArmorBasis(const Eigen::VectorXd & state,
+                                    rm_auto_aim::ArmorsNum armors_num, int armor_pair)
+{
+    Eigen::VectorXd s = state;
+    if (state.size() != 12)
+        return s;
+    if (armors_num == ArmorsNum::NORMAL_4 && armor_pair == 1)
+    {
+        s(8) = state(9);
+        s(9) = state(8);
+        s(4) = state(4) + state(10);
+        s(10) = -state(10);
+    }
+    else if (armors_num == ArmorsNum::OUTPOST_3 && (armor_pair == 1 || armor_pair == 2))
+    {
+        // armor at yaw + i*2pi/3 belongs to pair (k+i)%3 (handleArmorJump:
+        // yaw_diff>0 -> pair+1).
+        const double off[3] = {0.0, state(10), state(11)};
+        const int k = armor_pair;
+        s(4) = state(4) + off[k];
+        s(10) = off[(k + 1) % 3] - off[k];
+        s(11) = off[(k + 2) % 3] - off[k];
+    }
+    return s;
+}
+
+int pickSideArmor(const rm_auto_aim::Armors & armors, double ref_azimuth, bool left,
+                  const std::string & exclude_id)
+{
+    constexpr double kMinSeparation = 1e-3;  // rad
+    int best = -1;
+    double best_abs = DBL_MAX;
+    for (std::size_t i = 0; i < armors.armors.size(); ++i)
+    {
+        const auto & a = armors.armors[i];
+        if (!exclude_id.empty() && a.number == exclude_id)
+            continue;
+        // positive = counter-clockwise = left (odom z-up)
+        const double d = shortest_angular_distance(
+            ref_azimuth, std::atan2(a.position.y(), a.position.x()));
+        if (left ? d <= kMinSeparation : d >= -kMinSeparation)
+            continue;
+        if (std::abs(d) < best_abs)
+        {
+            best_abs = std::abs(d);
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg,
+                                        std::optional<double> view_azimuth)
 {
     // Tranform armor position from image frame to world coordinate
     // (done upstream: PnP + odom->camera chain from the ecs_data snapshot).
@@ -232,11 +417,34 @@ TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg)
     TargetSnapshot snapshot;
     const timetool::Timestamp time = armors.timestamp;
 
+    // Manual target select (0x5A bit3-5): re-init on the chosen armor; this
+    // frame then ends like an init frame (not tracking yet).
+    if (p_.target_select_enable && apply_pending_select(armors, time, view_azimuth)) {
+      last_time_ = time;
+      is_first_frame_ = false;
+      return snapshot;
+    }
+
     // Update tracker
     if (tracker_->tracker_state == Tracker::LOST) {
-      tracker_->init(armors);
+      if (!locked_id_.empty()) {
+        // Manually selected target lost: re-acquire the same id only, until
+        // the lock times out.
+        update_id_lock(time);
+      }
+      if (!locked_id_.empty()) {
+        Armors same_id;
+        same_id.timestamp = armors.timestamp;
+        for (const auto &armor : armors.armors)
+          if (armor.number == locked_id_)
+            same_id.armors.push_back(armor);
+        tracker_->init(same_id);
+      } else {
+        tracker_->init(armors);
+      }
       snapshot.tracking = false;
     } else {
+      lock_lost_since_.reset();
       dt_ = timetool::minus<std::chrono::seconds>(time, last_time_);
       // Snapshot-timestamp hardening (see header): duplicate / out-of-order
       // frame stamps must not reach the int(x/dt) casts below as inf/UB.
@@ -273,11 +481,8 @@ TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg)
           if (prediction_duration > p_.max_prediction_duration) {
             snapshot.tracking = false;
           } else {
-            // 自适应预测：速度衰减 + 主动切板
-            // camera_yaw = 从原点指向机器人中心的方向（即相机观测方向的反向）
-            double camera_yaw =
-                std::atan2(tracker_->target_state(2), tracker_->target_state(0));
-            tracker_->applyAdaptivePrediction(dt_, camera_yaw);
+            // 自适应预测：速度衰减
+            tracker_->applyAdaptivePrediction();
             snapshot.tracking = true;
           }
         } else {
@@ -290,8 +495,11 @@ TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg)
           snapshot.id = tracker_->tracked_id;
           snapshot.armors_num = static_cast<int>(tracker_->tracked_armors_num);
           // position.x/y/z + velocity.x/y/z + yaw + v_yaw + r1 + r2 + dz + dz2
-          // (exact index mapping is asserted by tests/tracker_mapping_test.cpp)
-          snapshot.state = state;
+          // (exact index mapping is asserted by tests/tracker_mapping_test.cpp),
+          // re-based on the currently tracked armor (r1/z = this armor) so the
+          // MCU armor expansion gets the right radius and height per plate.
+          snapshot.state = toCurrentArmorBasis(state, tracker_->tracked_armors_num,
+                                               tracker_->current_armor_pair_);
         }
       }
     }

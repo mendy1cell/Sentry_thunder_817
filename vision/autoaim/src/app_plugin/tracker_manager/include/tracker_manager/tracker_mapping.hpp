@@ -18,9 +18,10 @@
 // the ROS tracker_node published radius_1/radius_2 via pair-swapping getters
 // (upstream getCurrentR()/getOtherR() — the local getOtherR() port was dead
 // and removed), which swap r1/r2 depending on the current armor pair. This
-// framework carries the RAW state indices (literal r1/r2 above) so downstream
-// consumers (PlannerControl) can apply pair semantics themselves; the pair
-// index is recoverable from the tracker (tracked_armor / current_armor_pair_).
+// framework maps the snapshot state indices 1:1 (literal r1/r2 above); the
+// pair re-basing happens one step earlier, in TrackerNodeCore::process
+// (toCurrentArmorBasis): snapshot.state already has r1/z = the tracked armor,
+// r2/z+dz = the adjacent pair (4 plates), z+{0,dz,dz2} per plate (outpost).
 // ============================================================================
 
 #include <Eigen/Dense>
