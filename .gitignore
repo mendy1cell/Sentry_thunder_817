@@ -39,3 +39,6 @@ common/livox_ros_driver2/src/lib/*.so
 
 # OS
 .DS_Store
+
+# AutoAim glog output (regenerated on every run)
+vision/logs/
