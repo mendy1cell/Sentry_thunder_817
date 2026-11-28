@@ -50,7 +50,7 @@ TEST(CameraConfigTest, FrontCameraJsonInjectsParameters)
     const app_plugin::CameraParameters params = app_plugin::parseCameraParameters(path);
 
     // rm_vision launch_params.yaml: front_camera_serial
-    EXPECT_EQ(params.serial_number, "DA9047663");
+    EXPECT_EQ(params.serial_number, "DA9066115");
     // node_params.yaml:/camera_node
     EXPECT_DOUBLE_EQ(params.exposure_time, 3000.0);
     EXPECT_DOUBLE_EQ(params.gain, 14.7);
@@ -65,7 +65,7 @@ TEST(CameraConfigTest, FrontCameraJsonInjectsParameters)
     // Injection into the HikCamera parameter structure (constructor is
     // SDK-free, safe on machines without a camera).
     const app_plugin::HikCamera camera(params);
-    EXPECT_EQ(camera.parameters().serial_number, "DA9047663");
+    EXPECT_EQ(camera.parameters().serial_number, "DA9066115");
     EXPECT_DOUBLE_EQ(camera.parameters().exposure_time, 3000.0);
     EXPECT_DOUBLE_EQ(camera.parameters().gain, 14.7);
     EXPECT_EQ(camera.parameters().roi_offset_y, 112);

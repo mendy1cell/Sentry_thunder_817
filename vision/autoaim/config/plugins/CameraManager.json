@@ -1,5 +1,5 @@
 {
-    "serial_number": "DA9066224",   //00D40380183 //DA9047663 //DA9066115
+    "serial_number": "DA9066115",
     "exposure_time": 3000.0,
     "gain": 14.7,
     "roi_offset_x": 0,
