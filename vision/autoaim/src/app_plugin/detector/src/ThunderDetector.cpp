@@ -212,6 +212,12 @@ void ThunderDetector::declare(app::Context & context)
     if (const cv::FileNode n = fs["roi_offset_y"]; !n.empty())
         n >> roi_offset_y_;
 
+    if (const cv::FileNode n = fs["infer_mode"]; !n.empty())
+        n >> infer_mode_;
+    if (infer_mode_ != "sync" && infer_mode_ != "async")
+        throw std::runtime_error("ThunderDetector: 'infer_mode' must be \"sync\" or \"async\", got \"" +
+                                 infer_mode_ + "\"");
+
     if (device_.empty())
         throw std::runtime_error("ThunderDetector: 'device' must not be empty");
     if (confidence_threshold_ <= 0.0f || confidence_threshold_ >= 1.0f)
@@ -274,7 +280,8 @@ void ThunderDetector::declare(app::Context & context)
         throw std::runtime_error("ThunderDetector: camera_matrix must be 3x3");
 
     LOG(INFO) << "[ThunderDetector] declare OK: model=" << model_path_.string()
-              << " device=" << device_ << " conf=" << confidence_threshold_
+              << " device=" << device_ << " infer_mode=" << infer_mode_
+              << " conf=" << confidence_threshold_
               << " roi=(" << roi_offset_x_ << "," << roi_offset_y_ << ")"
               << " rune_model=" << rune_model_path_.string() << " rune_device=" << rune_device_;
 }
@@ -297,10 +304,12 @@ bool ThunderDetector::ensureModelLoaded()
     const std::string requested = device_.empty() ? std::string("CPU") : device_;
     try {
         model_ = std::make_unique<ArmorModel>(
-            model_path_.string(), "sync", "openvino", requested, confidence_threshold_,
+            model_path_.string(), infer_mode_, "openvino", requested, confidence_threshold_,
             "auto_detect");
+        async_active_ = (infer_mode_ == "async");
+        frame_delay_.reset();
         LOG(INFO) << "[ThunderDetector] model loaded: " << model_path_.string()
-                  << " on device '" << requested << "'";
+                  << " on device '" << requested << "' infer_mode=" << infer_mode_;
         return true;
     } catch (const std::exception & e) {
         LOG(WARNING) << "[ThunderDetector] load on device '" << requested
@@ -313,6 +322,8 @@ bool ThunderDetector::ensureModelLoaded()
             model_ = std::make_unique<ArmorModel>(
                 model_path_.string(), "sync", "openvino", "CPU", confidence_threshold_,
                 "auto_detect");
+            async_active_ = false;  // fallback is always sync
+            frame_delay_.reset();
             LOG(WARNING) << "[ThunderDetector] GPU unavailable — fell back to CPU device"
                          << " (requested '" << requested << "')";
             return true;
@@ -407,6 +418,9 @@ void ThunderDetector::process(const app::Context & context)
         // G19 parity: the rune gate is the FIRST branch — AutoAim executes
         // zero rune code. hasRuneBranch() keeps RearThunderDetector rune-free.
         if (hasRuneBranch() && rune::isRuneMode(mode)) {
+            // The armor model is bypassed: drop the held frame so the stale
+            // in-flight async result is never paired with a newer frame.
+            frame_delay_.reset();
             if (!ensureRuneModelLoaded()) {
                 output_->push(std::move(result));  // empty = lost frame (downstream keeps flowing)
                 return;
@@ -451,6 +465,17 @@ void ThunderDetector::process(const app::Context & context)
         const double latency_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - infer_start)
                 .count();
+
+        if (async_active_) {
+            // Async: net_results belong to the frame submitted on the PREVIOUS
+            // call. Hold the current frame, publish the previous one with its
+            // own image / timestamp / ECS data. No previous frame (start-up or
+            // right after rune mode) -> the result belongs to nothing: discard.
+            std::optional<InputFrame> previous = frame_delay_.exchange(std::move(result.input_frame));
+            if (!previous)
+                return;
+            result.input_frame = std::move(*previous);
+        }
 
         // Points arrive in FED-frame (ROI-cropped) coordinates; the pack seam
         // restores full-frame coords, applies the identity num = armor_id

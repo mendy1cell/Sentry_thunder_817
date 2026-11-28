@@ -13,6 +13,7 @@
 //           (network_postprocess.hpp:35) and sized to ArmorClass
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -377,4 +378,55 @@ TEST(RoiGuard, MissingCameraConfigThrows)
     } catch (const std::exception &) {
         // expected — the missing file must surface as std::runtime_error, not a crash
     }
+}
+
+// ---------------------------------------------------------------------------
+// FrameDelay — one-frame delay line pairing the async infer result (which the
+// lib returns one call late) with the frame it actually belongs to.
+// ---------------------------------------------------------------------------
+
+TEST(FrameDelay, FirstCallHasNoPreviousSoStartupResultIsDiscarded)
+{
+    thunder::FrameDelay<int> delay;
+    EXPECT_FALSE(delay.holding());
+    EXPECT_FALSE(delay.exchange(1).has_value());
+    EXPECT_TRUE(delay.holding());
+}
+
+TEST(FrameDelay, ReturnsTheFramePassedOnThePreviousCall)
+{
+    thunder::FrameDelay<int> delay;
+    (void)delay.exchange(10);
+    const auto p1 = delay.exchange(11);
+    const auto p2 = delay.exchange(12);
+    ASSERT_TRUE(p1.has_value());
+    ASSERT_TRUE(p2.has_value());
+    EXPECT_EQ(*p1, 10);  // result returned on call 2 belongs to frame 10 ...
+    EXPECT_EQ(*p2, 11);  // ... and on call 3 to frame 11: never the current frame
+}
+
+TEST(FrameDelay, ResetDropsHeldFrameSoNextResultIsDiscarded)
+{
+    // Rune mode bypasses the armor model while an async result is still in
+    // flight; after reset() the first armor call must not pair that stale
+    // result with any frame.
+    thunder::FrameDelay<int> delay;
+    (void)delay.exchange(1);
+    (void)delay.exchange(2);
+    delay.reset();
+    EXPECT_FALSE(delay.holding());
+    EXPECT_FALSE(delay.exchange(3).has_value());
+    const auto p = delay.exchange(4);
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(*p, 3);
+}
+
+TEST(FrameDelay, MovesNonCopyableFrames)
+{
+    thunder::FrameDelay<std::unique_ptr<int>> delay;
+    (void)delay.exchange(std::make_unique<int>(7));
+    auto prev = delay.exchange(std::make_unique<int>(8));
+    ASSERT_TRUE(prev.has_value());
+    ASSERT_NE(*prev, nullptr);
+    EXPECT_EQ(**prev, 7);
 }

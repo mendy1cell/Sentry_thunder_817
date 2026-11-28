@@ -150,6 +150,36 @@ inline constexpr int kDefaultRoiOffsetY = 112;
     return (enemy == MyColor::Blue) ? 0 : 1;
 }
 
+// One-frame delay line for the NNdeployment "async" infer mode.
+//
+// In async mode netProcess(frame N) SUBMITS frame N but RETURNS the result of
+// frame N-1 (the first call returns the result of a gray start-up image).
+// The detector must therefore publish that result together with frame N-1's
+// own image / timestamp / ECS attitude, not with frame N's — otherwise the
+// tracker's image-time attitude interpolation would be off by one frame.
+//
+// exchange(current): stores `current`, returns the frame stored by the previous
+// call (nullopt on the very first call or right after reset(); in that case the
+// result that came back belongs to nothing and must be discarded).
+// reset(): forget the held frame (used when the armor model is bypassed, e.g.
+// rune mode, so a stale in-flight result is never paired with a newer frame).
+template <typename Frame>
+class FrameDelay
+{
+public:
+    [[nodiscard]] std::optional<Frame> exchange(Frame && current)
+    {
+        std::optional<Frame> previous = std::move(held_);
+        held_ = std::move(current);
+        return previous;
+    }
+    void reset() { held_.reset(); }
+    [[nodiscard]] bool holding() const { return held_.has_value(); }
+
+private:
+    std::optional<Frame> held_;
+};
+
 }  // namespace thunder
 
 // ============================================================================
@@ -185,6 +215,10 @@ protected:
     std::string config_name_;
     std::filesystem::path model_path_;
     std::string device_;
+    // Optional config key "infer_mode": "sync" (default, unchanged behaviour) or
+    // "async" (2-slot pipeline: inference of frame N overlaps CPU work of frame
+    // N+1, at the cost of publishing each result one frame later).
+    std::string infer_mode_ = "sync";
     float confidence_threshold_ = 0.5f;
     int roi_offset_x_ = thunder::kDefaultRoiOffsetX;
     int roi_offset_y_ = thunder::kDefaultRoiOffsetY;
@@ -197,6 +231,10 @@ protected:
 
     // --- runtime state ---
     std::unique_ptr<ArmorModel> model_;
+    // True only if model_ was actually built in async mode (a CPU fallback is
+    // always sync, so this can differ from infer_mode_).
+    bool async_active_{false};
+    thunder::FrameDelay<InputFrame> frame_delay_;  // used only while async_active_
     std::chrono::steady_clock::time_point last_load_attempt_{};
     bool load_pending_{true};
     std::uint64_t process_cycles_{0};
