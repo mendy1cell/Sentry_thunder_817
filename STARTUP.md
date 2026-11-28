@@ -3,6 +3,24 @@
 本手册覆盖归一化集成后的全部启动方式。仓库根目录即统一 colcon 工作区，
 所有命令都从 `/home/ben/VSG/Sentry_thunder_817` 目录执行。
 
+、
+导航加自瞄准
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+export ACADOS_SOURCE_DIR=$HOME/acados
+
+ros2 launch hero2025_nav_bringup modes_launch.py \
+  mode:=hardware_smoke \
+  profile_path:=$HOME/Sentry_thunder_817/navigation/hero2025_nav_bringup/config/robot_profiles/sentry27_onsite.yaml \
+  relocalization:=small_gicp self_map:=true \
+  lidar_driver:=true \
+  nav2:=true decision:=true vision_targets:=true use_map_server:=false use_static_layer:=false \
+  chassis_linear_gain:=1.0 chassis_axis_rotation_deg:=0.0
+
+
+cd ~/Sentry_thunder_817/vision/autoaim
+./scripts/run_once.sh
+
 
 cd ~/Sentry_thunder_817
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
@@ -32,6 +50,38 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   lidar_driver:=true \
   nav2:=true use_map_server:=false use_static_layer:=false
 
+
+
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+export ACADOS_SOURCE_DIR=$HOME/acados
+
+ros2 launch hero2025_nav_bringup modes_launch.py \
+  mode:=hardware_smoke \
+  profile_path:=$HOME/Sentry_thunder_817/navigation/hero2025_nav_bringup/config/robot_profiles/sentry27_onsite.yaml \
+  relocalization:=small_gicp \
+  prior_map:=$HOME/maps/current/prior.pcd map_bundle:=$HOME/maps/current/bundle \
+  lidar_driver:=true nav2:=true use_map_server:=false use_static_layer:=false
+
+保存地图
+
+  source /opt/ros/jazzy/setup.bash && source ~/Sentry_thunder_817/install/setup.bash
+export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\n' | grep -v '^/opt/MVS' | paste -sd:)
+
+ros2 run small_gicp_relocalization onsite_map \
+  --output ~/maps/field_$(date +%H%M) --start-pose 0 0 0
+
+
+source /opt/ros/jazzy/setup.bash && source ~/Sentry_thunder_817/install/setup.bash
+ros2 launch hero2025_nav_bringup rviz_launch.py
+
+
+
+# 录包：用脚本，不要手写 ros2 bag record。统一保存到 ~/bags/（环境变量 SENTRY_BAG_DIR 可改目录），名字带时间，Ctrl-C 停止。
+# 脚本保证每个包都有 metadata.yaml（关终端或进程被杀也会自动补建），并录上 /navigate_to_pose/_action/status。
+~/Sentry_thunder_817/scripts/record_nav_bag.sh              # -> ~/bags/nav_HHMMSS（含 /sensors/lidar、/sensors/imu，可离线重放 LIO）
+~/Sentry_thunder_817/scripts/record_nav_bag.sh mapping      # -> ~/bags/mapping_HHMMSS
+RAW=0 ~/Sentry_thunder_817/scripts/record_nav_bag.sh        # 不录原始雷达和 IMU，体积小很多，但不能离线重放
 
 
 
