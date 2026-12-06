@@ -20,7 +20,7 @@
     "ukf_beta": 2.0,
     "ukf_kappa": 0.0,
     "ekf": {
-        "sigma2_q_xyz": 0.12,
+        "sigma2_q_xyz": 0.25,
         "sigma2_q_yaw": 4.0,
         "sigma2_q_r": 0.9,
         "r_xyz_factor": 0.002,

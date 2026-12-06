@@ -27,6 +27,8 @@
 #include "fire_control/planner_config.hpp"
 #include "fire_control/rune_ballistics.hpp"
 #include "fire_control/target_selector.hpp"
+#include "foxglove_viz/foxglove_viz.hpp"
+#include "foxglove_viz/viz_config.hpp"
 #include "plugin_topics.hpp"
 #include "rune/rune_mode.hpp"
 #include "type/ControlSignal.hpp"
@@ -51,6 +53,11 @@ private:
     // rune 分支（T11c）：TrackResult.rune → ResistanceCompensator → rune_cmd。
     // 仅 rune mode 调用（G19：AutoAim 零执行）。
     FireResult makeRuneFire(const TrackResult & track, AimMode mode) const;
+
+    // Foxglove 后端遥测（config/visualize.json modules.rear.* 门控，热重载）
+    void publishRearObs(const std::vector<fire_control::RearArmorObservation> & observations);
+    void publishRearState();
+    void publishRearScene();
 
     // ---- 配置（declare() 阶段解析校验） ----
     fire_control::SelectorParams selector_params_{};
@@ -79,6 +86,24 @@ private:
     std::chrono::steady_clock::time_point last_selection_log_{};
     std::uint64_t fire_count_ = 0;
     std::uint64_t rune_fire_count_ = 0;        // G19 行为保全计数器（AutoAim 恒 0）
+
+    // ---- Foxglove 后端可视化 publisher（懒创建、成员缓存，见 foxglove_viz README §5.1） ----
+    foxglove_viz::DataPublisher<
+        int64_t,
+        std::vector<int64_t>,
+        std::vector<bool>,
+        std::vector<double>,
+        std::vector<double>,
+        std::vector<double>,
+        std::vector<double>>::Ptr rear_obs_pub_;
+    foxglove_viz::DataPublisher<
+        int64_t, int64_t, int64_t,
+        bool, bool, bool, bool,
+        double, double, double, double,
+        double, double>::Ptr rear_state_pub_;
+    foxglove_viz::EntityPublisher::Ptr rear_scene_pub_;
+    std::chrono::steady_clock::time_point last_rear_scene_pub_{};
+    bool rear_scene_visible_ = false;
 };
 
 } // namespace app_plugin

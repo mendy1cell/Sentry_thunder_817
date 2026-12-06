@@ -23,6 +23,7 @@ target_link_libraries(${FIRE_CONTROL_SYSTEM_PLUGIN_TARGET} PUBLIC
     class_loader_lib
     google_logger_lib
     fire_control_selector_lib
+    foxglove_viz
     # Vendored power_rune entry points (get_rune_data) for the rune_engine
     # switch; interface-only — transitively links power_rune_lib, plugins must
     # not include power_rune internal headers (T1).

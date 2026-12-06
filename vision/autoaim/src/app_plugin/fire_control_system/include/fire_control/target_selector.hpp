@@ -105,9 +105,13 @@ public:
     RearHandoffState rearHandoffState() const { return rear_handoff_state_; }
     static const char *rearHandoffStateName(RearHandoffState state);
     bool hasGimbalState() const { return has_gimbal_state_; }
+    const GimbalState &gimbalState() const { return gimbal_; }
     bool rearAllowFireLatch() const { return latest_rear_target_allow_fire_; }
     const std::string &rearLockedId() const { return rear_locked_id_; }
     double rearHandoffYaw() const { return rear_handoff_yaw_; }
+    int rearCandidateConfirmCount() const { return rear_candidate_confirm_count_; }
+    double rearCandidateRelYaw() const { return rear_candidate_rel_yaw_; }
+    const SelectedTarget &latestRearTarget() const { return latest_rear_target_; }
     FireResult::SelectionSource lastSelectionSource() const { return last_selection_source_; }
     bool lastSelectionTracking() const { return last_selection_tracking_; }
     // 取走并清空状态转移事件（G20：每次转移一行）

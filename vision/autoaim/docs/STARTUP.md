@@ -213,6 +213,11 @@ ImagePublisher（JPEG 图像）与 EntityPublisher（3D 几何）把运行数据
 | `/pnp_reproj` | `pnp.reprojection` | 0 | PnP 重投影误差 refineYaw 前后对比 |
 | `/scene_pnp_raw` | `pnp.scene_raw` | 0 | 3D 原始 PnP 装甲观测（滤波前，青色球） |
 | `/rune_pnp_pose` | `pnp.rune_pose` | 0 | legacy 大符 EKF 中心/距离/角度 |
+| `/rear_obs` | `rear.obs` | 1 | 后相机每帧装甲观测（检出数、编号、大小装甲、相机系坐标、相对偏航角 deg、距中心像素） |
+| `/rear_state` | `rear.state` | 1 | 后相机盲跟状态机（IDLE/ACQUIRING/HANDOFF）、选靶来源、big_yaw / handoff_yaw / 偏航误差 |
+| `/scene_rear` | `rear.scene` | 1 | 3D 后相机目标指向箭头与盲跟锁定点（odom 系 ~30Hz） |
+| `/referee_status` | `referee.status` | 1 | 裁判系统状态（available/link_live/age_s/比赛阶段/剩余时间/本机ID/血量/热量/己方色/敌方色）；未收到数据时 available=false，不报错 |
+| `/referee_hp` | `referee.hp` | 1 | 裁判系统红蓝双边 16 单位血量（available + red/blue 1~5/7/前哨站/基地）；未收到数据时 available=false |
 | power_rune 14 话题 | power_rune.json debug 块 | 0 | 大符 power_rune 引擎调试（受总闸管控，细粒度开关仍在 power_rune.json） |
 
 **话题迁移提醒**：原 `/nn_detector_thunder`（`latency_ms`/`det_count`）已

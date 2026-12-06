@@ -18,6 +18,7 @@
 
 #include "ReceiveDecoder.hpp"
 #include "plugin_topics.hpp"
+#include "receive_decoder/referee_foxglove_viz.hpp"
 #include "shm_link/receive_core.hpp"
 #include "shm_link/shm_config.hpp"
 #include "shm_link/shm_map.hpp"
@@ -52,6 +53,8 @@ private:
     std::chrono::steady_clock::time_point last_attach_try_{};
     std::chrono::steady_clock::time_point last_current_check_{};
     std::chrono::steady_clock::time_point last_summary_log_{};
+
+    receive_decoder::RefereeFoxgloveViz referee_viz_;
 };
 
 }  // namespace app_plugin

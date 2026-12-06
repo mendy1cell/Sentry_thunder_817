@@ -5,6 +5,8 @@
     "modules": {
         "detector": { "image_front": 1, "image_rear": 1, "metrics": 1 },
         "tracker":  { "state": 1, "pos": 1, "scene": 1 },
-        "pnp":      { "armor_pose": 1, "reprojection": 1, "scene_raw": 1, "rune_pose": 0 }
+        "pnp":      { "armor_pose": 1, "reprojection": 1, "scene_raw": 1, "rune_pose": 0 },
+        "rear":     { "obs": 1, "state": 1, "scene": 1 },
+        "referee":  { "status": 1, "hp": 1 }
     }
 }

@@ -89,10 +89,13 @@ void ShmReceiveDecoder::process(const app::Context &context)
 
         events_.clear();
         ensure_attached();
+        const auto now = std::chrono::steady_clock::now();
         if (!map_)
         {
             for (const auto &signal : events_.control)  // reset from a vanished bridge
                 control_pub_->publish(std::make_shared<const ControlSignal>(signal));
+            referee_viz_.resetSession();
+            referee_viz_.tick(now, false);
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             return;
         }
@@ -103,19 +106,28 @@ void ShmReceiveDecoder::process(const app::Context &context)
         {
             LOG(INFO) << "[ShmReceiveDecoder] bridge link " << state_name(last_state_) << " -> "
                       << state_name(state) << " (epoch=" << core_.epoch() << ")";
+            if (state != shm_link::ReceiveCore::State::Live)
+                referee_viz_.resetSession();
             last_state_ = state;
         }
 
         for (const auto &ecs : events_.ecs)
+        {
             ecs_pub_->publish(std::make_shared<const ECSData>(ecs));
+            referee_viz_.onEnemyColor(ecs.enemy_color);
+        }
         for (const auto &signal : events_.control)
             control_pub_->publish(std::make_shared<const ControlSignal>(signal));
         for (const auto &gimbal : events_.gimbal)
             gimbal_pub_->publish(std::make_shared<const GimbalState>(gimbal));
         if (events_.referee)
+        {
             referee_pub_->publish(std::make_shared<const RefereeData>(*events_.referee));
+            referee_viz_.onReferee(*events_.referee, now);
+        }
 
-        const auto now = std::chrono::steady_clock::now();
+        referee_viz_.tick(now, state == shm_link::ReceiveCore::State::Live);
+
         if (now - last_summary_log_ >= std::chrono::seconds(1))
         {
             last_summary_log_ = now;

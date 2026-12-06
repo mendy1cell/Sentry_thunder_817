@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "armor_tracker/unscented_kalman_filter.hpp"
@@ -192,6 +193,7 @@ void TrackerNodeCore::reset()
     // /tracker/reset service parity: the state flips to LOST. The manual
     // select lock / pending command belong to the old session and are dropped.
     tracker_->tracker_state = Tracker::LOST;
+    temp_lost_elapsed_ = 0.0;
     locked_id_.clear();
     lock_lost_since_.reset();
     pending_cmd_ = SelectCommand::None;
@@ -420,6 +422,7 @@ TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg,
     // Manual target select (0x5A bit3-5): re-init on the chosen armor; this
     // frame then ends like an init frame (not tracking yet).
     if (p_.target_select_enable && apply_pending_select(armors, time, view_azimuth)) {
+      temp_lost_elapsed_ = 0.0;
       last_time_ = time;
       is_first_frame_ = false;
       return snapshot;
@@ -427,6 +430,7 @@ TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg,
 
     // Update tracker
     if (tracker_->tracker_state == Tracker::LOST) {
+      temp_lost_elapsed_ = 0.0;
       if (!locked_id_.empty()) {
         // Manually selected target lost: re-acquire the same id only, until
         // the lock times out.
@@ -456,29 +460,40 @@ TargetSnapshot TrackerNodeCore::process(const Armors & armors_msg,
         LOG(WARNING) << "[TrackerManager] Large dt detected: " << dt_
                      << "s (max: " << p_.max_dt << "s), resetting tracker";
         tracker_->tracker_state = Tracker::LOST;
+        temp_lost_elapsed_ = 0.0;
         last_time_ = time;
         is_first_frame_ = false;
         return snapshot;
       }
 
-      // Per-target-type lost threshold: outpost has larger blind zones (120° intervals)
+      // Per-target-type lost threshold: outpost has larger blind zones (120° intervals).
+      // Gate TEMP_LOST -> LOST by accumulated elapsed time instead of lost_count_ * dt_
+      // so instantaneous frame-time jitter cannot prematurely drop the track.
       double effective_lost_time = p_.lost_time_thres;
       if (tracker_->tracked_armors_num == ArmorsNum::OUTPOST_3) {
         effective_lost_time = p_.lost_time_thres_outpost;
       } else if (tracker_->tracked_armors_num == ArmorsNum::BALANCE_2) {
         effective_lost_time = p_.lost_time_thres_balance;
       }
-      tracker_->lost_thres = static_cast<int>(effective_lost_time / dt_);
+      const bool was_temp_lost = (tracker_->tracker_state == Tracker::TEMP_LOST);
+      const bool would_exceed_lost =
+          was_temp_lost && (temp_lost_elapsed_ + dt_ > effective_lost_time + 1e-9);
+      tracker_->lost_thres = would_exceed_lost ? 0 : std::numeric_limits<int>::max();
       tracker_->update(armors);
+
+      if (tracker_->tracker_state == Tracker::TEMP_LOST) {
+        temp_lost_elapsed_ += dt_;
+      } else {
+        temp_lost_elapsed_ = 0.0;
+      }
 
       if (tracker_->tracker_state == Tracker::DETECTING) {
         snapshot.tracking = false;
       } else if (tracker_->tracker_state == Tracker::TRACKING ||
                  tracker_->tracker_state == Tracker::TEMP_LOST) {
-        // TEMP_LOST: 继续输出预测状态，直到预测时长超限
+        // TEMP_LOST: 继续输出预测状态，直到累计预测时长超限（单调递增，不随单帧 dt 抖动）
         if (tracker_->tracker_state == Tracker::TEMP_LOST) {
-          double prediction_duration = tracker_->lost_count_ * dt_;
-          if (prediction_duration > p_.max_prediction_duration) {
+          if (temp_lost_elapsed_ > p_.max_prediction_duration + 1e-9) {
             snapshot.tracking = false;
           } else {
             // 自适应预测：速度衰减

@@ -102,6 +102,8 @@ void RmReceiveDecoder::process(const app::Context &context)
                                  << config_.device << "')";
                     last_open_warn_ = now;
                 }
+                referee_viz_.resetSession();
+                referee_viz_.tick(now, false);
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 return;
             }
@@ -140,6 +142,7 @@ void RmReceiveDecoder::process(const app::Context &context)
 
         // 限频（1Hz）解码摘要：计数 + 最近字段值（可观测性 / 冒烟证据）。
         const auto now = std::chrono::steady_clock::now();
+        referee_viz_.tick(now, port_->is_open());
         if (has_last_ecs_ && now - last_summary_log_ >= std::chrono::milliseconds(1000))
         {
             LOG(INFO) << "[ReceiveDecoder] rx stats: 0x5A=" << counters_.vision
@@ -205,6 +208,7 @@ void RmReceiveDecoder::handle_packet(const frame_protocol::Packet &packet,
 
                 ecs_pub_->publish(std::make_shared<const ECSData>(ecs));
                 control_pub_->publish(std::make_shared<const ControlSignal>(signal));
+                referee_viz_.onEnemyColor(ecs.enemy_color);
             }
             else if constexpr (std::is_same_v<T, frame_protocol::ReceivePacketGimbalState>)
             {
@@ -220,6 +224,7 @@ void RmReceiveDecoder::handle_packet(const frame_protocol::Packet &packet,
                 // 0x5B → RefereeData（血量字段组，其余字段组保持既有值）
                 referee_accum_ = receive_decoder::apply_robot_hp(referee_accum_, p);
                 counters_.robot_hp += 1;
+                referee_viz_.onReferee(referee_accum_, std::chrono::steady_clock::now());
                 if (referee_passthrough)
                     referee_pub_->publish(std::make_shared<const RefereeData>(referee_accum_));
             }
@@ -228,6 +233,7 @@ void RmReceiveDecoder::handle_packet(const frame_protocol::Packet &packet,
                 // 0x5C → RefereeData（比赛状态字段组）
                 referee_accum_ = receive_decoder::apply_game_status(referee_accum_, p);
                 counters_.game += 1;
+                referee_viz_.onReferee(referee_accum_, std::chrono::steady_clock::now());
                 if (referee_passthrough)
                     referee_pub_->publish(std::make_shared<const RefereeData>(referee_accum_));
             }
@@ -238,6 +244,7 @@ void RmReceiveDecoder::handle_packet(const frame_protocol::Packet &packet,
                 // 敌色合并源：team_color 累积即更新，先于发布门控（不受 referee 开关门控）。
                 referee_team_color_ = referee_accum_.team_color;
                 counters_.robot += 1;
+                referee_viz_.onReferee(referee_accum_, std::chrono::steady_clock::now());
                 if (referee_passthrough)
                     referee_pub_->publish(std::make_shared<const RefereeData>(referee_accum_));
             }

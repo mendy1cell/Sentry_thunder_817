@@ -1,0 +1,220 @@
+{
+  "configById": {
+    "Image!front": {
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [0, 0, 0],
+        "targetOffset": [0, 0, 0],
+        "targetOrientation": [0, 0, 0, 1],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "imageMode": {
+        "imageTopic": "/image_front",
+        "rotation": 0,
+        "annotations": {}
+      }
+    },
+    "Image!rear": {
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [0, 0, 0],
+        "targetOffset": [0, 0, 0],
+        "targetOrientation": [0, 0, 0, 1],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "imageMode": {
+        "imageTopic": "/image_rear",
+        "rotation": 0,
+        "annotations": {}
+      }
+    },
+    "3D!scene": {
+      "cameraState": {
+        "distance": 4.5,
+        "perspective": true,
+        "phi": 60,
+        "target": [0, 0, 0],
+        "targetOffset": [0, 0, 0],
+        "targetOrientation": [0, 0, 0, 1],
+        "thetaOffset": 45,
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "odom",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/scene_track": { "visible": true },
+        "/scene_rear": { "visible": true },
+        "/scene_pnp_raw": { "visible": true }
+      },
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "imageMode": {}
+    },
+    "Plot!rear": {
+      "title": "Rear Camera & Handoff",
+      "paths": [
+        {
+          "value": "/rear_obs.det_count",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "rear_det_count"
+        },
+        {
+          "value": "/rear_state.rear_state",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "rear_state (0=IDLE,1=ACQ,2=HANDOFF)"
+        },
+        {
+          "value": "/rear_state.selection_source",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "source (0=none,1=front,2=rear)"
+        },
+        {
+          "value": "/rear_state.yaw_err_deg",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "handoff_yaw_err_deg"
+        },
+        {
+          "value": "/det_metrics_rear.latency_ms",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "rear_infer_ms"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 240
+    },
+    "RawMessages!rear_state": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/rear_state",
+      "defaultExpanded": true
+    },
+    "RawMessages!rear_obs": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/rear_obs",
+      "defaultExpanded": true
+    },
+    "RawMessages!referee_status": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/referee_status",
+      "defaultExpanded": true
+    },
+    "RawMessages!referee_hp": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/referee_hp",
+      "defaultExpanded": false
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 38,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 50,
+      "first": "Image!front",
+      "second": "Image!rear"
+    },
+    "second": {
+      "direction": "row",
+      "splitPercentage": 55,
+      "first": {
+        "direction": "column",
+        "splitPercentage": 55,
+        "first": "3D!scene",
+        "second": "Plot!rear"
+      },
+      "second": {
+        "direction": "column",
+        "splitPercentage": 50,
+        "first": {
+          "direction": "column",
+          "splitPercentage": 55,
+          "first": "RawMessages!rear_state",
+          "second": "RawMessages!rear_obs"
+        },
+        "second": {
+          "direction": "column",
+          "splitPercentage": 55,
+          "first": "RawMessages!referee_status",
+          "second": "RawMessages!referee_hp"
+        }
+      }
+    }
+  }
+}

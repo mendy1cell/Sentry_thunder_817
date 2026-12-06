@@ -21,6 +21,7 @@
 
 #include "class_loader.hpp"
 #include "common/json.hpp"
+#include "common/math.hpp"
 #include "common/paths.hpp"
 #include "common/time.hpp"
 #include "fire_control/power_rune_cmd.hpp"
@@ -33,6 +34,15 @@ namespace app_plugin
 {
 namespace
 {
+
+constexpr double kRadToDeg = 180.0 / M_PI;
+
+template <typename Ptr, typename Factory>
+void ensureFoxglovePublisher(Ptr & pub, const char * module, const char * key, Factory && create)
+{
+    if (!pub && foxglove_viz::viz::topic_enabled(module, key))
+        pub = create();
+}
 
 // 装甲数字名表：来源为权威头 type/ArmorClass.hpp 的 kArmorClassNames
 // （NNArmorInfo::num = 表索引）。历史上此处曾本地镜像一份名表以避免
@@ -49,6 +59,27 @@ const char *selectionName(FireResult::SelectionSource source)
         default:
             return "none";
     }
+}
+
+int64_t armorNumberToInt(const std::string & number)
+{
+    if (number == "guard")
+        return 0;
+    if (number == "1")
+        return 1;
+    if (number == "2")
+        return 2;
+    if (number == "3")
+        return 3;
+    if (number == "4")
+        return 4;
+    if (number == "5")
+        return 5;
+    if (number == "outpost")
+        return 6;
+    if (number == "base")
+        return 7;
+    return -1;
 }
 
 } // namespace
@@ -308,12 +339,20 @@ void PlannerControl::process(const app::Context &context)
 
         // 后端装甲帧：try_pop 非阻塞排空（无后端插件时永空，合法空转）
         while (const auto rear_frame = rear_sub_->try_pop())
-            selector_.updateRearArmors(makeRearObservations(*rear_frame), now, mode);
+        {
+            const auto rear_obs = makeRearObservations(*rear_frame);
+            selector_.updateRearArmors(rear_obs, now, mode);
+            publishRearObs(rear_obs);
+        }
 
         // 前端 target 事件 → 重选 → 发布（对齐 updateFrontTarget→publishSelectedTarget）
         FireResult fire = selector_.updateFrontTarget(track, now, mode);
         fire_pub_->push(std::move(fire));
         ++fire_count_;
+
+        // Foxglove 后端遥测：状态曲线 + 3D 指向（config/visualize.json modules.rear.* 门控）
+        publishRearState();
+        publishRearScene();
 
         // G20 遥测：盲跟状态转移即时 INFO（替代原 /tracker/rear_debug 话题）
         for (const auto &event : selector_.drainEvents())
@@ -342,6 +381,185 @@ void PlannerControl::process(const app::Context &context)
     catch (...)
     {
         LOG(WARNING) << "[PlannerControl] unknown exception in process() (suppressed)";
+    }
+}
+
+void PlannerControl::publishRearObs(
+    const std::vector<fire_control::RearArmorObservation> & observations)
+{
+    ensureFoxglovePublisher(rear_obs_pub_, "rear", "obs", [] {
+        return foxglove_viz::global_foxglove_server()
+            .create_publisher<int64_t,
+                              std::vector<int64_t>,
+                              std::vector<bool>,
+                              std::vector<double>,
+                              std::vector<double>,
+                              std::vector<double>,
+                              std::vector<double>>(
+                "/rear_obs",
+                {"det_count", "armor_id", "is_large", "cam_x", "cam_y", "rel_yaw_deg", "dist_px"});
+    });
+    if (!rear_obs_pub_)
+        return;
+
+    std::vector<int64_t> armor_ids;
+    std::vector<bool> is_large;
+    std::vector<double> cam_x;
+    std::vector<double> cam_y;
+    std::vector<double> rel_yaw_deg;
+    std::vector<double> dist_px;
+
+    const std::size_t n = observations.size();
+    armor_ids.reserve(n);
+    is_large.reserve(n);
+    cam_x.reserve(n);
+    cam_y.reserve(n);
+    rel_yaw_deg.reserve(n);
+    dist_px.reserve(n);
+
+    for (const auto & obs : observations)
+    {
+        armor_ids.push_back(armorNumberToInt(obs.number));
+        is_large.push_back(obs.type == "large");
+        cam_x.push_back(obs.cam_x);
+        cam_y.push_back(obs.cam_y);
+        rel_yaw_deg.push_back(std::atan2(-obs.cam_x, obs.cam_z) * kRadToDeg);
+        dist_px.push_back(obs.distance_to_image_center);
+    }
+
+    rear_obs_pub_->publish(
+        static_cast<int64_t>(n), armor_ids, is_large, cam_x, cam_y, rel_yaw_deg, dist_px);
+}
+
+void PlannerControl::publishRearState()
+{
+    ensureFoxglovePublisher(rear_state_pub_, "rear", "state", [] {
+        return foxglove_viz::global_foxglove_server()
+            .create_publisher<int64_t, int64_t, int64_t,
+                              bool, bool, bool, bool,
+                              double, double, double, double,
+                              double, double>(
+                "/rear_state",
+                {"rear_state", "confirm_count", "selection_source",
+                 "rear_tracking", "allow_fire", "has_gimbal_state", "small_yaw_ready",
+                 "big_yaw_deg", "candidate_rel_yaw_deg", "handoff_yaw_deg", "yaw_err_deg",
+                 "target_x", "target_y"});
+    });
+    if (!rear_state_pub_)
+        return;
+
+    const auto state = selector_.rearHandoffState();
+    const auto & gimbal = selector_.gimbalState();
+    const auto & rear_target = selector_.latestRearTarget();
+
+    const double yaw_err_deg =
+        (state == fire_control::RearHandoffState::HANDOFF && selector_.hasGimbalState())
+            ? std::abs(common::wrapAngle(gimbal.big_yaw_abs - selector_.rearHandoffYaw())) * kRadToDeg
+            : 0.0;
+
+    rear_state_pub_->publish(
+        static_cast<int64_t>(state),
+        static_cast<int64_t>(selector_.rearCandidateConfirmCount()),
+        static_cast<int64_t>(selector_.lastSelectionSource()),
+        rear_target.tracking,
+        selector_.rearAllowFireLatch(),
+        selector_.hasGimbalState(),
+        gimbal.small_yaw_ready,
+        gimbal.big_yaw_abs * kRadToDeg,
+        selector_.rearCandidateRelYaw() * kRadToDeg,
+        selector_.rearHandoffYaw() * kRadToDeg,
+        yaw_err_deg,
+        rear_target.x,
+        rear_target.y);
+}
+
+void PlannerControl::publishRearScene()
+{
+    ensureFoxglovePublisher(rear_scene_pub_, "rear", "scene", [] {
+        return foxglove_viz::global_foxglove_server()
+            .create_entity_publisher("/scene_rear", "odom", "rear_target");
+    });
+    if (!rear_scene_pub_)
+        return;
+
+    const auto state = selector_.rearHandoffState();
+    const bool active =
+        selector_.hasGimbalState() && state != fire_control::RearHandoffState::IDLE;
+
+    if (active)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_rear_scene_pub_ < std::chrono::milliseconds(33))
+            return;
+        last_rear_scene_pub_ = now;
+
+        const auto & gimbal = selector_.gimbalState();
+        const auto & rear_target = selector_.latestRearTarget();
+        const bool is_handoff = (state == fire_control::RearHandoffState::HANDOFF);
+
+        const double aim_yaw = is_handoff
+            ? selector_.rearHandoffYaw()
+            : common::wrapAngle(gimbal.big_yaw_abs + selector_params_.rear_camera_yaw_offset +
+                                selector_.rearCandidateRelYaw());
+
+        foxglove::schemas::SceneEntity entity;
+
+        foxglove::schemas::ArrowPrimitive arrow;
+        foxglove::schemas::Pose arrow_pose;
+        arrow_pose.position = {.x = 0.0, .y = 0.0, .z = 0.25};
+        arrow_pose.orientation = {
+            .x = 0.0, .y = 0.0, .z = std::sin(aim_yaw * 0.5), .w = std::cos(aim_yaw * 0.5)};
+        arrow.pose = arrow_pose;
+        arrow.shaft_length = 1.5;
+        arrow.shaft_diameter = 0.04;
+        arrow.head_length = 0.18;
+        arrow.head_diameter = 0.10;
+        arrow.color = is_handoff
+            ? foxglove::schemas::Color{.r = 1.0, .g = 0.45, .b = 0.0, .a = 1.0}
+            : foxglove::schemas::Color{.r = 1.0, .g = 0.9, .b = 0.1, .a = 0.9};
+        entity.arrows.push_back(arrow);
+
+        const double marker_x = is_handoff && rear_target.tracking
+            ? rear_target.x : 1.7 * std::cos(aim_yaw);
+        const double marker_y = is_handoff && rear_target.tracking
+            ? rear_target.y : 1.7 * std::sin(aim_yaw);
+
+        if (is_handoff && rear_target.tracking)
+        {
+            foxglove::schemas::SpherePrimitive sphere;
+            foxglove::schemas::Pose sphere_pose;
+            sphere_pose.position = {.x = marker_x, .y = marker_y, .z = 0.25};
+            sphere.pose = sphere_pose;
+            sphere.size = {.x = 0.18, .y = 0.18, .z = 0.18};
+            sphere.color = {.r = 1.0, .g = 0.35, .b = 0.0, .a = 0.95};
+            entity.spheres.push_back(sphere);
+        }
+
+        foxglove::schemas::TextPrimitive label;
+        foxglove::schemas::Pose label_pose;
+        label_pose.position = {.x = marker_x, .y = marker_y, .z = 0.55};
+        label.pose = label_pose;
+        label.billboard = true;
+        label.font_size = 0.16;
+        label.color = {.r = 1.0, .g = 0.85, .b = 0.3, .a = 1.0};
+        if (is_handoff)
+        {
+            label.text = "REAR HANDOFF id=" + selector_.rearLockedId();
+        }
+        else
+        {
+            label.text = "REAR ACQ (" + std::to_string(selector_.rearCandidateConfirmCount()) +
+                         "/" + std::to_string(selector_params_.rear_lock_confirm_frames) + ")";
+        }
+        entity.texts.push_back(label);
+
+        rear_scene_pub_->publish_entity(std::move(entity));
+        rear_scene_visible_ = true;
+    }
+    else if (rear_scene_visible_)
+    {
+        rear_scene_pub_->delete_entity();
+        rear_scene_visible_ = false;
     }
 }
 

@@ -28,4 +28,5 @@ target_link_libraries(${RECEIVE_DECODER_PLUGIN_TARGET} PUBLIC
     protocol_lib
     switch_config_lib
     shm_link_lib
+    foxglove_viz
 )

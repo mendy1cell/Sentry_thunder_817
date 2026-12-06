@@ -12,6 +12,7 @@
 
 #include <foxglove/foxglove.hpp>
 
+#include "foxglove_viz/foxglove_server.hpp"
 #include "foxglove_viz/viz_config.hpp"
 
 namespace foxglove_viz
@@ -19,6 +20,10 @@ namespace foxglove_viz
 
 ImagePublisher::Ptr ImagePublisher::create(std::string_view topic)
 {
+    // 确保全局 WebSocket server 已启动（否则在关闭其他 DataPublisher 时，
+    // 仅创建 ImagePublisher 不会触发 server 绑定端口）。
+    (void)global_foxglove_server();
+
     auto channel_result = foxglove::schemas::CompressedImageChannel::create(topic);
     if (!channel_result.has_value())
     {

@@ -353,7 +353,7 @@ TEST(TrackerConfig, LoadsProductionJsonWithNodeParamsValues)
     // node_params.yaml /armor_tracker production values.
     EXPECT_EQ(config.node.filter_type, "ukf");
     EXPECT_NEAR(config.node.ukf_alpha, 0.001, 1e-12);
-    EXPECT_NEAR(config.node.s2qxyz, 0.12, 1e-12);
+    EXPECT_NEAR(config.node.s2qxyz, 0.25, 1e-12);
     EXPECT_NEAR(config.node.s2qyaw, 4.0, 1e-12);
     EXPECT_NEAR(config.node.s2qr, 0.9, 1e-12);
     EXPECT_NEAR(config.node.r_xyz_factor, 0.002, 1e-12);
@@ -681,6 +681,46 @@ TEST(TargetSelect, PendingCommandTimesOutWithoutCandidate)
     EXPECT_EQ(core.tracker().tracked_id, "2");
     EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::TRACKING);
 }
+
+TEST(TrackerNodeCore, TempLostTrackingDoesNotFlickerOnJitteryDt)
+{
+    TrackerNodeParams p = makeParams();
+    p.lost_time_thres = 1.0;
+    p.max_prediction_duration = 0.3;
+    TrackerNodeCore core(p);
+
+    double t = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        t += 0.007;
+        (void)core.process(makeArmors(atSeconds(t), {makeArmor()}));
+    }
+    ASSERT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::TRACKING);
+
+    // Feed alternating 4 ms / 12 ms empty frames across the 0.3 s prediction
+    // cutoff and the 1.0 s lost cutoff: tracking must transition true -> false
+    // once and never flicker back to true, and TEMP_LOST must not drop early.
+    bool saw_false = false;
+    double elapsed = 0.0;
+    for (int i = 0; i < 140; ++i) {
+        const double step = (i % 2 == 0) ? 0.004 : 0.012;
+        t += step;
+        elapsed += step;
+        const TargetSnapshot snap = core.process(makeArmors(atSeconds(t), {}));
+        if (elapsed <= p.max_prediction_duration - 1e-6) {
+            EXPECT_TRUE(snap.tracking) << "elapsed=" << elapsed;
+            EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+        } else if (elapsed <= p.lost_time_thres - 1e-6) {
+            EXPECT_FALSE(snap.tracking) << "elapsed=" << elapsed;
+            EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+            saw_false = true;
+        }
+        if (saw_false)
+            EXPECT_FALSE(snap.tracking) << "flicker at elapsed=" << elapsed;
+    }
+    EXPECT_TRUE(saw_false);
+    EXPECT_EQ(core.tracker().tracker_state, rm_auto_aim::Tracker::LOST);
+}
+
 
 TEST(TargetSelect, DisabledSwitchIgnoresBits)
 {

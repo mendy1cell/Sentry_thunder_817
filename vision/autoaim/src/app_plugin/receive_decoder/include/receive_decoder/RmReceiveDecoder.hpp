@@ -22,6 +22,7 @@
 #include "protocol/parser.hpp"
 #include "serial_port.hpp"
 #include "receive_decoder/config.hpp"
+#include "receive_decoder/referee_foxglove_viz.hpp"
 #include "type/ControlSignal.hpp"
 #include "type/ECSData.hpp"
 #include "type/GimbalState.hpp"
@@ -76,6 +77,8 @@ private:
 
     // 非阻塞 read 的单次块缓冲（读尽即返回，禁死循环）
     std::array<std::uint8_t, 512> read_buf_{};
+
+    receive_decoder::RefereeFoxgloveViz referee_viz_;
 };
 
 } // namespace app_plugin

@@ -178,6 +178,10 @@ private:
     timetool::Timestamp last_time_{};
     double dt_ = 0.0;
     bool is_first_frame_ = true;
+    // Accumulated elapsed time spent continuously in TEMP_LOST (seconds).
+    // Replaces lost_count_ * instantaneous dt_ so frame-time jitter cannot
+    // cause tracking=true/false flicker or premature TEMP_LOST -> LOST drops.
+    double temp_lost_elapsed_ = 0.0;
 };
 
 }  // namespace tracker_manager
