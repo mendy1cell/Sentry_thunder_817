@@ -131,6 +131,7 @@ int main(int argc, char** argv) {
     factory.registerNodeType<PublishNavOutputNode>("PublishNavOutput");
     factory.registerNodeType<RuneStateMachineNode>("RuneStateMachine");
     factory.registerNodeType<SpinWhileNode>("SpinWhile");
+    factory.registerNodeType<SpinSineRampWhileNode>("SpinSineRampWhile");
 
     RCLCPP_INFO(rclcpp::get_logger("refree_sub"), "行为树节点登记成功");
     auto tree = factory.createTreeFromFile(xml_path, blackboard);

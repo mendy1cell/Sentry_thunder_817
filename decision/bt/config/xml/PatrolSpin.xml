@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  练习任务（非比赛），一次性，不循环：
+
+    开始   先等 15 秒，让重定位稳定
+    点 1   不转，直接去  ->  到达后原地小陀螺 10 s
+    点 2   不转，直接去  ->  到达后原地小陀螺 10 s
+    点 3   不转，直接去  ->  到达后原地加速正弦小陀螺 20 s
+    结束   停在原地不动，决策节点保持运行（要重来就重启决策节点）
+
+  不检查裁判系统的比赛阶段：决策节点一启动就开始走。
+
+  用法（导航那条命令不要带 decision:=true，决策层单独起；等导航和定位都就绪再起这个）：
+    ros2 launch bt decision_launch.py \
+      xml_config_path:=$HOME/Sentry_thunder_817/decision/bt/config/xml/PatrolSpin.xml
+
+  三个 Nav 的坐标是你取的三个点，换点时改这三行。
+  取点用 scripts/pick_waypoints.py。
+
+  可以调：
+    开头等待      Sleep 的 msec，现在 15000。依据：上一次在新地图上，定位节点启动后约 4 秒接受初始
+                  对齐、约 7 秒回到稳定状态。注意这个等待是从决策节点启动开始算的，所以
+                  要在导航起来、/localization/pose_trusted 为 true 之后再启动决策节点。
+    小陀螺转速    spin_speed (rad/s)。机器人 profile 的 max_angular_speed 是 8.0，超过会被截到 8.0。
+    加速正弦      start_speed 起始转速，end_speed 最终转速，ramp_time 升到最终转速用的秒数，
+                  sine_ratio 正弦幅度占基准的比例，sine_freq 正弦频率 (Hz)。
+                  峰值 = end_speed * (1 + sine_ratio)，要不超过 8.0，否则峰被截平：
+                  现在 6.4 * 1.25 = 8.0，刚好。
+    速度          "快速去目标点"的速度由 Nav2 的限速决定（nav2_params.yaml 的 FollowPath.max_velocity，
+                  现在 1.5 m/s），行为树改不了。这里的"快"是指去的路上不转。
+
+  hold_position="true"：原地小陀螺必须开。fake_vel_transform 在没有导航速度指令时会把小陀螺清零，
+  只有持续收到 /control/guard_idle=true 才允许原地旋转，hold_position 就是让这个节点发这个心跳。
+  边走边转的地方不能开（开了会把导航速度清零），所以这里三段原地小陀螺开了，去点的路上都没有小陀螺。
+
+  某个点走不到时（目标被拒绝、被中止）：跳过这个点和它的小陀螺，继续下一个点，不会卡住。
+  Nav 节点把到达朝向固定为 0，只管位置。
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+
+    <BehaviorTree ID="MainTree">
+        <Sequence>
+            <LogMessage message="任务开始，先等 15 秒让重定位稳定"/>
+            <Sleep msec="15000"/>
+
+            <!-- 点 1：不转，直接去；到达后原地小陀螺 10 s -->
+            <ForceSuccess>
+                <Sequence>
+                    <Nav x="4.36" y="0.602"/>
+                    <LogMessage message="到达点 1，原地小陀螺 10 秒"/>
+                    <SpinWhile spin_speed="8.0" hold_position="true">
+                        <Guardian guard_duration="10.0"/>
+                    </SpinWhile>
+                </Sequence>
+            </ForceSuccess>
+
+            <!-- 点 2：不转，直接去；到达后原地小陀螺 10 s -->
+            <ForceSuccess>
+                <Sequence>
+                    <Nav x="9.92" y="-5.0"/>
+                    <LogMessage message="到达点 2，原地小陀螺 10 秒"/>
+                    <SpinWhile spin_speed="8.0" hold_position="true">
+                        <Guardian guard_duration="10.0"/>
+                    </SpinWhile>
+                </Sequence>
+            </ForceSuccess>
+
+            <!-- 点 3：不转，直接去；到达后原地加速正弦小陀螺 20 s -->
+            <ForceSuccess>
+                <Sequence>
+                    <Nav x="-1.19" y="1.65"/>
+                    <LogMessage message="到达点 3，原地加速正弦小陀螺 20 秒"/>
+                    <SpinSineRampWhile start_speed="2.0" end_speed="6.4" ramp_time="20.0"
+                                       sine_ratio="0.25" sine_freq="1.0" hold_position="true">
+                        <Guardian guard_duration="20.0"/>
+                    </SpinSineRampWhile>
+                </Sequence>
+            </ForceSuccess>
+
+            <LogMessage message="任务结束，停在原地"/>
+            <!-- 一直保持运行：决策节点的主循环在树结束后会从头再来一遍，这里 24 小时内不让它结束 -->
+            <Guardian guard_duration="86400.0"/>
+        </Sequence>
+    </BehaviorTree>
+
+</root>

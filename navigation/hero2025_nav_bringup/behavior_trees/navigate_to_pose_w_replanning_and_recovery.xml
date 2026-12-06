@@ -37,8 +37,10 @@
                        count, and only after 3 consecutive blocked ticks (5 Hz).
                        consecutive_failures="1" restores the old behaviour (replan on
                        the first invalid tick); also set check_ahead_distance="1000"
-                       to restore the stock whole-path check. -->
-                  <IsPathValidDebounced path="{global_path}" consecutive_failures="3"
+                       to restore the stock whole-path check.
+                       consecutive_failures 3 -> 2 (2026-11-29), together with dog_map LOG_OCC_FREE -20 -> -8
+                       which stopped obstacles flickering out of the costmap. -->
+                  <IsPathValidDebounced path="{global_path}" consecutive_failures="2"
                                         check_ahead_distance="3.0"/>
                 </ReactiveSequence>
                 <ComputePathToPose goal="{snapped_goal}" path="{global_path}" planner_id="GridBased"/>
@@ -49,10 +51,13 @@
                    next check_horizon s touch a local-costmap cell >= lethal_cost.
                    RateController (5 Hz) only sets how often this is checked.
                    enabled="false" => always FAILURE => re-solve every tick (old
-                   behaviour; also restore PathExpiringTimer above). -->
+                   behaviour; also restore PathExpiringTimer above).
+                   lethal_cost 253 -> 150 (2026-11-29): 253 only fired when the centre got within
+                   robot_radius 0.37 m, so trajectories brushed people at 0.41-0.5 m and were kept.
+                   150 = local inflation cost at about 0.47 m from an obstacle point. -->
               <Fallback name="KeepOrResmooth">
                 <IsTrajectoryStillGood global_path="{global_path}" check_horizon="4.0"
-                                       max_age="1.0" min_remaining="3.0" lethal_cost="253"
+                                       max_age="1.0" min_remaining="3.0" lethal_cost="150"
                                        enabled="true"/>
                 <Sequence>
                   <TruncatePathLocal input_path="{global_path}" output_path="{remaining_path}"

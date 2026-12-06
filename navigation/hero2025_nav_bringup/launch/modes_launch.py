@@ -101,6 +101,10 @@ def validate_mode(context, *args, **kwargs):
         )
     prior_map = LaunchConfiguration('prior_map').perform(context)
     map_bundle = LaunchConfiguration('map_bundle').perform(context)
+    save_pcd = LaunchConfiguration('save_pcd').perform(context)
+    if save_pcd not in ('true', 'false'):
+        raise RuntimeError(
+            f"save_pcd must be 'true' or 'false', got '{save_pcd}'")
     self_map = LaunchConfiguration('self_map').perform(context)
     if self_map not in ('true', 'false'):
         raise RuntimeError(
@@ -184,7 +188,8 @@ def generate_launch_description():
         ),
         launch_arguments={'lio_backend': lio_backend_value,
                           'use_sim_time': use_sim_time,
-                          'world_frame': 'odom'}.items(),
+                          'world_frame': 'odom',
+                          'save_pcd': LaunchConfiguration('save_pcd')}.items(),
         condition=IfCondition(lio_modes),
     )
 
@@ -280,8 +285,8 @@ def generate_launch_description():
             'profile_path': profile_path,
             'map_frame': 'map',
             'base_frame': 'base_link',
-            'max_linear': 0.5,
-            'max_angular': 1.0,
+            'max_linear': 1.5,  # = profile chassis.max_linear_speed (was 0.5)
+            'max_angular': 8.0,  # = profile chassis.max_angular_speed (was 1.0); spin goes through this cap
             'command_timeout': 0.05,
             'reference_timeout': 0.08,
             'static_spin': 0.0,
@@ -376,7 +381,10 @@ def generate_launch_description():
                 'decision_launch.py',
             ])
         ),
-        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'xml_config_path': LaunchConfiguration('decision_xml'),
+        }.items(),
         condition=IfCondition(LaunchConfiguration('decision')),
     )
 
@@ -518,6 +526,12 @@ def generate_launch_description():
                         'relocalization (small_gicp); same map frame as '
                         'prior_map; empty disables it'),
         DeclareLaunchArgument(
+            'save_pcd', default_value='false',
+            description='small_point_lio only: keep the whole map in memory '
+                        'so /localization/save_map (onsite_map) works. Pass '
+                        'true only for the mapping run; default false keeps '
+                        'navigation unchanged'),
+        DeclareLaunchArgument(
             'self_map', default_value='false',
             description='small_gicp without any prior map: the map frame is '
                         'the LIO odom frame at the start and the node builds '
@@ -548,6 +562,12 @@ def generate_launch_description():
                         'decision_node + tovision_adapter; bench_loopback|'
                         'hardware_smoke only); default false keeps decision '
                         'startup fail-closed'),
+        DeclareLaunchArgument(
+            'decision_xml',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('bt'), 'config', 'xml', 'PatrolSpin.xml']),
+            description='behavior tree for decision:=true; default PatrolSpin.xml '
+                        '(practice, no referee). Match: .../RMUL_26_11_13.xml'),
         DeclareLaunchArgument(
             'nav2', default_value='false',
             description='compose the full nav2 stack (navigation_launch.py + '

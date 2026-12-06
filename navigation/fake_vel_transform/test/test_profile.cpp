@@ -151,7 +151,7 @@ TEST(ProfileConfig, RejectsStrictTypesFramesTimeoutsAndLimits) {
        "chassis.max_linear_speed.value", ProfileErrorCode::invalid_field},
       {"max_linear_speed: {value: 1.5}", "max_linear_speed: {value: .nan}",
        "chassis.max_linear_speed.value", ProfileErrorCode::invalid_field},
-      {"max_angular_speed: {value: 2.0}", "max_angular_speed: {value: 2.9}",
+      {"max_angular_speed: {value: 2.0}", "max_angular_speed: {value: 8.1}",
        "chassis.max_angular_speed.value", ProfileErrorCode::unsafe_limits},
       {"max_angular_speed: {value: 2.0}", "max_angular_speed: {value: 1e2}",
        "chassis.max_angular_speed.value", ProfileErrorCode::invalid_field},

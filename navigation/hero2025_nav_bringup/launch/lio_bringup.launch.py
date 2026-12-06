@@ -42,6 +42,7 @@ def generate_launch_description():
     backend = LaunchConfiguration('lio_backend')
     use_sim_time = LaunchConfiguration('use_sim_time')
     world_frame = LaunchConfiguration('world_frame')
+    save_pcd = LaunchConfiguration('save_pcd')
 
     super_lio_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -69,7 +70,8 @@ def generate_launch_description():
         ),
         launch_arguments={'backend': 'enabled',
                           'use_sim_time': use_sim_time,
-                          'world_frame': world_frame}.items(),
+                          'world_frame': world_frame,
+                          'save_pcd': save_pcd}.items(),
         condition=IfCondition(
             PythonExpression(["'", backend, "' == 'small_point_lio'"])
         ),
@@ -88,6 +90,11 @@ def generate_launch_description():
             'lio_backend', default_value='disabled',
             description='super_lio | small_point_lio | disabled'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument(
+            'save_pcd', default_value='false',
+            description='small_point_lio only: keep the whole map in memory so '
+                        '/localization/save_map works (on-site mapping). Off by '
+                        'default: it costs memory and CPU during navigation'),
         DeclareLaunchArgument('world_frame', default_value='odom',
                               description='world frame for the backend: odom '
                                           '(default, task 6 canonical chain) '

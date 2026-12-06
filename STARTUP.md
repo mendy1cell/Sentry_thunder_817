@@ -18,10 +18,6 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   chassis_linear_gain:=1.0 chassis_axis_rotation_deg:=0.0
 
 
-cd ~/Sentry_thunder_817/vision/autoaim
-./scripts/run_once.sh
-
-
 cd ~/Sentry_thunder_817
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 export ACADOS_SOURCE_DIR=$HOME/acados
@@ -34,9 +30,30 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   nav2:=true decision:=true vision_targets:=true use_map_server:=false use_static_layer:=false \
   chassis_linear_gain:=1.0 chassis_axis_rotation_deg:=0.0
 
+
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+
+ros2 launch bt decision_launch.py \
+  xml_config_path:=$HOME/Sentry_thunder_817/decision/bt/config/xml/PatrolSpin.xml
+
+
+
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+
+ros2 launch hero2025_nav_bringup rviz_launch.py
+
+
+
 追击还需要单独启动下方 1.2 节的 AutoAim；此命令只启动目标适配与决策。
 
+行为树启动
+ros2 launch bt decision_launch.py \
+  xml_config_path:=$HOME/Sentry_thunder_817/decision/bt/config/xml/PatrolSpin.xml
 
+录包
+~/Sentry_thunder_817/scripts/record_nav_bag.sh avoid
 
 
 cd ~/Sentry_thunder_817
@@ -49,6 +66,28 @@ ros2 launch hero2025_nav_bringup modes_launch.py \
   relocalization:=small_gicp self_map:=true \
   lidar_driver:=true \
   nav2:=true use_map_server:=false use_static_layer:=false
+
+自瞄
+cd ~/Sentry_thunder_817
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+
+ros2 launch sentry_hardware_bridge bridge_only.launch.py \
+  profile_path:=$HOME/Sentry_thunder_817/navigation/hero2025_nav_bringup/config/robot_profiles/sentry27_onsite.yaml \
+  shm_publish_selected_target_topic:=/tracker/target
+
+  硬件桥
+
+
+cd ~/Sentry_thunder_817/vision/autoaim
+
+# 打开录包开关（如果还没开）
+sed -i 's/"estimator_record": { "enable": 0 }/"estimator_record": { "enable": 1 }/' config/switches.json
+
+# 启动自瞄
+./scripts/run_once.sh
+
+
+
 
 
 

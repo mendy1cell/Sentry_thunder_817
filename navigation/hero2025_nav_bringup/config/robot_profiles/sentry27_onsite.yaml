@@ -1,4 +1,4 @@
-# Onsite profile for driving the real robot. First-run speed caps: 0.5 m/s, 1.0 rad/s
+# Onsite profile for driving the real robot. Speed caps: 1.5 m/s, 8.0 rad/s (raised from 0.5 m/s, 1.0 rad/s on 2026-11-29)
 # (the bridge clips every command to these; nav2 is configured for up to 2.2 m/s). Derived from sentry27.yaml (4 values + configured,
 # plus the inverted-mount imu_to_base x fix: +0.011, matching sentry27.urdf).
 # NOT validated: firmware.version, lidar serial, time_sync, camera serial/extrinsic stay null.
@@ -168,8 +168,8 @@ chassis:
   # NOT dynamometer-measured physical capability caps (so source is
   # navigation_config, not chassis_test). The watchdog_timeout stays null:
   # velocity_smoother 1.0 is a Nav2 parameter, not a hardware bridge watchdog.
-  max_linear_speed: {value: 0.5, source: navigation_config, evidence: *manifest_static_document}
-  max_angular_speed: {value: 1.0, source: navigation_config, evidence: *manifest_static_document}
+  max_linear_speed: {value: 1.5, source: navigation_config, evidence: *manifest_static_document}
+  max_angular_speed: {value: 8.0, source: navigation_config, evidence: *manifest_static_document}
   watchdog_timeout: {value: 0.2, source: null, evidence: {path: null, sha256: null, source_date: null, evidence_kind: static_document}}
 
 perception:

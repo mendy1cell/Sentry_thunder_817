@@ -22,7 +22,7 @@ constexpr double kBenchMaximumWatchdogSeconds = 1.0;
 constexpr double kBenchMaximumLinear = 0.5;
 constexpr double kBenchMaximumAngular = 1.0;
 constexpr double kHardwareMaximumLinear = 2.4;
-constexpr double kHardwareMaximumAngular = 2.8;
+constexpr double kHardwareMaximumAngular = 8.0;  // was 2.8; MCU CHASSIS_HOST_WZ_MAX is 12
 constexpr double kHardwareMaximumWatchdogSeconds = 1.0;
 constexpr std::string_view kProfilePacketSchema =
     "packet-schema-e53e9c4911a03324";

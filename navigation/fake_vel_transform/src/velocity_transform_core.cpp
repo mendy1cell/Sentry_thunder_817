@@ -24,7 +24,7 @@ namespace fake_vel_transform {
 namespace {
 
 constexpr double kMaximumLinear = 2.4;
-constexpr double kMaximumAngular = 2.8;
+constexpr double kMaximumAngular = 8.0;  // was 2.8; matches the bridge hard limit
 constexpr double kQuaternionNormTolerance = 1e-6;
 const double kQuaternionNormLower =
     std::nextafter(1.0 - kQuaternionNormTolerance, 0.0);

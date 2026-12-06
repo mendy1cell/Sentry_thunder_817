@@ -17,7 +17,7 @@ namespace fake_vel_transform {
 namespace {
 
 constexpr double kMaximumLinear = 2.4;
-constexpr double kMaximumAngular = 2.8;
+constexpr double kMaximumAngular = 8.0;  // was 2.8; matches the bridge hard limit
 constexpr double kMinimumBenchTimeout = 0.02;
 constexpr double kMaximumBenchTimeout = 1.0;
 constexpr double kMaximumHardwareWatchdog = 1.0;

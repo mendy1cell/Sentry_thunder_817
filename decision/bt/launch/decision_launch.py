@@ -34,7 +34,8 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     bt_share = get_package_share_directory('bt')
-    default_tree = os.path.join(bt_share, 'config', 'xml', 'RMUL_26_11_13.xml')
+    # Practice tree (no referee needed). Match: xml_config_path:=.../RMUL_26_11_13.xml
+    default_tree = os.path.join(bt_share, 'config', 'xml', 'PatrolSpin.xml')
     use_sim_time = LaunchConfiguration('use_sim_time')
 
     referee_adapter = Node(
@@ -80,7 +81,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'xml_config_path', default_value=default_tree,
             description='behavior-tree XML; defaults to the installed '
-                        'config/xml/RMUL_26_11_13.xml'),
+                        'config/xml/PatrolSpin.xml (practice, no referee); '
+                        'use RMUL_26_11_13.xml for matches'),
         referee_adapter,
         decision_node,
         tovision_adapter,
