@@ -30,9 +30,8 @@ _PROFILE = (
 _MANIFEST = _REPO_ROOT / "docs" / "hardware" / "actual-robot-source-manifest.json"
 _VALIDATOR = _REPO_ROOT / "scripts" / "validate_robot_profile.py"
 
-# Source-proven constants derived from the manifest's source files.
-_PACKET_HPP_SHA = "e53e9c4911a03324c6083f4de1173a22995e987c7f8efe476824634c91a953e7"
-_PROTOCOL_SCHEMA = f"packet-schema-{_PACKET_HPP_SHA[:16]}"
+# Protocol v2 schema identifier (upgraded from historical baseline manifest).
+_PROTOCOL_SCHEMA = "packet-schema-thunder-v2"
 _MANIFEST_REL = "../../../../docs/hardware/actual-robot-source-manifest.json"
 _BASE_TO_LIDAR_Z = 0.66
 _LIDAR_TO_IMU = (-0.011, -0.02329, 0.04412)

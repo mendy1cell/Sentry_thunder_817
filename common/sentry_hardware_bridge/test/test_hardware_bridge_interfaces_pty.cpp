@@ -18,6 +18,7 @@
 #include <auto_aim_interfaces/msg/gimbal_state.hpp>
 #include <auto_aim_interfaces/msg/target.hpp>
 #include <auto_aim_interfaces/msg/vision_state.hpp>
+#include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <gtest/gtest.h>
 #include <pty.h>
 #include <rclcpp/rclcpp.hpp>
@@ -29,6 +30,7 @@
 #include <tf2_msgs/msg/tf_message.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
+#include "sentry_hardware_bridge/crc.hpp"
 #include "sentry_hardware_bridge/hardware_bridge_node.hpp"
 
 namespace {
@@ -183,16 +185,21 @@ TEST_F(HardwareBridgeInterfacesPty, EncodesDownlinkPacketsByteExactFromTopics) {
   spin_for(executor, 100ms);
   const auto rune_frame = read_exact(pty.master, 24U, 200ms);
   rm_decision_interfaces::msg::RobotControl control;
-  control.stop_gimbal_scan = true;
+  control.gimbal_mode =
+      rm_decision_interfaces::msg::RobotControl::GIMBAL_MODE_SECTOR_SCAN;
+  control.chassis_spin_mode =
+      rm_decision_interfaces::msg::RobotControl::CHASSIS_SPIN_MODE_CONSTANT;
   control.chassis_spin_vel = 2.5F;
+  control.gaze_yaw_world = -1.25F;
+  control.sector_half_span = 0.75F;
   control_pub->publish(control);
   spin_for(executor, 100ms);
-  const auto control_frame = read_exact(pty.master, 8U, 200ms);
+  const auto control_frame = read_exact(pty.master, 16U, 200ms);
 
   // Then: each encoded frame matches the frozen golden fixture bytes exactly.
-  EXPECT_EQ(vision_frame, fixture_slice(103U, 52U));
-  EXPECT_EQ(rune_frame, fixture_slice(182U, 24U));
-  EXPECT_EQ(control_frame, fixture_slice(206U, 8U));
+  EXPECT_EQ(vision_frame, fixture_slice(211U, 52U));
+  EXPECT_EQ(rune_frame, fixture_slice(290U, 24U));
+  EXPECT_EQ(control_frame, fixture_slice(314U, 16U));
   EXPECT_EQ(bridge->bridge_snapshot().state,
             sentry_hardware_bridge::BridgeState::active);
 }
@@ -219,7 +226,7 @@ TEST_F(HardwareBridgeInterfacesPty, RejectsUnknownTargetIdWithZeroAndStop) {
 
   // Then: one safety zero is written and the bridge is permanently stopped.
   EXPECT_EQ(read_exact(pty.master, 27U, 200ms),
-            fixture_slice(214U, 27U));
+            fixture_slice(330U, 27U));
   EXPECT_EQ(bridge->bridge_snapshot().state,
             sentry_hardware_bridge::BridgeState::stopped);
   EXPECT_EQ(bridge->bridge_snapshot().stop_reason,
@@ -249,7 +256,7 @@ TEST_F(HardwareBridgeInterfacesPty, VisionTrafficDoesNotRefreshTheWatchdog) {
 
   // Then: the chassis watchdog zero was written even though vision frames kept
   // flowing, and the bridge stays active (idle) instead of latching a stop.
-  const auto zero = fixture_slice(214U, 27U);
+  const auto zero = fixture_slice(330U, 27U);
   EXPECT_NE(std::search(received.begin(), received.end(), zero.begin(),
                         zero.end()),
             received.end());
@@ -403,3 +410,97 @@ TEST_F(HardwareBridgeInterfacesPty, RepublishesUplinkPacketsFieldByField) {
 }
 
 } // namespace
+
+namespace {
+
+std::vector<std::uint8_t> wheel_odom_frame(const std::uint8_t status_flags) {
+  auto frame = fixture_slice(103U, 19U);  // golden 0x5F frame
+  frame[1] = status_flags;
+  const auto crc =
+      sentry_hardware_bridge::crc16({frame.data(), frame.size() - 2U});
+  frame[17] = static_cast<std::uint8_t>(crc & 0xFFU);
+  frame[18] = static_cast<std::uint8_t>((crc >> 8U) & 0xFFU);
+  return frame;
+}
+
+}  // namespace
+
+TEST_F(HardwareBridgeInterfacesPty, WheelOdomSwitchOffDecodesAndDropsFrame) {
+  // Given: the default bridge (publish_wheel_odom = false).
+  PtyPair pty;
+  ASSERT_GE(pty.master, 0);
+  auto bridge = std::make_shared<sentry_hardware_bridge::HardwareBridgeNode>(
+      options(pty, 1.0));
+  auto sink = std::make_shared<rclcpp::Node>("test_wheel_odom_off_sink");
+  std::size_t received = 0U;
+  auto sub =
+      sink->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
+          "/chassis/wheel_odom", rclcpp::QoS(10).reliable(),
+          [&received](
+              const geometry_msgs::msg::TwistWithCovarianceStamped &) {
+            ++received;
+          });
+  ASSERT_NE(sub, nullptr);
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(bridge);
+  executor.add_node(sink);
+  EXPECT_EQ(read_exact(pty.master, 27U, 200ms).size(), 27U);
+
+  // When: a valid 0x5F frame arrives.
+  const auto frame = wheel_odom_frame(0x88U);
+  ASSERT_EQ(::write(pty.master, frame.data(), frame.size()), 19);
+  spin_for(executor, 200ms);
+
+  // Then: nothing is published, but the frame is parsed without error.
+  EXPECT_EQ(received, 0U);
+  EXPECT_EQ(bridge->bridge_snapshot().parser.rx_frames, 1U);
+  EXPECT_EQ(bridge->bridge_snapshot().state,
+            sentry_hardware_bridge::BridgeState::active);
+}
+
+TEST_F(HardwareBridgeInterfacesPty, WheelOdomSwitchOnPublishesWithStatusCovariance) {
+  // Given: publish_wheel_odom = true.
+  PtyPair pty;
+  ASSERT_GE(pty.master, 0);
+  auto node_options = options(pty, 1.0);
+  node_options.append_parameter_override("publish_wheel_odom", true);
+  auto bridge = std::make_shared<sentry_hardware_bridge::HardwareBridgeNode>(
+      node_options);
+  auto sink = std::make_shared<rclcpp::Node>("test_wheel_odom_on_sink");
+  std::vector<geometry_msgs::msg::TwistWithCovarianceStamped> msgs;
+  auto sub =
+      sink->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
+          "/chassis/wheel_odom", rclcpp::QoS(10).reliable(),
+          [&msgs](
+              const geometry_msgs::msg::TwistWithCovarianceStamped &message) {
+            msgs.push_back(message);
+          });
+  ASSERT_NE(sub, nullptr);
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(bridge);
+  executor.add_node(sink);
+  EXPECT_EQ(read_exact(pty.master, 27U, 200ms).size(), 27U);
+  spin_for(executor, 100ms);
+
+  // When: nominal, brake, uplink-offline and odom-invalid frames arrive.
+  for (const std::uint8_t flags :
+       {std::uint8_t{0x88U}, std::uint8_t{0x8AU}, std::uint8_t{0x08U},
+        std::uint8_t{0x80U}}) {
+    const auto frame = wheel_odom_frame(flags);
+    ASSERT_EQ(::write(pty.master, frame.data(), frame.size()), 19);
+    spin_for(executor, 30ms);
+  }
+  spin_for(executor, 100ms);
+
+  // Then: covariance follows the status flags and angular_z is never fused.
+  ASSERT_EQ(msgs.size(), 4U);
+  EXPECT_EQ(msgs[0].header.frame_id, "base_link");
+  EXPECT_DOUBLE_EQ(msgs[0].twist.twist.linear.x, 1.25);
+  EXPECT_DOUBLE_EQ(msgs[0].twist.twist.linear.y, -0.5);
+  EXPECT_DOUBLE_EQ(msgs[0].twist.twist.angular.z, 0.0);
+  EXPECT_DOUBLE_EQ(msgs[0].twist.covariance[0], 0.0025);
+  EXPECT_DOUBLE_EQ(msgs[0].twist.covariance[35], 1e6);
+  EXPECT_DOUBLE_EQ(msgs[1].twist.covariance[0], 0.04);
+  EXPECT_DOUBLE_EQ(msgs[2].twist.covariance[0], 1e6);
+  EXPECT_DOUBLE_EQ(msgs[3].twist.covariance[0], 1e6);
+}

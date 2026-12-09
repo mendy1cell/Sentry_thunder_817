@@ -263,20 +263,36 @@ TEST(BridgeCore, TwistSpinUsesTwoFramesAndStopsBothOnTimeout) {
   ASSERT_EQ(wire->writes.size(), 2U);
   EXPECT_EQ(wire->writes[0][0], 0xA3);
   EXPECT_EQ(wire->writes[1][0], 0xA4);
-  ASSERT_TRUE(core.handle_robot_control({true, {0.0F}, 0U}, now));
+  ASSERT_TRUE(core.handle_robot_control(
+      {sentry_hardware_bridge::kGimbalModeSectorScan,
+       {0.0F},
+       sentry_hardware_bridge::kChassisSpinModeSine,
+       {-1.25F},
+       {0.75F}},
+      now));
   ASSERT_TRUE(core.handle_command(command(0.3F), now));
   ASSERT_EQ(wire->writes.size(), 4U);
   EXPECT_EQ(wire->writes[2][0], 0xA4);
   EXPECT_EQ(wire->writes[3][0], 0xA3);
-  EXPECT_EQ(wire->writes[3][1], 0x03U);  // scan flag + constant spin
+  EXPECT_EQ(wire->writes[3][1], 0x05U);  // sector_scan (1) + constant spin (4)
   auto expected = std::get<EncodedFrame>(sentry_hardware_bridge::encode(
-      sentry_hardware_bridge::RobotControl{true, {0.2F}, 1U},
+      sentry_hardware_bridge::RobotControl{
+          sentry_hardware_bridge::kGimbalModeSectorScan,
+          {0.2F},
+          sentry_hardware_bridge::kChassisSpinModeConstant,
+          {-1.25F},
+          {0.75F}},
       sentry_hardware_bridge::kSupportedSchemaVersion)).bytes;
   EXPECT_EQ(wire->writes[3], expected);
   core.tick(now + std::chrono::milliseconds(101));
   ASSERT_EQ(wire->writes.size(), 6U);
   expected = std::get<EncodedFrame>(sentry_hardware_bridge::encode(
-      sentry_hardware_bridge::RobotControl{true, {0.0F}, 1U},
+      sentry_hardware_bridge::RobotControl{
+          sentry_hardware_bridge::kGimbalModeSectorScan,
+          {0.0F},
+          sentry_hardware_bridge::kChassisSpinModeConstant,
+          {-1.25F},
+          {0.75F}},
       sentry_hardware_bridge::kSupportedSchemaVersion)).bytes;
   EXPECT_EQ(wire->writes[4], expected);
   EXPECT_EQ(wire->writes[5], watchdog_frame());
@@ -297,17 +313,32 @@ TEST(BridgeCore, FailedSpinFrameAttemptsBothStopFramesAndLatchesFault) {
   EXPECT_EQ(core.snapshot().state, BridgeState::stopped);
 }
 
-TEST(BridgeCore, ConflictingExternalSpinCannotOverwriteTwist) {
+TEST(BridgeCore, ConflictingExternalSpinAndInvalidGimbalModeCannotOverwriteTwist) {
   auto transport = std::make_unique<RecordingTransport>();
   auto *wire = transport.get();
   BridgeCore core(bench_config(), std::move(transport), true);
   const BridgeCore::TimePoint now{};
   ASSERT_TRUE(core.start(now));
-  EXPECT_FALSE(core.handle_robot_control({false, {0.5F}, 1U}, now));
+  EXPECT_FALSE(core.handle_robot_control(
+      {sentry_hardware_bridge::kGimbalModeAutoPatrol,
+       {0.5F},
+       sentry_hardware_bridge::kChassisSpinModeConstant,
+       {0.0F},
+       {0.0F}},
+      now));
   EXPECT_EQ(core.snapshot().state, BridgeState::stopped);
   ASSERT_EQ(wire->writes.size(), 4U);
   EXPECT_EQ(wire->writes[2][0], 0xA3);
   EXPECT_EQ(wire->writes[3][0], 0xA4);
+
+  auto transport2 = std::make_unique<RecordingTransport>();
+  BridgeCore core2(bench_config(), std::move(transport2), true);
+  ASSERT_TRUE(core2.start(now));
+  EXPECT_FALSE(core2.handle_robot_control(
+      {3U, {0.0F}, sentry_hardware_bridge::kChassisSpinModeSine, {0.0F}, {0.0F}},
+      now));
+  EXPECT_EQ(core2.snapshot().state, BridgeState::stopped);
+  EXPECT_EQ(core2.snapshot().stop_reason, StopReason::rejected_command);
 }
 
 } // namespace

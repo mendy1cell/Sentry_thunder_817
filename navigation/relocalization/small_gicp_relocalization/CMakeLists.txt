@@ -238,14 +238,18 @@ if(BUILD_TESTING)
   add_dependencies(test_prepare_map_tool prepare_map)
   ament_target_dependencies(test_prepare_map_tool Eigen3 PCL)
   # Node-level regression tests: run the real node against a synthetic map.
-  ament_add_gtest(test_relocalization_node
+  # Own ROS_DOMAIN_ID: this node test publishes /localization/odometry and TF,
+  # which other packages' node tests also use when colcon runs them in parallel.
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_gtest(test_relocalization_node
     test/test_relocalization_node.cpp
     TIMEOUT 600
   )
   target_include_directories(test_relocalization_node PRIVATE include)
   target_link_libraries(test_relocalization_node ${PROJECT_NAME})
   ament_target_dependencies(test_relocalization_node
-    rclcpp sensor_msgs geometry_msgs std_msgs std_srvs tf2_eigen tf2_ros pcl_conversions)
+    rclcpp sensor_msgs geometry_msgs nav_msgs std_msgs std_srvs tf2_eigen tf2_ros pcl_conversions
+    thunder_interfaces)
   # Upstream repo style (copyright headers differ, no repo clang configs):
   # keep the verbatim import un-linted; the gtests above remain the gate.
   list(APPEND AMENT_LINT_AUTO_EXCLUDE

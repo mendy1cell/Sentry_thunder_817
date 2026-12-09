@@ -94,6 +94,16 @@ def render_field_map(schema: ProtocolSchema) -> str:
                 + f"{field.signed} | `{field.endian}` | {field.scale} | `{field.unit}` | "
                 + f"{validity} | `{field.source.symbol}` |"
             )
+        if packet.name == "all_robot_hp":
+            lines.extend(
+                [
+                    "",
+                    (
+                        "> RM2027 note: wire layout is unchanged, and enemy per-robot HP fields "
+                        "are populated as `0` by the MCU (only outpost/base and ally HP are active)."
+                    ),
+                ]
+            )
         lines.append("")
     lines.extend(
         [

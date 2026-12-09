@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0.
+// Modified 2026 Thunder Team
 
 #ifndef SMALL_GICP_RELOCALIZATION__LIO_HEALTH_HPP_
 #define SMALL_GICP_RELOCALIZATION__LIO_HEALTH_HPP_
@@ -67,6 +68,9 @@ public:
   // Feeds one odom->base sample and reports what it revealed. After a restart
   // the history starts over from this sample.
   LioEvent addSample(double time_s, const Eigen::Isometry3d & odom_to_base);
+
+  // Records a restart detected via backwards message timestamp on /localization/odometry.
+  LioEvent forceRestart(double time_s, const Eigen::Isometry3d & odom_to_base);
 
   // No sample yet, or the newest one is older than stale_timeout_s at now_s.
   bool isStale(double now_s) const;

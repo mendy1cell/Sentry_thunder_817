@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0.
+// Modified 2026 Thunder Team
 
 #include <cmath>
 #include <limits>
@@ -431,6 +432,69 @@ TEST(MapOdomEstimator, RepeatedConsistentUpdatesConverge)
   EXPECT_NEAR(est.pose().y, -0.2, 1e-2);
   EXPECT_NEAR(est.pose().yaw, 0.1, 1e-2);
   EXPECT_LT(est.covariance().trace(), 0.1);
+}
+
+TEST(MapOdomEstimator, TrackingStepGateAllowsSmallUpdatesImmediately)
+{
+  MapOdomEstimatorParams p;
+  p.max_tracking_step_translation_m = 0.25;
+  p.max_tracking_step_yaw_rad = 0.20;
+  p.tracking_jump_confirm_count = 2;
+  MapOdomEstimator est(p);
+  est.initialize(Pose2{0.0, 0.0, 0.0}, diag(0.1, 0.1, 0.05));
+
+  const Pose2 z{0.20, 0.0, 0.15};
+  const Eigen::Matrix3d R = diag(0.02, 0.02, 0.01);
+  const Eigen::MatrixXd B = axes({0, 1, 2});
+  const Innovation in = est.evaluate(z, R, B);
+  ASSERT_TRUE(in.passed);
+
+  const TrackingStepResult step = est.checkTrackingStep(z, R, B, in);
+  EXPECT_TRUE(step.allowed);
+  EXPECT_FALSE(step.jump_pending);
+  EXPECT_EQ(est.pendingTrackingJumpConfirmations(), 0);
+}
+
+TEST(MapOdomEstimator, TrackingStepGateRejectsSingleJumpAndConfirmsConsecutiveAgreement)
+{
+  MapOdomEstimatorParams p;
+  p.max_tracking_step_translation_m = 0.25;
+  p.max_tracking_step_yaw_rad = 0.20;
+  p.tracking_jump_confirm_count = 2;
+  MapOdomEstimator est(p);
+  est.initialize(Pose2{0.0, 0.0, 0.0}, diag(0.5, 0.5, 0.2));
+
+  const Eigen::Matrix3d R = diag(0.05, 0.05, 0.02);
+  const Eigen::MatrixXd B = axes({0, 1, 2});
+
+  // 1st scan jumps +0.40 m (> 0.25 m): held pending, state untouched.
+  const Pose2 jump_a{0.40, 0.0, 0.0};
+  const Innovation in_a = est.evaluate(jump_a, R, B);
+  ASSERT_TRUE(in_a.passed);
+  const TrackingStepResult s1 = est.checkTrackingStep(jump_a, R, B, in_a);
+  EXPECT_FALSE(s1.allowed);
+  EXPECT_TRUE(s1.jump_pending);
+  EXPECT_EQ(s1.confirmations, 1);
+
+  // Conflicting jump (-0.40 m): resets confirmation back to 1, still rejected.
+  const Pose2 jump_b{-0.40, 0.0, 0.0};
+  const Innovation in_b = est.evaluate(jump_b, R, B);
+  ASSERT_TRUE(in_b.passed);
+  const TrackingStepResult s2 = est.checkTrackingStep(jump_b, R, B, in_b);
+  EXPECT_FALSE(s2.allowed);
+  EXPECT_TRUE(s2.jump_pending);
+  EXPECT_EQ(s2.confirmations, 1);
+
+  // 2nd consecutive agreeing scan around -0.40 m: confirmed and allowed!
+  const Pose2 jump_b2{-0.38, 0.02, 0.0};
+  const Innovation in_b2 = est.evaluate(jump_b2, R, B);
+  ASSERT_TRUE(in_b2.passed);
+  const TrackingStepResult s3 = est.checkTrackingStep(jump_b2, R, B, in_b2);
+  EXPECT_TRUE(s3.allowed);
+  EXPECT_EQ(s3.confirmations, 2);
+  EXPECT_EQ(est.pendingTrackingJumpConfirmations(), 0);
+  ASSERT_TRUE(est.update(jump_b2, R, B));
+  EXPECT_LT(est.pose().x, -0.30);
 }
 
 }  // namespace

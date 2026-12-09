@@ -24,6 +24,7 @@ class ProtocolValidationError(Exception):
 class WireType(StrEnum):
     UINT8 = "uint8"
     UINT16 = "uint16"
+    UINT32 = "uint32"
     FLOAT32 = "float32"
     BOOL = "bool"
     BITFIELD = "bitfield"

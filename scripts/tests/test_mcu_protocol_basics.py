@@ -87,6 +87,32 @@ class McuProtocolBasicsTests(unittest.TestCase):
         }
         self.assertEqual(indexed, packet_names)
 
+    def test_protocol_v2_packets_and_lengths_are_present(self) -> None:
+        schema = load_schema()
+        self.assertEqual(schema["schema_version"], "source-schema-thunder-v2")
+        lengths = {
+            string(mapping(value), "name"): integer(mapping(value), "length")
+            for value in sequence(schema["packets"])
+        }
+        self.assertEqual(
+            lengths,
+            {
+                "vision_state": 28,
+                "gimbal_state": 24,
+                "all_robot_hp": 35,
+                "game_status": 6,
+                "robot_status": 10,
+                "chassis_odom": 19,
+                "referee_self_ext": 25,
+                "ally_position": 36,
+                "field_event": 28,
+                "vision_target": 52,
+                "chassis_twist": 27,
+                "rune_command": 24,
+                "robot_control": 16,
+            },
+        )
+
     def test_every_current_ros_field_has_one_mapping_status(self) -> None:
         schema = load_schema()
         expected: set[str] = set()

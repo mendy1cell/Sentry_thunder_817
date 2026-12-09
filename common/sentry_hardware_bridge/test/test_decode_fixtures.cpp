@@ -30,11 +30,11 @@ Packet decode_fixture(const std::vector<std::uint8_t> &bytes,
   return std::get<Packet>(result);
 }
 
-TEST(DecodeFixtures, DecodesAllFiveReceivePacketTypes) {
-  // Given: all frozen Task 6 receive slices and hardcoded independent
+TEST(DecodeFixtures, DecodesAllNineReceivePacketTypes) {
+  // Given: all frozen v2 receive slices and hardcoded independent
   // expectations.
   const auto bytes = fixtures();
-  ASSERT_EQ(bytes.size(), 241U);
+  ASSERT_EQ(bytes.size(), 357U);
 
   // When: each receive slice is decoded using the out-of-band schema identity.
   const auto vision = std::get<sentry_hardware_bridge::VisionState>(
@@ -47,11 +47,22 @@ TEST(DecodeFixtures, DecodesAllFiveReceivePacketTypes) {
       decode_fixture(bytes, 87U, 6U));
   const auto robot = std::get<sentry_hardware_bridge::RobotStatus>(
       decode_fixture(bytes, 93U, 10U));
+  const auto odom = std::get<sentry_hardware_bridge::ChassisOdom>(
+      decode_fixture(bytes, 103U, 19U));
+  const auto self_ext = std::get<sentry_hardware_bridge::RefereeSelfExt>(
+      decode_fixture(bytes, 122U, 25U));
+  const auto ally = std::get<sentry_hardware_bridge::AllyPosition>(
+      decode_fixture(bytes, 147U, 36U));
+  const auto field_event = std::get<sentry_hardware_bridge::FieldEvent>(
+      decode_fixture(bytes, 183U, 28U));
 
   // Then: every receive payload preserves its exact frozen fields and units.
   EXPECT_EQ(vision.detect_color, sentry_hardware_bridge::DetectColor::blue);
   EXPECT_TRUE(vision.reset_tracker);
   EXPECT_TRUE(vision.rune_enable);
+  EXPECT_TRUE(vision.select_relock);
+  EXPECT_FALSE(vision.select_left);
+  EXPECT_TRUE(vision.select_right);
   EXPECT_FLOAT_EQ(vision.roll.value, 1.25F);
   EXPECT_FLOAT_EQ(vision.pitch.value, -2.5F);
   EXPECT_FLOAT_EQ(vision.yaw.value, 3.75F);
@@ -75,25 +86,62 @@ TEST(DecodeFixtures, DecodesAllFiveReceivePacketTypes) {
   EXPECT_EQ(robot.shooter_heat, 89U);
   EXPECT_EQ(robot.team_color, sentry_hardware_bridge::TeamColor::blue);
   EXPECT_FALSE(robot.is_attacked);
+  EXPECT_EQ(odom.status_flags, 0x8DU);
+  EXPECT_EQ(odom.motor_offline_mask, 0x12U);
+  EXPECT_EQ(odom.power_scale_u8, 204U);
+  EXPECT_EQ(odom.power_pred_w, 85U);
+  EXPECT_FLOAT_EQ(odom.linear_x.value, 1.25F);
+  EXPECT_FLOAT_EQ(odom.linear_y.value, -0.5F);
+  EXPECT_FLOAT_EQ(odom.angular_z.value, 3.5F);
+  EXPECT_EQ(self_ext.valid_flags, 0x0FU);
+  EXPECT_EQ(self_ext.bullet_17mm, 250U);
+  EXPECT_EQ(self_ext.remaining_gold_coin, 320U);
+  EXPECT_EQ(self_ext.heat_limit, 400U);
+  EXPECT_EQ(self_ext.cooling_rate, 40U);
+  EXPECT_EQ(self_ext.maximum_hp, 600U);
+  EXPECT_EQ(self_ext.rfid_status, 0x00010203U);
+  EXPECT_EQ(self_ext.rfid_status_2, 0x0405U);
+  EXPECT_EQ(self_ext.hurt_flags, 0x12U);
+  EXPECT_EQ(self_ext.hit_sequence, 7U);
+  EXPECT_EQ(self_ext.chassis_power_limit, 100U);
+  EXPECT_EQ(ally.valid_flags, 1U);
+  EXPECT_FLOAT_EQ(ally.hero_x.value, 1.5F);
+  EXPECT_FLOAT_EQ(ally.hero_y.value, 2.5F);
+  EXPECT_FLOAT_EQ(ally.engineer_x.value, 3.5F);
+  EXPECT_FLOAT_EQ(ally.engineer_y.value, 4.5F);
+  EXPECT_FLOAT_EQ(ally.standard_3_x.value, -1.5F);
+  EXPECT_FLOAT_EQ(ally.standard_3_y.value, -2.5F);
+  EXPECT_FLOAT_EQ(ally.standard_4_x.value, 5.5F);
+  EXPECT_FLOAT_EQ(ally.standard_4_y.value, -6.5F);
+  EXPECT_EQ(field_event.valid_flags, 0x07U);
+  EXPECT_EQ(field_event.event_data, 0x11223344U);
+  EXPECT_EQ(field_event.event_data_2, 0x55667788U);
+  EXPECT_EQ(field_event.sentry_info, 0x99AABBCCU);
+  EXPECT_EQ(field_event.sentry_info_2, 0x1234U);
+  EXPECT_EQ(field_event.interaction_cmd_id, 0x0201U);
+  EXPECT_EQ(field_event.interaction_sender_id, 7U);
+  EXPECT_EQ(field_event.interaction_seq, 42U);
+  EXPECT_EQ(field_event.interaction_summary[0], 10U);
+  EXPECT_EQ(field_event.interaction_summary[3], 40U);
 }
 
 TEST(DecodeFixtures, DecodesAllFourTransmitPacketTypesAndWatchdog) {
-  // Given: all frozen Task 6 transmit slices and the positive-zero watchdog
+  // Given: all frozen v2 transmit slices and the positive-zero watchdog
   // slice.
   const auto bytes = fixtures();
 
   // When: each transmit slice is decoded using the same explicit schema
   // identity.
   const auto vision = std::get<sentry_hardware_bridge::VisionTarget>(
-      decode_fixture(bytes, 103U, 52U));
+      decode_fixture(bytes, 211U, 52U));
   const auto twist = std::get<sentry_hardware_bridge::ChassisTwist>(
-      decode_fixture(bytes, 155U, 27U));
+      decode_fixture(bytes, 263U, 27U));
   const auto rune = std::get<sentry_hardware_bridge::RuneCommand>(
-      decode_fixture(bytes, 182U, 24U));
+      decode_fixture(bytes, 290U, 24U));
   const auto control = std::get<sentry_hardware_bridge::RobotControl>(
-      decode_fixture(bytes, 206U, 8U));
+      decode_fixture(bytes, 314U, 16U));
   const auto watchdog = std::get<sentry_hardware_bridge::ChassisTwist>(
-      decode_fixture(bytes, 214U, 27U));
+      decode_fixture(bytes, 330U, 27U));
 
   // Then: representative nonzero values and all watchdog values match exactly.
   EXPECT_TRUE(vision.tracking);
@@ -108,8 +156,13 @@ TEST(DecodeFixtures, DecodesAllFourTransmitPacketTypesAndWatchdog) {
   EXPECT_FLOAT_EQ(rune.yaw.value, 1.25F);
   EXPECT_FLOAT_EQ(rune.distance.value, 5.5F);
   EXPECT_TRUE(rune.fire_advice);
-  EXPECT_TRUE(control.stop_gimbal_scan);
+  EXPECT_EQ(control.gimbal_mode,
+            sentry_hardware_bridge::kGimbalModeSectorScan);
+  EXPECT_EQ(control.chassis_spin_mode,
+            sentry_hardware_bridge::kChassisSpinModeConstant);
   EXPECT_FLOAT_EQ(control.chassis_spin_velocity.value, 2.5F);
+  EXPECT_FLOAT_EQ(control.gaze_yaw_world.value, -1.25F);
+  EXPECT_FLOAT_EQ(control.sector_half_span.value, 0.75F);
   EXPECT_FLOAT_EQ(watchdog.linear_x.value, 0.0F);
   EXPECT_FALSE(std::signbit(watchdog.linear_x.value));
   EXPECT_FLOAT_EQ(watchdog.linear_y.value, 0.0F);

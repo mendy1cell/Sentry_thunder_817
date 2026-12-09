@@ -1,9 +1,11 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #ifndef SENTRY_HARDWARE_BRIDGE__PACKETS_HPP_
 #define SENTRY_HARDWARE_BRIDGE__PACKETS_HPP_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -12,7 +14,7 @@
 namespace sentry_hardware_bridge {
 
 inline constexpr std::string_view kSupportedSchemaVersion =
-    "source-schema-e53e9c4911a03324";
+    "source-schema-thunder-v2";
 inline constexpr std::size_t kMaximumFrameLength = 52U;
 
 enum class PacketKind : std::uint8_t {
@@ -22,6 +24,10 @@ enum class PacketKind : std::uint8_t {
   all_robot_hp,
   game_status,
   robot_status,
+  chassis_odom,
+  referee_self_ext,
+  ally_position,
+  field_event,
   vision_target,
   chassis_twist,
   rune_command,
@@ -48,6 +54,9 @@ struct VisionState {
   const DetectColor detect_color;
   const bool reset_tracker;
   const bool rune_enable;
+  const bool select_relock;
+  const bool select_left;
+  const bool select_right;
   const Radians roll;
   const Radians pitch;
   const Radians yaw;
@@ -97,6 +106,54 @@ struct RobotStatus {
   const bool is_attacked;
 };
 
+struct ChassisOdom {
+  const std::uint8_t status_flags;
+  const std::uint8_t motor_offline_mask;
+  const std::uint8_t power_scale_u8;
+  const std::uint8_t power_pred_w;
+  const MetersPerSecond linear_x;
+  const MetersPerSecond linear_y;
+  const RadiansPerSecond angular_z;
+};
+
+struct RefereeSelfExt {
+  const std::uint8_t valid_flags;
+  const std::uint16_t bullet_17mm;
+  const std::uint16_t remaining_gold_coin;
+  const std::uint16_t heat_limit;
+  const std::uint16_t cooling_rate;
+  const std::uint16_t maximum_hp;
+  const std::uint32_t rfid_status;
+  const std::uint16_t rfid_status_2;
+  const std::uint8_t hurt_flags;
+  const std::uint16_t hit_sequence;
+  const std::uint16_t chassis_power_limit;
+};
+
+struct AllyPosition {
+  const std::uint8_t valid_flags;
+  const Meters hero_x;
+  const Meters hero_y;
+  const Meters engineer_x;
+  const Meters engineer_y;
+  const Meters standard_3_x;
+  const Meters standard_3_y;
+  const Meters standard_4_x;
+  const Meters standard_4_y;
+};
+
+struct FieldEvent {
+  const std::uint8_t valid_flags;
+  const std::uint32_t event_data;
+  const std::uint32_t event_data_2;
+  const std::uint32_t sentry_info;
+  const std::uint16_t sentry_info_2;
+  const std::uint16_t interaction_cmd_id;
+  const std::uint16_t interaction_sender_id;
+  const std::uint16_t interaction_seq;
+  const std::array<std::uint8_t, 4U> interaction_summary;
+};
+
 struct VisionTarget {
   const bool tracking;
   const bool allow_fire;
@@ -134,19 +191,26 @@ struct RuneCommand {
   const bool fire_advice;
 };
 
-// Byte 1 of the 0xA3 frame: bit0 stop_gimbal_scan, bit1 chassis_spin_mode,
-// bits 2..7 reserved (must be zero).
+// Byte 1 of the 0xA3 frame: bits 0..1 gimbal_mode (0..2; 3 rejected),
+// bit 2 chassis_spin_mode (0=sine, 1=constant), bits 3..7 reserved (must be zero).
+constexpr std::uint8_t kGimbalModeAutoPatrol = 0U;
+constexpr std::uint8_t kGimbalModeSectorScan = 1U;
+constexpr std::uint8_t kGimbalModeLockBearing = 2U;
 constexpr std::uint8_t kChassisSpinModeSine = 0U;
 constexpr std::uint8_t kChassisSpinModeConstant = 1U;
+constexpr float kMaxSectorHalfSpanRad = 3.14159274F;
 
 struct RobotControl {
-  const bool stop_gimbal_scan;
+  const std::uint8_t gimbal_mode;
   const RadiansPerSecond chassis_spin_velocity;
   const std::uint8_t chassis_spin_mode;
+  const Radians gaze_yaw_world;
+  const Radians sector_half_span;
 };
 
 using Packet =
     std::variant<VisionState, GimbalState, AllRobotHp, GameStatus, RobotStatus,
+                 ChassisOdom, RefereeSelfExt, AllyPosition, FieldEvent,
                  VisionTarget, ChassisTwist, RuneCommand, RobotControl>;
 
 enum class ProtocolErrorCode : std::uint8_t {

@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #ifndef SENTRY_HARDWARE_BRIDGE__BRIDGE_CORE_HPP_
 #define SENTRY_HARDWARE_BRIDGE__BRIDGE_CORE_HPP_
@@ -81,7 +82,9 @@ private:
   bool send_motion_zero();
 
   bool twist_spin_control_{false};
-  bool stop_gimbal_scan_{false};
+  std::uint8_t gimbal_mode_{kGimbalModeAutoPatrol};
+  float gaze_yaw_world_{0.0F};
+  float sector_half_span_{0.0F};
   RuntimeConfig config_;
   std::unique_ptr<FrameTransport> transport_;
   StreamParser parser_;

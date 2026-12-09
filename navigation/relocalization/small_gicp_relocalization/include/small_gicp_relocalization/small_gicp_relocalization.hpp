@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified 2026 Thunder Team
 
 #ifndef SMALL_GICP_RELOCALIZATION__SMALL_GICP_RELOCALIZATION_HPP_
 #define SMALL_GICP_RELOCALIZATION__SMALL_GICP_RELOCALIZATION_HPP_
@@ -29,12 +30,14 @@
 
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "pcl/io/pcd_io.h"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/trigger.hpp"
+#include "thunder_interfaces/msg/reloc_jump_event.hpp"
 #include "small_gicp/ann/kdtree_omp.hpp"
 #include "small_gicp/factors/gicp_factor.hpp"
 #include "small_gicp/pcl/pcl_point.hpp"
@@ -316,6 +319,17 @@ private:
 
   // 20 Hz: reads odom->base_link, feeds LioHealth and handles its events.
   void pollLioHealth();
+  // 100+ Hz: processes /localization/odometry immediately on arrival to eliminate
+  // the up-to-50 ms LIO-restart teleport window.
+  void odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
+  // Shared LioHealth event handler; must be called with state_mutex_ held.
+  LioEvent processLioHealthSampleLocked(
+    double now_s, const Eigen::Isometry3d & sample, bool force_restart);
+  geometry_msgs::msg::TransformStamped buildTransformStamped(
+    const Eigen::Isometry3d & map_to_odom, const builtin_interfaces::msg::Time & stamp) const;
+  std::optional<thunder_interfaces::msg::RelocJumpEvent> makeJumpEventIfTriggered(
+    const Eigen::Isometry3d & prev_map_to_odom, const Eigen::Isometry3d & new_map_to_odom,
+    bool lio_restarted, const builtin_interfaces::msg::Time & stamp) const;
   // Time base of LioHealth: active sim time, else a monotonic clock (immune
   // to NTP steps of the system clock).
   double lioClockSeconds();
@@ -329,6 +343,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pcd_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initial_pose_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr seed_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
 
   int num_threads_;
   int num_neighbors_;
@@ -359,6 +374,13 @@ private:
   std::string robot_base_frame_;
   std::string input_cloud_topic_;
   std::string seed_topic_;
+  std::string odometry_topic_;
+  std::string reloc_jump_topic_;
+  double max_tracking_step_translation_{0.25};
+  double max_tracking_step_yaw_{0.20};
+  int tracking_jump_confirm_count_{2};
+  double jump_event_translation_thresh_{0.15};
+  double jump_event_yaw_thresh_{0.15};
   rclcpp::Time last_scan_time_;
   Eigen::Isometry3d map_to_prior_pcd_;
   // map->odom (3D) matching the estimator pose: z and tilt come from the
@@ -381,6 +403,10 @@ private:
   bool lio_health_enabled_{false};
   bool lio_stale_{true};
   std::int64_t last_lio_stamp_ns_{0};
+  std::int64_t last_odom_stamp_ns_{0};
+  std::int64_t time_backwards_tolerance_ns_{1000000};
+  bool has_published_map_to_odom_{false};
+  Eigen::Isometry3d last_published_map_to_odom_{Eigen::Isometry3d::Identity()};
   bool has_odom_to_base_{false};
   Eigen::Isometry3d latest_odom_to_base_{Eigen::Isometry3d::Identity()};
   std::uint64_t lio_epoch_{0};
@@ -479,6 +505,7 @@ private:
   std::string state_topic_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pose_trusted_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
+  rclcpp::Publisher<thunder_interfaces::msg::RelocJumpEvent>::SharedPtr reloc_jump_pub_;
   void publish_status(bool accepted);
   std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> source_tree_;
   std::shared_ptr<small_gicp::Registration<

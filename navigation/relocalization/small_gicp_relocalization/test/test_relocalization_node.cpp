@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0.
+// Modified 2026 Thunder Team
 
 // Node-level regression tests for the 3-DoF relocalization node. They run the
 // real node against a small synthetic prior map and a fake LIO (static
@@ -38,6 +39,7 @@
 #include "builtin_interfaces/msg/time.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "pcl/io/pcd_io.h"
 #include "pcl_conversions/pcl_conversions.h"
 #include "rclcpp/rclcpp.hpp"
@@ -50,10 +52,12 @@
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/trigger.hpp"
 #include "tf2_eigen/tf2_eigen.hpp"
+#include "tf2_msgs/msg/tf_message.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/static_transform_broadcaster.h"
 #include "tf2_ros/transform_broadcaster.h"
 #include "tf2_ros/transform_listener.h"
+#include "thunder_interfaces/msg/reloc_jump_event.hpp"
 
 namespace small_gicp_relocalization
 {
@@ -67,6 +71,8 @@ constexpr const char * kSeedTopic = "/reloc_test/seed";
 constexpr const char * kStatusTopic = "/reloc_test/status";
 constexpr const char * kTrustedTopic = "/reloc_test/pose_trusted";
 constexpr const char * kStateTopic = "/reloc_test/state";
+constexpr const char * kOdometryTopic = "/reloc_test/odometry";
+constexpr const char * kRelocJumpTopic = "/reloc_test/reloc_jump";
 
 Eigen::Isometry3d planar(double x, double y, double yaw)
 {
@@ -259,6 +265,20 @@ protected:
           state_log_.push_back(name);
         }
       });
+    odom_pub_ = helper_->create_publisher<nav_msgs::msg::Odometry>(
+      kOdometryTopic, rclcpp::SensorDataQoS());
+    reloc_jump_sub_ = helper_->create_subscription<thunder_interfaces::msg::RelocJumpEvent>(
+      kRelocJumpTopic, 10, [this](const thunder_interfaces::msg::RelocJumpEvent::SharedPtr msg) {
+        jump_events_.push_back(*msg);
+      });
+    tf_raw_sub_ = helper_->create_subscription<tf2_msgs::msg::TFMessage>(
+      "/tf", 100, [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {
+        for (const auto & tf : msg->transforms) {
+          if (tf.header.frame_id == "map" && tf.child_frame_id == "odom") {
+            map_odom_tfs_.push_back(tf);
+          }
+        }
+      });
     executor_.add_node(helper_);
   }
 
@@ -286,6 +306,8 @@ protected:
       {"status_topic", kStatusTopic},
       {"pose_trusted_topic", kTrustedTopic},
       {"state_topic", kStateTopic},
+      {"odometry_topic", kOdometryTopic},
+      {"reloc_jump_topic", kRelocJumpTopic},
       {"publish_status", true},
       {"robot_base_frame", "base_link"},
       {"constrain_to_ground", true},
@@ -333,6 +355,25 @@ protected:
     tf.transform = tf2::eigenToTransform(odom_to_base_).transform;
     last_lio_stamp_ = tf.header.stamp;
     lio_broadcaster_->sendTransform(tf);
+  }
+
+  void publishOdometry(
+    const Eigen::Isometry3d & odom_to_base, const builtin_interfaces::msg::Time & stamp)
+  {
+    nav_msgs::msg::Odometry msg;
+    msg.header.stamp = stamp;
+    msg.header.frame_id = "odom";
+    msg.child_frame_id = "base_link";
+    const Eigen::Vector3d t = odom_to_base.translation();
+    const Eigen::Quaterniond q(odom_to_base.rotation());
+    msg.pose.pose.position.x = t.x();
+    msg.pose.pose.position.y = t.y();
+    msg.pose.pose.position.z = t.z();
+    msg.pose.pose.orientation.x = q.x();
+    msg.pose.pose.orientation.y = q.y();
+    msg.pose.pose.orientation.z = q.z();
+    msg.pose.pose.orientation.w = q.w();
+    odom_pub_->publish(msg);
   }
 
   // The robot sees the map from `map_to_odom`: p_odom = map_to_odom^-1 * p_map.
@@ -523,6 +564,11 @@ protected:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
   rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr seed_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr status_sub_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
+  rclcpp::Subscription<thunder_interfaces::msg::RelocJumpEvent>::SharedPtr reloc_jump_sub_;
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_raw_sub_;
+  std::vector<thunder_interfaces::msg::RelocJumpEvent> jump_events_;
+  std::vector<geometry_msgs::msg::TransformStamped> map_odom_tfs_;
 };
 
 // Bug 3 / 5: the planarity gates, the seed budget and the spawn prior are ROS
@@ -1521,6 +1567,74 @@ TEST_F(GlobalRelocalizationNodeTest, SuspectFallsBackToLocalSearchAfterFailedRec
   EXPECT_TRUE(sawStateMessage("global relocalization accepted"));
 }
 
+// The registration buffer holds up to one cycle (0.5 s) of scans. A LIO fault
+// that strikes while it still contains scans taken BEFORE the jump must drop
+// them: they agree with the last trusted map->odom, so a registration from that
+// guess would "recover" onto stale data (small residual, full rank) and report a
+// trusted pose although odom->base jumped and the cloud moved with it.
+// Deterministic setup: align to a registration cycle that just finished, put two
+// pre-fault scans in the buffer, trigger the fault, add one post-fault scan; the
+// next cycle then sees both kinds.
+TEST_F(GlobalRelocalizationNodeTest, LioFaultDropsPreFaultScansFromRegistrationBuffer)
+{
+  const Eigen::Isometry3d map_to_odom = planar(1.0, 0.5, 0.1);
+  const Eigen::Isometry3d odom_to_base = planar(1.0, 1.0, 0.3);
+  const Eigen::Isometry3d map_to_base = map_to_odom * odom_to_base;
+  startGlobalNode({
+      {"spawn_prior.enabled", true},
+      {"spawn_prior.red", std::vector<double>{
+          map_to_base.translation().x(), map_to_base.translation().y(), yawOf(map_to_base)}},
+    });
+  startDynamicLio(odom_to_base);
+  world_map_to_odom_ = map_to_odom;
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(map_to_odom);}, 20s));
+  spinUntil([] {return false;}, 1000ms);
+
+  // Align to a registration cycle that has just finished (status is published
+  // at its end), then take over the cloud stream.
+  int cycles = status_true_ + status_false_;
+  ASSERT_TRUE(spinUntil([&] {return status_true_ + status_false_ > cycles;}, 3s));
+  cloud_enabled_ = false;
+  cycles = status_true_ + status_false_;
+  const int accepted_before = status_true_;
+
+  // Two scans from before the fault (old odom frame) sit in the buffer ...
+  publishCloud();
+  publishCloud();
+  spinUntil([] {return false;}, 30ms);
+
+  // ... then the LIO jumps 3 m and its odom frame, and the cloud with it, moves
+  // while the robot does not.
+  const Eigen::Isometry3d new_odom_to_base = odom_to_base * planar(3.0, 0.0, 0.0);
+  world_map_to_odom_ = map_to_base * new_odom_to_base.inverse();
+  odom_to_base_ = new_odom_to_base;
+  ASSERT_TRUE(spinUntil([&] {return sawState("SUSPECT");}, 2s));
+  if (status_true_ + status_false_ != cycles) {
+    GTEST_SKIP() << "a registration cycle ran before the fault was seen: the scenario "
+                    "(pre-fault scans still buffered) was not established";
+  }
+
+  // One scan from after the fault (new odom frame).
+  publishCloud();
+  ASSERT_TRUE(spinUntil([&] {return status_true_ + status_false_ > cycles;}, 3s));
+
+  // The cycle that follows the fault may only see the post-fault scan: the
+  // recovery from the last trusted map->odom must fail, not be satisfied by
+  // the stale scans.
+  EXPECT_EQ(status_true_, accepted_before)
+    << "the recovery was accepted although only stale pre-fault scans match it";
+  EXPECT_FALSE(sawStateMessage("recovery accepted"));
+  EXPECT_TRUE(stateIs("SUSPECT"));
+
+  // With the scan stream back, the search around the last trusted map->base
+  // finds the robot, which did not move.
+  cloud_enabled_ = true;
+  ASSERT_TRUE(spinUntil([&] {return sawState("SUSPECT") && stateIs("NORMAL");}, 30s))
+    << last_state_message_;
+  EXPECT_TRUE(settlesAt(map_to_base));
+  EXPECT_TRUE(sawStateMessage("global relocalization accepted"));
+}
+
 // Kidnap: the robot is carried 2.5 m while the LIO odom stays put, so the scans
 // no longer match the prior map. The registrations are well supported (many
 // inliers) but grossly wrong (large mean error): they count as mismatches, the
@@ -2421,6 +2535,13 @@ TEST_F(SelfMapNodeTest, VelocityFaultGoesSuspectAndRecoversAgainstTheSelfMap)
   // The pose sample jumps 3 m (velocity fault); the odom frame, and the scans in it,
   // did not move, so the last trusted map->odom still explains them.
   const Eigen::Isometry3d first_pose = planar(2.0, 2.0, 0.3);
+  // Only the pose sample jumps, the robot stays where it is: the scans keep
+  // seeing the scene from the unmoved position (trueBase() would follow the
+  // glitch and shrink the view to a rank-2 corner, which no recovery can fix).
+  const Eigen::Isometry3d unmoved_base = trueBase();
+  scan_source_ = [this, unmoved_base] {
+      return visibleFrom(map_, walls_, unmoved_base.translation().head<2>());
+    };
   odom_to_base_ = odom_to_base_ * planar(3.0, 0.0, 0.0);
   ASSERT_TRUE(spinUntil([&] {return sawState("SUSPECT");}, 5s));
   // Output is held at the last trusted map->odom while SUSPECT.
@@ -2429,6 +2550,183 @@ TEST_F(SelfMapNodeTest, VelocityFaultGoesSuspectAndRecoversAgainstTheSelfMap)
     << last_state_message_;
   EXPECT_FALSE(sawState("LOST"));
   EXPECT_TRUE(mapToOdomNear(first_pose));
+}
+
+TEST_F(RelocalizationNodeTest, ZeroLatencyLioRestartFreezeViaOdometryCallback)
+{
+  const Eigen::Isometry3d map_to_odom = planar(1.0, 0.5, 0.1);
+  const Eigen::Isometry3d odom_to_base = planar(3.0, 2.0, 0.3);
+  const Eigen::Isometry3d expected_map_to_base = map_to_odom * odom_to_base;
+  startNode({
+      {"spawn_prior.enabled", true},
+      {"spawn_prior.red", std::vector<double>{
+          expected_map_to_base.translation().x(), expected_map_to_base.translation().y(),
+          yawOf(expected_map_to_base)}},
+    });
+  startDynamicLio(odom_to_base);
+  world_map_to_odom_ = map_to_odom;
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(map_to_odom);}, 15s));
+  // Let trusted_base_candidates_ fill past trusted_base_lag_.
+  spinUntil([] {return false;}, 500ms);
+  ASSERT_TRUE(spinUntil([&] {return odom_pub_->get_subscription_count() > 0;}, 5s));
+
+  // Stop the periodic 50 Hz TF so only the odometry callback carries the restart.
+  dynamic_lio_ = false;
+  cloud_enabled_ = false;
+  map_odom_tfs_.clear();
+  jump_events_.clear();
+
+  const rclcpp::Time t_reset = helper_->now();
+  const builtin_interfaces::msg::Time t_reset_msg = t_reset;
+  publishOdometry(Eigen::Isometry3d::Identity(), t_reset_msg);
+
+  // Must freeze synchronously inside odometryCallback well before the 50 ms timer.
+  ASSERT_TRUE(
+    spinUntil([&] {return !map_odom_tfs_.empty() && !jump_events_.empty();}, 40ms));
+
+  EXPECT_TRUE(stateIs("LOST"));
+  bool saw_exact_reset_stamp = false;
+  for (const auto & tf_msg : map_odom_tfs_) {
+    const Eigen::Isometry3d tf_pose = tf2::transformToEigen(tf_msg.transform);
+    const Eigen::Isometry3d old_err = map_to_odom.inverse() * tf_pose;
+    // No post-restart TF may emit the old map->odom (which would teleport map->base).
+    if (rclcpp::Time(tf_msg.header.stamp) == t_reset) {
+      saw_exact_reset_stamp = true;
+      const Eigen::Isometry3d frozen_err = expected_map_to_base.inverse() * tf_pose;
+      EXPECT_LT(frozen_err.translation().head<2>().norm(), 0.05);
+      EXPECT_LT(std::abs(yawOf(frozen_err)), 0.02);
+      EXPECT_GT(old_err.translation().head<2>().norm(), 1.0);
+    }
+  }
+  EXPECT_TRUE(saw_exact_reset_stamp);
+
+  ASSERT_FALSE(jump_events_.empty());
+  EXPECT_TRUE(jump_events_.front().lio_restarted);
+  EXPECT_FALSE(jump_events_.front().pose_trusted);
+  EXPECT_GT(jump_events_.front().jump_translation_m, 1.0F);
+  EXPECT_GE(jump_events_.front().lio_epoch, 1U);
+}
+
+TEST_F(RelocalizationNodeTest, SingleStepSpuriousGicpJumpRejectedDuringTracking)
+{
+  startNode({
+      {"observability.min_sigma_xy", 0.10},
+      {"estimator.q_xy_per_m", 0.5},
+      {"estimator.q_xy_per_s", 0.5},
+      {"estimator.max_correction_translation_m", 1.5},
+      {"max_tracking_step_translation", 0.25},
+      {"max_tracking_step_yaw", 0.20},
+      {"tracking_jump_confirm_count", 2},
+      {"jump_event_translation_thresh", 0.15},
+    });
+  startDynamicLio(Eigen::Isometry3d::Identity());
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(planar(0, 0, 0));}, 15s));
+
+  // Flush initial accumulated cloud and disable automatic cloud timer for deterministic cycles.
+  cloud_enabled_ = false;
+  spinUntil([] {return false;}, 650ms);
+
+  // Move LIO slightly so estimator P grows enough for a 0.40 m shift to pass NIS,
+  // while still exceeding max_tracking_step_translation (0.25 m).
+  // Keep dynamic_lio_ true so publishCloud() stamps scans with last_lio_stamp_
+  // (instead of now() - 10s), and publish an up-to-date odom->base TF before each cloud.
+  odom_to_base_ = planar(1.0, 0.0, 0.0);
+  spinUntil([] {return false;}, 100ms);
+
+  jump_events_.clear();
+  status_true_ = 0;
+  status_false_ = 0;
+
+  // Single spurious scan match shifted by 0.40 m: must be suppressed!
+  world_map_to_odom_ = planar(0.40, 0.0, 0.0);
+  publishDynamicOdomToBase();
+  publishCloud();
+  ASSERT_TRUE(spinUntil([&] {return status_true_ + status_false_ >= 1;}, 3s));
+  EXPECT_EQ(status_false_, 1);
+  EXPECT_EQ(status_true_, 0);
+  EXPECT_TRUE(mapToOdomNear(planar(0.0, 0.0, 0.0)));
+  EXPECT_TRUE(jump_events_.empty());
+  EXPECT_FALSE(sawState("SUSPECT"));
+  EXPECT_FALSE(sawState("LOST"));
+
+  // Next scan agrees with original pose: returns cleanly to NORMAL without jumping.
+  world_map_to_odom_ = planar(0.0, 0.0, 0.0);
+  publishDynamicOdomToBase();
+  publishCloud();
+  ASSERT_TRUE(spinUntil([&] {return status_true_ >= 1 && stateIs("NORMAL");}, 3s));
+  EXPECT_TRUE(mapToOdomNear(planar(0.0, 0.0, 0.0)));
+  EXPECT_TRUE(jump_events_.empty());
+
+  // Two consecutive agreeing scans at +0.40 m: 1st held, 2nd confirmed and emits jump event.
+  // Move LIO slightly again so estimator P reflects motion after the 0.0 m update above.
+  odom_to_base_ = planar(2.0, 0.0, 0.0);
+  spinUntil([] {return false;}, 100ms);
+  status_true_ = 0;
+  status_false_ = 0;
+  world_map_to_odom_ = planar(0.40, 0.0, 0.0);
+  publishDynamicOdomToBase();
+  publishCloud();
+  ASSERT_TRUE(spinUntil([&] {return status_false_ >= 1;}, 3s));
+  EXPECT_TRUE(mapToOdomNear(planar(0.0, 0.0, 0.0)));
+  EXPECT_TRUE(jump_events_.empty());
+
+  publishDynamicOdomToBase();
+  publishCloud();
+  ASSERT_TRUE(spinUntil([&] {
+    const auto tf = lookupMapToOdom();
+    return status_true_ >= 1 && !jump_events_.empty() && tf.has_value() &&
+           tf->transform.translation.x > 0.15;
+  }, 3s));
+  const auto tf = lookupMapToOdom();
+  ASSERT_TRUE(tf.has_value());
+  EXPECT_GT(tf->transform.translation.x, 0.15);
+  ASSERT_EQ(jump_events_.size(), 1U);
+  EXPECT_FALSE(jump_events_.front().lio_restarted);
+  EXPECT_TRUE(jump_events_.front().pose_trusted);
+  EXPECT_GT(jump_events_.front().jump_translation_m, 0.15F);
+}
+
+TEST_F(RelocalizationNodeTest, RelocJumpEventRespectsThresholds)
+{
+  startNode({
+      {"observability.min_sigma_xy", 0.15},
+      {"estimator.q_xy_per_m", 0.5},
+      {"jump_event_translation_thresh", 0.15},
+      {"jump_event_yaw_thresh", 0.15},
+    });
+  startDynamicLio(Eigen::Isometry3d::Identity());
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(planar(0, 0, 0));}, 15s));
+
+  cloud_enabled_ = false;
+  spinUntil([] {return false;}, 650ms);
+  odom_to_base_ = planar(1.5, 0.0, 0.0);
+  spinUntil([] {return false;}, 100ms);
+  jump_events_.clear();
+  status_true_ = 0;
+
+  // Small 0.08 m shift (< 0.15 m): accepted without emitting RelocJumpEvent.
+  world_map_to_odom_ = planar(0.08, 0.0, 0.0);
+  publishCloud();
+  ASSERT_TRUE(spinUntil([&] {return status_true_ >= 1;}, 3s));
+  EXPECT_TRUE(jump_events_.empty());
+
+  // Large recovery from LOST -> NORMAL (> 0.15 m): emits RelocJumpEvent with pose_trusted=true.
+  odom_to_base_ = Eigen::Isometry3d::Identity();
+  publishDynamicOdomToBase();
+  ASSERT_TRUE(spinUntil([&] {return stateIs("LOST");}, 5s));
+  jump_events_.clear();
+
+  const Eigen::Isometry3d recovered = planar(4.0, 1.5, 0.3);
+  world_map_to_odom_ = recovered;
+  ASSERT_TRUE(spinUntil([&] {return initial_pose_pub_->get_subscription_count() > 0;}, 5s));
+  publishInitialPose(recovered);
+  cloud_enabled_ = true;
+  ASSERT_TRUE(spinUntil([&] {return stateIs("NORMAL") && mapToOdomNear(recovered);}, 15s));
+
+  ASSERT_FALSE(jump_events_.empty());
+  EXPECT_FALSE(jump_events_.back().lio_restarted);
+  EXPECT_TRUE(jump_events_.back().pose_trusted);
+  EXPECT_GT(jump_events_.back().jump_translation_m, 0.15F);
 }
 
 }  // namespace

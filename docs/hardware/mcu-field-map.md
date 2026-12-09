@@ -1,6 +1,6 @@
 # MCU Field Map
 
-Schema version: `source-schema-e53e9c4911a03324`.
+Schema version: `source-schema-thunder-v2`.
 
 This contract freezes the owner-approved deployed source implementation schema. It is not a firmware-binary version and is not captured physical serial traffic. Production remains blocked on Task 3 live device, firmware, and time identity.
 
@@ -31,7 +31,10 @@ This contract freezes the owner-approved deployed source implementation schema. 
 | `detect_color` | 1 | bits 0..0 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::ReceivePacketVision.detect_color` |
 | `reset_tracker` | 1 | bits 1..1 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::ReceivePacketVision.reset_tracker` |
 | `rune_enable` | 1 | bits 2..2 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::ReceivePacketVision.rune_enable` |
-| `reserved` | 1 | bits 3..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `rm_serial_driver::ReceivePacketVision.reserved` |
+| `select_relock` | 1 | bits 3..3 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `sentry_hardware_bridge::VisionState.select_relock` |
+| `select_left` | 1 | bits 4..4 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `sentry_hardware_bridge::VisionState.select_left` |
+| `select_right` | 1 | bits 5..5 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `sentry_hardware_bridge::VisionState.select_right` |
+| `reserved` | 1 | bits 6..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `sentry_hardware_bridge::VisionState.reserved` |
 | `roll` | 2 | 4 B | `float32` | True | `little` | 1.0 | `rad` | finite=True | `rm_serial_driver::ReceivePacketVision.roll` |
 | `pitch` | 6 | 4 B | `float32` | True | `little` | 1.0 | `rad` | finite=True | `rm_serial_driver::ReceivePacketVision.pitch` |
 | `yaw` | 10 | 4 B | `float32` | True | `little` | 1.0 | `rad` | finite=True | `rm_serial_driver::ReceivePacketVision.yaw` |
@@ -77,6 +80,8 @@ This contract freezes the owner-approved deployed source implementation schema. 
 | `blue_base_hp` | 31 | 2 B | `uint16` | False | `little` | 1.0 | `hp` | min=0, max=65535 | `rm_serial_driver::ReceivePacketAllRobotHP.blue_base_hp` |
 | `checksum` | 33 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `rm_serial_driver::ReceivePacketAllRobotHP.checksum` |
 
+> RM2027 note: wire layout is unchanged, and enemy per-robot HP fields are populated as `0` by the MCU (only outpost/base and ally HP are active).
+
 ### game_status (`rx`, header `0x5c`, 6 bytes)
 
 | Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
@@ -97,6 +102,77 @@ This contract freezes the owner-approved deployed source implementation schema. 
 | `team_color` | 6 | 1 B | `bool` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::ReceivePacketRobotStatus.team_color` |
 | `is_attacked` | 7 | 1 B | `bool` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::ReceivePacketRobotStatus.is_attacked` |
 | `checksum` | 8 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `rm_serial_driver::ReceivePacketRobotStatus.checksum` |
+
+### chassis_odom (`rx`, header `0x5f`, 19 bytes)
+
+| Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
+|---|---:|---:|---|---|---|---:|---|---|---|
+| `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[95] | `sentry_hardware_bridge::ChassisOdom.header` |
+| `status_flags` | 1 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `bitmask` | min=0, max=255 | `sentry_hardware_bridge::ChassisOdom.status_flags` |
+| `motor_offline_mask` | 2 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `bitmask` | min=0, max=255 | `sentry_hardware_bridge::ChassisOdom.motor_offline_mask` |
+| `power_scale_u8` | 3 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | min=0, max=255 | `sentry_hardware_bridge::ChassisOdom.power_scale_u8` |
+| `power_pred_w` | 4 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `W` | min=0, max=255 | `sentry_hardware_bridge::ChassisOdom.power_pred_w` |
+| `linear_x` | 5 | 4 B | `float32` | True | `little` | 1.0 | `m/s` | finite=True | `sentry_hardware_bridge::ChassisOdom.linear_x` |
+| `linear_y` | 9 | 4 B | `float32` | True | `little` | 1.0 | `m/s` | finite=True | `sentry_hardware_bridge::ChassisOdom.linear_y` |
+| `angular_z` | 13 | 4 B | `float32` | True | `little` | 1.0 | `rad/s` | finite=True | `sentry_hardware_bridge::ChassisOdom.angular_z` |
+| `checksum` | 17 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `sentry_hardware_bridge::ChassisOdom.checksum` |
+
+### referee_self_ext (`rx`, header `0x60`, 25 bytes)
+
+| Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
+|---|---:|---:|---|---|---|---:|---|---|---|
+| `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[96] | `sentry_hardware_bridge::RefereeSelfExt.header` |
+| `valid_flags` | 1 | bits 0..3 | `bitfield` | False | `not_applicable` | 1.0 | `bitmask` | min=0, max=15 | `sentry_hardware_bridge::RefereeSelfExt.valid_flags` |
+| `reserved` | 1 | bits 4..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `sentry_hardware_bridge::RefereeSelfExt.reserved` |
+| `bullet_17mm` | 2 | 2 B | `uint16` | False | `little` | 1.0 | `1` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.bullet_17mm` |
+| `remaining_gold_coin` | 4 | 2 B | `uint16` | False | `little` | 1.0 | `coin` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.remaining_gold_coin` |
+| `heat_limit` | 6 | 2 B | `uint16` | False | `little` | 1.0 | `heat_unit` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.heat_limit` |
+| `cooling_rate` | 8 | 2 B | `uint16` | False | `little` | 1.0 | `heat_unit/s` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.cooling_rate` |
+| `maximum_hp` | 10 | 2 B | `uint16` | False | `little` | 1.0 | `hp` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.maximum_hp` |
+| `rfid_status` | 12 | 4 B | `uint32` | False | `little` | 1.0 | `bitmask` | min=0, max=4294967295 | `sentry_hardware_bridge::RefereeSelfExt.rfid_status` |
+| `rfid_status_2` | 16 | 2 B | `uint16` | False | `little` | 1.0 | `bitmask` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.rfid_status_2` |
+| `hurt_armor_id` | 18 | bits 0..3 | `bitfield` | False | `not_applicable` | 1.0 | `id` | min=0, max=15 | `sentry_hardware_bridge::RefereeSelfExt.hurt_armor_id` |
+| `hurt_type` | 18 | bits 4..7 | `bitfield` | False | `not_applicable` | 1.0 | `enum` | min=0, max=15 | `sentry_hardware_bridge::RefereeSelfExt.hurt_type` |
+| `hit_sequence` | 19 | 2 B | `uint16` | False | `little` | 1.0 | `1` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.hit_sequence` |
+| `chassis_power_limit` | 21 | 2 B | `uint16` | False | `little` | 1.0 | `W` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.chassis_power_limit` |
+| `checksum` | 23 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `sentry_hardware_bridge::RefereeSelfExt.checksum` |
+
+### ally_position (`rx`, header `0x61`, 36 bytes)
+
+| Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
+|---|---:|---:|---|---|---|---:|---|---|---|
+| `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[97] | `sentry_hardware_bridge::AllyPosition.header` |
+| `valid_flags` | 1 | bits 0..0 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `sentry_hardware_bridge::AllyPosition.valid_flags` |
+| `reserved` | 1 | bits 1..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `sentry_hardware_bridge::AllyPosition.reserved` |
+| `hero_x` | 2 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.hero_x` |
+| `hero_y` | 6 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.hero_y` |
+| `engineer_x` | 10 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.engineer_x` |
+| `engineer_y` | 14 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.engineer_y` |
+| `standard_3_x` | 18 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.standard_3_x` |
+| `standard_3_y` | 22 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.standard_3_y` |
+| `standard_4_x` | 26 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.standard_4_x` |
+| `standard_4_y` | 30 | 4 B | `float32` | True | `little` | 1.0 | `m` | finite=True | `sentry_hardware_bridge::AllyPosition.standard_4_y` |
+| `checksum` | 34 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `sentry_hardware_bridge::AllyPosition.checksum` |
+
+### field_event (`rx`, header `0x62`, 28 bytes)
+
+| Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
+|---|---:|---:|---|---|---|---:|---|---|---|
+| `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[98] | `sentry_hardware_bridge::FieldEvent.header` |
+| `valid_flags` | 1 | bits 0..2 | `bitfield` | False | `not_applicable` | 1.0 | `bitmask` | min=0, max=7 | `sentry_hardware_bridge::FieldEvent.valid_flags` |
+| `reserved` | 1 | bits 3..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `sentry_hardware_bridge::FieldEvent.reserved` |
+| `event_data` | 2 | 4 B | `uint32` | False | `little` | 1.0 | `bitmask` | min=0, max=4294967295 | `sentry_hardware_bridge::FieldEvent.event_data` |
+| `event_data_2` | 6 | 4 B | `uint32` | False | `little` | 1.0 | `bitmask` | min=0, max=4294967295 | `sentry_hardware_bridge::FieldEvent.event_data_2` |
+| `sentry_info` | 10 | 4 B | `uint32` | False | `little` | 1.0 | `bitmask` | min=0, max=4294967295 | `sentry_hardware_bridge::FieldEvent.sentry_info` |
+| `sentry_info_2` | 14 | 2 B | `uint16` | False | `little` | 1.0 | `bitmask` | min=0, max=65535 | `sentry_hardware_bridge::FieldEvent.sentry_info_2` |
+| `interaction_cmd_id` | 16 | 2 B | `uint16` | False | `little` | 1.0 | `id` | min=0, max=65535 | `sentry_hardware_bridge::FieldEvent.interaction_cmd_id` |
+| `interaction_sender_id` | 18 | 2 B | `uint16` | False | `little` | 1.0 | `id` | min=0, max=65535 | `sentry_hardware_bridge::FieldEvent.interaction_sender_id` |
+| `interaction_seq` | 20 | 2 B | `uint16` | False | `little` | 1.0 | `1` | min=0, max=65535 | `sentry_hardware_bridge::FieldEvent.interaction_seq` |
+| `interaction_summary_0` | 22 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | min=0, max=255 | `sentry_hardware_bridge::FieldEvent.interaction_summary_0` |
+| `interaction_summary_1` | 23 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | min=0, max=255 | `sentry_hardware_bridge::FieldEvent.interaction_summary_1` |
+| `interaction_summary_2` | 24 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | min=0, max=255 | `sentry_hardware_bridge::FieldEvent.interaction_summary_2` |
+| `interaction_summary_3` | 25 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | min=0, max=255 | `sentry_hardware_bridge::FieldEvent.interaction_summary_3` |
+| `checksum` | 26 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `sentry_hardware_bridge::FieldEvent.checksum` |
 
 ### vision_target (`tx`, header `0xa5`, 52 bytes)
 
@@ -147,16 +223,18 @@ This contract freezes the owner-approved deployed source implementation schema. 
 | `fire_advice` | 21 | 1 B | `bool` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::SendPacketRune.fire_advice` |
 | `checksum` | 22 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `rm_serial_driver::SendPacketRune.checksum` |
 
-### robot_control (`tx`, header `0xa3`, 8 bytes)
+### robot_control (`tx`, header `0xa3`, 16 bytes)
 
 | Field | Offset | Bits/width | Type | Signed | Endian | Scale | Unit | Validity | Source symbol |
 |---|---:|---:|---|---|---|---:|---|---|---|
-| `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[163] | `rm_serial_driver::SendPacketRobotControl.header` |
-| `stop_gimbal_scan` | 1 | bits 0..0 | `bitfield` | False | `not_applicable` | 1.0 | `boolean` | allowed=[0, 1] | `rm_serial_driver::SendPacketRobotControl.stop_gimbal_scan` |
-| `chassis_spin_mode` | 1 | bits 1..1 | `bitfield` | False | `not_applicable` | 1.0 | `enum` | allowed=[0, 1] | `rm_serial_driver::SendPacketRobotControl.chassis_spin_mode` |
-| `reserved` | 1 | bits 2..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `rm_serial_driver::SendPacketRobotControl.reserved` |
-| `chassis_spin_vel` | 2 | 4 B | `float32` | True | `little` | 1.0 | `rad/s` | finite=True | `rm_serial_driver::SendPacketRobotControl.chassis_spin_vel` |
-| `checksum` | 6 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `rm_serial_driver::SendPacketRobotControl.checksum` |
+| `header` | 0 | 1 B | `uint8` | False | `not_applicable` | 1.0 | `1` | allowed=[163] | `sentry_hardware_bridge::RobotControl.header` |
+| `gimbal_mode` | 1 | bits 0..1 | `bitfield` | False | `not_applicable` | 1.0 | `enum` | allowed=[0, 1, 2] | `sentry_hardware_bridge::RobotControl.gimbal_mode` |
+| `chassis_spin_mode` | 1 | bits 2..2 | `bitfield` | False | `not_applicable` | 1.0 | `enum` | allowed=[0, 1] | `sentry_hardware_bridge::RobotControl.chassis_spin_mode` |
+| `reserved` | 1 | bits 3..7 | `bitfield` | False | `not_applicable` | 1.0 | `1` | allowed=[0] | `sentry_hardware_bridge::RobotControl.reserved` |
+| `chassis_spin_vel` | 2 | 4 B | `float32` | True | `little` | 1.0 | `rad/s` | finite=True | `sentry_hardware_bridge::RobotControl.chassis_spin_vel` |
+| `gaze_yaw_world` | 6 | 4 B | `float32` | True | `little` | 1.0 | `rad` | finite=True | `sentry_hardware_bridge::RobotControl.gaze_yaw_world` |
+| `sector_half_span` | 10 | 4 B | `float32` | True | `little` | 1.0 | `rad` | min=0, max=3.1415927410125732, finite=True | `sentry_hardware_bridge::RobotControl.sector_half_span` |
+| `checksum` | 14 | 2 B | `crc16` | False | `little` | 1.0 | `crc16` | min=0, max=65535 | `sentry_hardware_bridge::RobotControl.checksum` |
 
 ## HERO Mapping
 

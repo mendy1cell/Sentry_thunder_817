@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified 2026 Thunder Team
 
 #include "small_gicp_relocalization/small_gicp_relocalization.hpp"
 
@@ -69,6 +70,13 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("init_pose", std::vector<double>{0., 0., 0., 0., 0., 0.});
   this->declare_parameter("input_cloud_topic", "registered_scan");
   this->declare_parameter("seed_topic", "/localization/map_to_odom_seed");
+  this->declare_parameter("odometry_topic", "/localization/odometry");
+  this->declare_parameter("reloc_jump_topic", "/localization/reloc_jump");
+  this->declare_parameter("max_tracking_step_translation", 0.25);
+  this->declare_parameter("max_tracking_step_yaw", 0.20);
+  this->declare_parameter("tracking_jump_confirm_count", 2);
+  this->declare_parameter("jump_event_translation_thresh", 0.15);
+  this->declare_parameter("jump_event_yaw_thresh", 0.15);
   this->declare_parameter("min_registration_inliers", 1);
   this->declare_parameter("max_registration_mean_error", 1.0e9);
   this->declare_parameter("max_iterations", 10);
@@ -114,6 +122,13 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->get_parameter("init_pose", init_pose_);
   this->get_parameter("input_cloud_topic", input_cloud_topic_);
   this->get_parameter("seed_topic", seed_topic_);
+  this->get_parameter("odometry_topic", odometry_topic_);
+  this->get_parameter("reloc_jump_topic", reloc_jump_topic_);
+  this->get_parameter("max_tracking_step_translation", max_tracking_step_translation_);
+  this->get_parameter("max_tracking_step_yaw", max_tracking_step_yaw_);
+  this->get_parameter("tracking_jump_confirm_count", tracking_jump_confirm_count_);
+  this->get_parameter("jump_event_translation_thresh", jump_event_translation_thresh_);
+  this->get_parameter("jump_event_yaw_thresh", jump_event_yaw_thresh_);
   this->get_parameter("min_registration_inliers", min_registration_inliers_);
   this->get_parameter("max_registration_mean_error", max_registration_mean_error_);
   this->get_parameter("max_iterations", max_iterations_);
@@ -153,12 +168,27 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   if (pose_trusted_topic_.empty() || state_topic_.empty()) {
     throw std::invalid_argument("pose_trusted_topic and state_topic must not be empty");
   }
+  if (
+    !std::isfinite(max_tracking_step_translation_) || max_tracking_step_translation_ <= 0.0 ||
+    !std::isfinite(max_tracking_step_yaw_) || max_tracking_step_yaw_ <= 0.0 ||
+    tracking_jump_confirm_count_ < 1 ||
+    !std::isfinite(jump_event_translation_thresh_) || jump_event_translation_thresh_ <= 0.0 ||
+    !std::isfinite(jump_event_yaw_thresh_) || jump_event_yaw_thresh_ <= 0.0)
+  {
+    throw std::invalid_argument("invalid tracking jump suppression / jump event parameters");
+  }
   // Each declares its prefixed parameters and throws std::invalid_argument on
   // invalid values.
   observability_params_ = declareObservabilityParams(*this);
-  estimator_ = MapOdomEstimator(declareEstimatorParams(*this));
+  MapOdomEstimatorParams est_params = declareEstimatorParams(*this);
+  est_params.max_tracking_step_translation_m = max_tracking_step_translation_;
+  est_params.max_tracking_step_yaw_rad = max_tracking_step_yaw_;
+  est_params.tracking_jump_confirm_count = tracking_jump_confirm_count_;
+  estimator_ = MapOdomEstimator(est_params);
   state_machine_ = LocalizationStateMachine(declareStateMachineParams(*this));
   const LioHealthParams lio_health_params = declareLioHealthParams(*this);
+  time_backwards_tolerance_ns_ =
+    static_cast<std::int64_t>(std::llround(lio_health_params.time_backwards_tolerance_s * 1e9));
   lio_health_ = LioHealth(lio_health_params);
   global_params_ = declareGlobalRelocParams(*this);
   if (global_params_.max_accept_mean_error > max_registration_mean_error_) {
@@ -301,12 +331,22 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     seed_topic_, 10,
     std::bind(&SmallGicpRelocalizationNode::seedCallback, this, std::placeholders::_1));
 
+  if (!odometry_topic_.empty()) {
+    odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+      odometry_topic_, rclcpp::SensorDataQoS(),
+      std::bind(&SmallGicpRelocalizationNode::odometryCallback, this, std::placeholders::_1));
+  }
+
   if (publish_status_) {
     status_pub_ = this->create_publisher<std_msgs::msg::Bool>(status_topic_, 10);
   }
   pose_trusted_pub_ = this->create_publisher<std_msgs::msg::Bool>(
     pose_trusted_topic_, rclcpp::QoS(1).reliable().transient_local());
   state_pub_ = this->create_publisher<std_msgs::msg::String>(state_topic_, 10);
+  if (!reloc_jump_topic_.empty()) {
+    reloc_jump_pub_ = this->create_publisher<thunder_interfaces::msg::RelocJumpEvent>(
+      reloc_jump_topic_, rclcpp::QoS(10).reliable().durability_volatile());
+  }
 
   register_timer_ = this->create_wall_timer(
     std::chrono::milliseconds(500),  // 2 Hz
@@ -658,6 +698,14 @@ bool SmallGicpRelocalizationNode::applyRegistration(
   const RegistrationPlan & plan, const RegistrationEval & eval)
 {
   state_machine_.advanceTime(this->now().seconds());
+  const bool had_output =
+    has_published_map_to_odom_ || state_machine_.outputPolicy() != MapOdomSource::kNone;
+  const Eigen::Isometry3d prev_map_to_odom =
+    has_published_map_to_odom_ ?
+    last_published_map_to_odom_ :
+    selectMapToOdom(
+    state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+    latest_odom_to_base_);
   const bool full_rank = eval.finite && eval.obs.valid && eval.obs.full_rank;
   // Used for every attempt that (re)initializes the estimator: seeds, the
   // init_pose alignment and recoveries.
@@ -733,12 +781,24 @@ bool SmallGicpRelocalizationNode::applyRegistration(
         obs.informative = eval.obs.rank > 0 && innovation.valid;
         obs.mismatch = eval.mismatch && obs.informative;
         if (eval.quality_ok && obs.informative && obs.innovation_passed) {
-          if (estimator_.update(eval.z, eval.obs.covariance, eval.obs.basis)) {
+          const TrackingStepResult step = estimator_.checkTrackingStep(
+            eval.z, eval.obs.covariance, eval.obs.basis, innovation);
+          if (!step.allowed) {
+            obs.innovation_passed = false;
+            RCLCPP_WARN_THROTTLE(
+              this->get_logger(), *this->get_clock(), 1000,
+              "GICP tracking jump suppressed pending confirmation (%d/%d): "
+              "step=(%.3f m, %.3f rad)",
+              step.confirmations, tracking_jump_confirm_count_,
+              step.step_translation_m, step.step_yaw_rad);
+          } else if (estimator_.update(eval.z, eval.obs.covariance, eval.obs.basis)) {
             result_t_ = applyPlanarPose(estimator_.pose(), eval.grounded);
             accepted = true;
           } else {
             obs.innovation_passed = false;
           }
+        } else {
+          estimator_.resetTrackingJumpGate();
         }
         if (!accepted && innovation.valid) {
           RCLCPP_DEBUG(
@@ -755,6 +815,20 @@ bool SmallGicpRelocalizationNode::applyRegistration(
       break;
   }
   handleStateChange(changed);
+  if (had_output && state_machine_.outputPolicy() != MapOdomSource::kNone) {
+    const Eigen::Isometry3d new_map_to_odom = selectMapToOdom(
+      state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+      latest_odom_to_base_);
+    if (const auto event = makeJumpEventIfTriggered(
+        prev_map_to_odom, new_map_to_odom, false, this->now()))
+    {
+      if (reloc_jump_pub_) {
+        reloc_jump_pub_->publish(*event);
+      }
+      last_published_map_to_odom_ = new_map_to_odom;
+      has_published_map_to_odom_ = true;
+    }
+  }
   return accepted;
 }
 
@@ -831,6 +905,206 @@ double SmallGicpRelocalizationNode::lioClockSeconds()
     std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+geometry_msgs::msg::TransformStamped SmallGicpRelocalizationNode::buildTransformStamped(
+  const Eigen::Isometry3d & map_to_odom, const builtin_interfaces::msg::Time & stamp) const
+{
+  geometry_msgs::msg::TransformStamped transform_stamped;
+  transform_stamped.header.stamp = stamp;
+  transform_stamped.header.frame_id = map_frame_;
+  transform_stamped.child_frame_id = odom_frame_;
+
+  const Eigen::Vector3d translation = map_to_odom.translation();
+  const Eigen::Quaterniond rotation(map_to_odom.rotation());
+
+  transform_stamped.transform.translation.x = translation.x();
+  transform_stamped.transform.translation.y = translation.y();
+  transform_stamped.transform.translation.z = translation.z();
+  transform_stamped.transform.rotation.x = rotation.x();
+  transform_stamped.transform.rotation.y = rotation.y();
+  transform_stamped.transform.rotation.z = rotation.z();
+  transform_stamped.transform.rotation.w = rotation.w();
+  return transform_stamped;
+}
+
+std::optional<thunder_interfaces::msg::RelocJumpEvent>
+SmallGicpRelocalizationNode::makeJumpEventIfTriggered(
+  const Eigen::Isometry3d & prev_map_to_odom, const Eigen::Isometry3d & new_map_to_odom,
+  bool lio_restarted, const builtin_interfaces::msg::Time & stamp) const
+{
+  const Eigen::Vector3d dp = new_map_to_odom.translation() - prev_map_to_odom.translation();
+  const double jump_trans = std::hypot(dp.x(), dp.y());
+  const double jump_yaw =
+    std::abs(wrapAngle(yawOf(new_map_to_odom) - yawOf(prev_map_to_odom)));
+
+  if (!lio_restarted && jump_trans <= jump_event_translation_thresh_ &&
+    jump_yaw <= jump_event_yaw_thresh_)
+  {
+    return std::nullopt;
+  }
+
+  thunder_interfaces::msg::RelocJumpEvent msg;
+  msg.header.stamp = stamp;
+  msg.header.frame_id = map_frame_;
+  msg.jump_translation_m = static_cast<float>(jump_trans);
+  msg.jump_yaw_rad = static_cast<float>(jump_yaw);
+  msg.lio_restarted = lio_restarted;
+  msg.pose_trusted = state_machine_.trusted();
+  msg.lio_epoch = static_cast<std::uint32_t>(lio_epoch_);
+  return msg;
+}
+
+LioEvent SmallGicpRelocalizationNode::processLioHealthSampleLocked(
+  double now_s, const Eigen::Isometry3d & sample, bool force_restart)
+{
+  const LioEvent event =
+    force_restart ? lio_health_.forceRestart(now_s, sample) : lio_health_.addSample(now_s, sample);
+  bool changed = false;
+  switch (event) {
+    case LioEvent::kNone:
+      latest_odom_to_base_ = sample;
+      has_odom_to_base_ = true;
+      if (state_machine_.trusted()) {
+        last_trusted_map_odom_ = result_t_;
+        has_last_trusted_ = true;
+        trusted_base_candidates_.push_back(result_t_ * sample);
+        while (trusted_base_candidates_.size() > trusted_base_lag_) {
+          last_trusted_map_base_ = trusted_base_candidates_.front();
+          trusted_base_candidates_.pop_front();
+        }
+      }
+      break;
+    case LioEvent::kVelocityFault:
+      // The samples of an unconfirmed fault must not become "trusted".
+      bumpLioEpoch();
+      trusted_base_candidates_.clear();
+      latest_odom_to_base_ = sample;
+      changed = state_machine_.onLioFault(LioFault::kVelocity);
+      break;
+    case LioEvent::kDivergence:
+      // The sample is dropped by LioHealth; keep the last good odom->base.
+      bumpLioEpoch();
+      trusted_base_candidates_.clear();
+      changed = state_machine_.onLioFault(LioFault::kDivergence);
+      break;
+    case LioEvent::kRestart:
+      // Samples before a restart are good, so the newest one is the last
+      // trusted map->base.
+      bumpLioEpoch();
+      if (!trusted_base_candidates_.empty()) {
+        last_trusted_map_base_ = trusted_base_candidates_.back();
+      }
+      trusted_base_candidates_.clear();
+      latest_odom_to_base_ = sample;
+      has_odom_to_base_ = true;
+      changed = state_machine_.onLioRestart();
+      if (state_machine_.hasRecoverySeedHint() && has_last_trusted_) {
+        queueInternalSeed(restartRecoverySeed(last_trusted_map_base_, sample));
+      }
+      break;
+  }
+  handleStateChange(changed);
+  return event;
+}
+
+void SmallGicpRelocalizationNode::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
+{
+  if (!lio_health_enabled_) {
+    return;
+  }
+  if (!msg->header.frame_id.empty() && msg->header.frame_id != odom_frame_) {
+    return;
+  }
+  if (!msg->child_frame_id.empty() && msg->child_frame_id != robot_base_frame_) {
+    return;
+  }
+
+  Eigen::Isometry3d sample = Eigen::Isometry3d::Identity();
+  const auto & p = msg->pose.pose.position;
+  const auto & q_msg = msg->pose.pose.orientation;
+  const Eigen::Quaterniond q(q_msg.w, q_msg.x, q_msg.y, q_msg.z);
+  const bool pose_finite = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+    std::isfinite(q_msg.x) && std::isfinite(q_msg.y) && std::isfinite(q_msg.z) &&
+    std::isfinite(q_msg.w) && q.squaredNorm() > 1e-12;
+  if (pose_finite) {
+    sample.translation() << p.x, p.y, p.z;
+    sample.linear() = q.normalized().toRotationMatrix();
+  } else {
+    sample.matrix().setConstant(std::numeric_limits<double>::quiet_NaN());
+  }
+
+  const std::int64_t stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
+  const builtin_interfaces::msg::Time tf_stamp =
+    stamp_ns > 0 ? msg->header.stamp : builtin_interfaces::msg::Time(this->now());
+  const double now_s = lioClockSeconds();
+
+  std::optional<geometry_msgs::msg::TransformStamped> immediate_tf;
+  std::optional<thunder_interfaces::msg::RelocJumpEvent> jump_event;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state_machine_.advanceTime(this->now().seconds());
+
+    const bool backwards_odom_stamp =
+      stamp_ns > 0 && last_odom_stamp_ns_ > 0 &&
+      (last_odom_stamp_ns_ - stamp_ns) > time_backwards_tolerance_ns_;
+    if (!backwards_odom_stamp && stamp_ns != 0 && last_lio_stamp_ns_ != 0 &&
+      stamp_ns <= last_lio_stamp_ns_)
+    {
+      return;
+    }
+    if (stamp_ns != 0) {
+      last_lio_stamp_ns_ = stamp_ns;
+      last_odom_stamp_ns_ = stamp_ns;
+    }
+
+    const MapOdomSource prev_policy = state_machine_.outputPolicy();
+    const Eigen::Isometry3d prev_map_to_odom =
+      has_published_map_to_odom_ ?
+      last_published_map_to_odom_ :
+      selectMapToOdom(
+      state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+      latest_odom_to_base_);
+
+    const LioEvent ev = processLioHealthSampleLocked(now_s, sample, backwards_odom_stamp);
+    if (ev == LioEvent::kRestart) {
+      if (state_machine_.outputPolicy() != MapOdomSource::kNone) {
+        const Eigen::Isometry3d frozen_map_to_odom = selectMapToOdom(
+          state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+          latest_odom_to_base_);
+        immediate_tf = buildTransformStamped(frozen_map_to_odom, tf_stamp);
+        const Eigen::Isometry3d ref_prev =
+          (has_published_map_to_odom_ || prev_policy != MapOdomSource::kNone) ?
+          prev_map_to_odom :
+          frozen_map_to_odom;
+        jump_event = makeJumpEventIfTriggered(ref_prev, frozen_map_to_odom, true, tf_stamp);
+        last_published_map_to_odom_ = frozen_map_to_odom;
+        has_published_map_to_odom_ = true;
+      } else if (has_last_trusted_) {
+        jump_event = makeJumpEventIfTriggered(
+          prev_map_to_odom, prev_map_to_odom, true, tf_stamp);
+      }
+    } else if (state_machine_.outputPolicy() == MapOdomSource::kFreezeMapBase) {
+      const Eigen::Isometry3d frozen_map_to_odom = selectMapToOdom(
+        state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+        latest_odom_to_base_);
+      immediate_tf = buildTransformStamped(frozen_map_to_odom, tf_stamp);
+      last_published_map_to_odom_ = frozen_map_to_odom;
+      has_published_map_to_odom_ = true;
+    }
+
+    if (lio_stale_) {
+      lio_stale_ = false;
+      publishState();
+    }
+  }
+
+  if (immediate_tf) {
+    tf_broadcaster_->sendTransform(*immediate_tf);
+  }
+  if (jump_event && reloc_jump_pub_) {
+    reloc_jump_pub_->publish(*jump_event);
+  }
+}
+
 void SmallGicpRelocalizationNode::pollLioHealth()
 {
   if (!lio_health_enabled_) {
@@ -848,71 +1122,53 @@ void SmallGicpRelocalizationNode::pollLioHealth()
   }
 
   const double now_s = lioClockSeconds();
-  std::lock_guard<std::mutex> lock(state_mutex_);
-  state_machine_.advanceTime(this->now().seconds());
-  // The timer runs faster than the LIO: the same stamp is the same sample seen
-  // again and must not refresh the staleness. A static transform has no
-  // usable stamp (0) and counts as a new sample every tick.
-  if (sample && (stamp_ns == 0 || stamp_ns != last_lio_stamp_ns_)) {
-    last_lio_stamp_ns_ = stamp_ns;
-    bool changed = false;
-    switch (lio_health_.addSample(now_s, *sample)) {
-      case LioEvent::kNone:
-        latest_odom_to_base_ = *sample;
-        has_odom_to_base_ = true;
-        if (state_machine_.trusted()) {
-          last_trusted_map_odom_ = result_t_;
-          has_last_trusted_ = true;
-          trusted_base_candidates_.push_back(result_t_ * *sample);
-          while (trusted_base_candidates_.size() > trusted_base_lag_) {
-            last_trusted_map_base_ = trusted_base_candidates_.front();
-            trusted_base_candidates_.pop_front();
-          }
-        }
-        break;
-      case LioEvent::kVelocityFault:
-        // The samples of an unconfirmed fault must not become "trusted".
-        bumpLioEpoch();
-        trusted_base_candidates_.clear();
-        latest_odom_to_base_ = *sample;
-        changed = state_machine_.onLioFault(LioFault::kVelocity);
-        break;
-      case LioEvent::kDivergence:
-        // The sample is dropped by LioHealth; keep the last good odom->base.
-        bumpLioEpoch();
-        trusted_base_candidates_.clear();
-        changed = state_machine_.onLioFault(LioFault::kDivergence);
-        break;
-      case LioEvent::kRestart:
-        // Samples before a restart are good, so the newest one is the last
-        // trusted map->base.
-        bumpLioEpoch();
-        if (!trusted_base_candidates_.empty()) {
-          last_trusted_map_base_ = trusted_base_candidates_.back();
-        }
-        trusted_base_candidates_.clear();
-        latest_odom_to_base_ = *sample;
-        has_odom_to_base_ = true;
-        changed = state_machine_.onLioRestart();
-        if (state_machine_.hasRecoverySeedHint() && has_last_trusted_) {
-          queueInternalSeed(restartRecoverySeed(last_trusted_map_base_, *sample));
-        }
-        break;
+  std::optional<thunder_interfaces::msg::RelocJumpEvent> jump_event;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state_machine_.advanceTime(this->now().seconds());
+    // The timer runs faster than the LIO: the same stamp is the same sample seen
+    // again and must not refresh the staleness. Also ignore slightly older TF
+    // samples if /localization/odometry already processed a newer stamp.
+    const bool is_new_tf = sample &&
+      (stamp_ns == 0 || last_lio_stamp_ns_ == 0 || stamp_ns > last_lio_stamp_ns_ ||
+      (last_lio_stamp_ns_ - stamp_ns) > 100000000LL);
+    if (is_new_tf) {
+      last_lio_stamp_ns_ = stamp_ns;
+      const MapOdomSource prev_policy = state_machine_.outputPolicy();
+      const Eigen::Isometry3d prev_map_to_odom =
+        has_published_map_to_odom_ ?
+        last_published_map_to_odom_ :
+        selectMapToOdom(
+        state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+        latest_odom_to_base_);
+      const LioEvent ev = processLioHealthSampleLocked(now_s, *sample, false);
+      if (ev == LioEvent::kRestart && state_machine_.outputPolicy() != MapOdomSource::kNone) {
+        const Eigen::Isometry3d frozen_map_to_odom = selectMapToOdom(
+          state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+          latest_odom_to_base_);
+        const Eigen::Isometry3d ref_prev =
+          (has_published_map_to_odom_ || prev_policy != MapOdomSource::kNone) ?
+          prev_map_to_odom :
+          frozen_map_to_odom;
+        jump_event = makeJumpEventIfTriggered(ref_prev, frozen_map_to_odom, true, this->now());
+      }
     }
-    handleStateChange(changed);
-  }
 
-  const bool stale = lio_health_.isStale(now_s);
-  if (stale != lio_stale_) {
-    lio_stale_ = stale;
-    if (stale) {
-      RCLCPP_WARN(
-        this->get_logger(), "LIO odom->base (%s -> %s) is stale", odom_frame_.c_str(),
-        robot_base_frame_.c_str());
-    } else {
-      RCLCPP_DEBUG(this->get_logger(), "LIO odom->base is live again");
+    const bool stale = lio_health_.isStale(now_s);
+    if (stale != lio_stale_) {
+      lio_stale_ = stale;
+      if (stale) {
+        RCLCPP_WARN(
+          this->get_logger(), "LIO odom->base (%s -> %s) is stale", odom_frame_.c_str(),
+          robot_base_frame_.c_str());
+      } else {
+        RCLCPP_DEBUG(this->get_logger(), "LIO odom->base is live again");
+      }
+      publishState();
     }
-    publishState();
+  }
+  if (jump_event && reloc_jump_pub_) {
+    reloc_jump_pub_->publish(*jump_event);
   }
 }
 
@@ -931,28 +1187,14 @@ void SmallGicpRelocalizationNode::publishTransform()
     map_to_odom = selectMapToOdom(
       state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
       latest_odom_to_base_);
+    last_published_map_to_odom_ = map_to_odom;
+    has_published_map_to_odom_ = true;
   }
 
-  geometry_msgs::msg::TransformStamped transform_stamped;
   // Stamp with the node clock (sim time aware), not the last scan time: the
   // scan time freezes when the cloud stops, which would make tf consumers see
   // an ever older map->odom.
-  transform_stamped.header.stamp = this->now();
-  transform_stamped.header.frame_id = map_frame_;
-  transform_stamped.child_frame_id = odom_frame_;
-
-  const Eigen::Vector3d translation = map_to_odom.translation();
-  const Eigen::Quaterniond rotation(map_to_odom.rotation());
-
-  transform_stamped.transform.translation.x = translation.x();
-  transform_stamped.transform.translation.y = translation.y();
-  transform_stamped.transform.translation.z = translation.z();
-  transform_stamped.transform.rotation.x = rotation.x();
-  transform_stamped.transform.rotation.y = rotation.y();
-  transform_stamped.transform.rotation.z = rotation.z();
-  transform_stamped.transform.rotation.w = rotation.w();
-
-  tf_broadcaster_->sendTransform(transform_stamped);
+  tf_broadcaster_->sendTransform(buildTransformStamped(map_to_odom, this->now()));
 }
 
 void SmallGicpRelocalizationNode::initialPoseCallback(
@@ -1329,6 +1571,11 @@ void SmallGicpRelocalizationNode::bumpLioEpoch()
   ++lio_epoch_;
   // The scans in the buffer belong to the odom frame before the fault.
   clearScanBuffer();
+  // Same for the scans accumulated for the next registration cycle: they still
+  // agree with the last trusted map->odom, so a recovery from that guess would
+  // be satisfied by stale data and report a trusted pose after the jump.
+  // (Callers hold state_mutex_, like registeredPcdCallback.)
+  accumulated_cloud_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
 }
 
 void SmallGicpRelocalizationNode::clearScanBuffer()
@@ -1630,6 +1877,14 @@ void SmallGicpRelocalizationNode::applyGlobalResult(const GlobalSearchResult & r
 
   char text[320];
   if (result.outcome == GlobalOutcome::kAccepted) {
+    const bool had_output =
+      has_published_map_to_odom_ || state_machine_.outputPolicy() != MapOdomSource::kNone;
+    const Eigen::Isometry3d prev_map_to_odom =
+      has_published_map_to_odom_ ?
+      last_published_map_to_odom_ :
+      selectMapToOdom(
+      state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+      latest_odom_to_base_);
     adoptResult(result.eval);
     // A verified pose supersedes whatever seed was still being retried.
     pending_seed_.clear();
@@ -1646,6 +1901,20 @@ void SmallGicpRelocalizationNode::applyGlobalResult(const GlobalSearchResult & r
     RCLCPP_INFO(this->get_logger(), "%s", text);
     global_status_.clear();
     handleStateChange(state_machine_.onSeedAccepted(), text);
+    if (had_output && state_machine_.outputPolicy() != MapOdomSource::kNone) {
+      const Eigen::Isometry3d new_map_to_odom = selectMapToOdom(
+        state_machine_.state(), result_t_, last_trusted_map_odom_, last_trusted_map_base_,
+        latest_odom_to_base_);
+      if (const auto event = makeJumpEventIfTriggered(
+          prev_map_to_odom, new_map_to_odom, false, this->now()))
+      {
+        if (reloc_jump_pub_) {
+          reloc_jump_pub_->publish(*event);
+        }
+        last_published_map_to_odom_ = new_map_to_odom;
+        has_published_map_to_odom_ = true;
+      }
+    }
     return;
   }
 

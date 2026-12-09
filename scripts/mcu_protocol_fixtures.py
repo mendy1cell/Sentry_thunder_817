@@ -53,6 +53,10 @@ def _decode_uint16(frame: bytes, field: Field) -> int:
     return int.from_bytes(frame[field.offset : field.offset + 2], "little")
 
 
+def _decode_uint32(frame: bytes, field: Field) -> int:
+    return int.from_bytes(frame[field.offset : field.offset + 4], "little")
+
+
 def _decode_float32(frame: bytes, field: Field) -> float:
     return _float32(frame, field.offset)
 
@@ -63,6 +67,7 @@ DECODERS: Final[dict[WireType, FieldDecoder]] = {
     WireType.UINT8: _decode_byte,
     WireType.BOOL: _decode_byte,
     WireType.UINT16: _decode_uint16,
+    WireType.UINT32: _decode_uint32,
     WireType.CRC16: _decode_uint16,
     WireType.FLOAT32: _decode_float32,
 }

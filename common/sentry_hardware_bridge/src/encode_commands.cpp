@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "sentry_hardware_bridge/encoder.hpp"
 
@@ -103,18 +104,38 @@ EncodeResult encode(const RobotControl &packet,
   if (!detail::version_supported(schema_version)) {
     return version_error(kind);
   }
-  if (!detail::finite(packet.chassis_spin_velocity.value)) {
-    return nonfinite_error(kind, "chassis_spin_vel");
+  if (packet.gimbal_mode > kGimbalModeLockBearing) {
+    return detail::encode_error(ProtocolErrorCode::out_of_range, kind,
+                                "gimbal_mode",
+                                "gimbal_mode must be 0, 1, or 2");
   }
   if (packet.chassis_spin_mode > kChassisSpinModeConstant) {
     return detail::encode_error(ProtocolErrorCode::out_of_range, kind,
                                 "chassis_spin_mode",
                                 "spin mode must be 0 (sine) or 1 (constant)");
   }
+  if (!detail::finite(packet.chassis_spin_velocity.value)) {
+    return nonfinite_error(kind, "chassis_spin_vel");
+  }
+  if (!detail::finite(packet.gaze_yaw_world.value)) {
+    return nonfinite_error(kind, "gaze_yaw_world");
+  }
+  if (!detail::finite(packet.sector_half_span.value)) {
+    return nonfinite_error(kind, "sector_half_span");
+  }
+  if (packet.sector_half_span.value < 0.0F ||
+      packet.sector_half_span.value > kMaxSectorHalfSpanRad) {
+    return detail::encode_error(ProtocolErrorCode::out_of_range, kind,
+                                "sector_half_span",
+                                "sector_half_span must be in [0, pi]");
+  }
   auto bytes = detail::frame_for(kind);
-  bytes[1] = static_cast<std::uint8_t>((packet.stop_gimbal_scan ? 1U : 0U) |
-                                       (packet.chassis_spin_mode << 1U));
+  bytes[1] = static_cast<std::uint8_t>(
+      (packet.gimbal_mode & 0x03U) |
+      ((packet.chassis_spin_mode & 0x01U) << 2U));
   detail::write_f32(bytes, 2U, packet.chassis_spin_velocity.value);
+  detail::write_f32(bytes, 6U, packet.gaze_yaw_world.value);
+  detail::write_f32(bytes, 10U, packet.sector_half_span.value);
   return detail::finish(std::move(bytes));
 }
 

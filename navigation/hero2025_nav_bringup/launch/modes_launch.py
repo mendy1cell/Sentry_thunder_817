@@ -322,6 +322,11 @@ def generate_launch_description():
             # on /tracker/target for target_adapter (no ROS tracker is started
             # by this bringup; vision/autoaim is a separate process).
             'shm_publish_selected_target_topic': '/tracker/target',
+            # 0x5F wheel odometry -> /chassis/wheel_odom. Off by default; the
+            # consumers (small_point_lio use_wheel_odom, AutoAim) have their
+            # own switches, so this only controls whether it is published.
+            'publish_wheel_odom': ParameterValue(
+                LaunchConfiguration('publish_wheel_odom'), value_type=bool),
             'chassis_linear_gain': ParameterValue(
                 LaunchConfiguration('chassis_linear_gain'), value_type=float),
             'chassis_axis_rotation_deg': ParameterValue(
@@ -507,6 +512,10 @@ def generate_launch_description():
                         '(counter-clockwise, degrees) to match the firmware '
                         'axes (vx=left, vy=back on this car: use -90.0 until '
                         'the firmware is fixed, then back to 0.0)'),
+        DeclareLaunchArgument(
+            'publish_wheel_odom', default_value='false',
+            description='hardware_bridge only: publish the MCU 0x5F wheel '
+                        'odometry on /chassis/wheel_odom (default off)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument(
             'bench_fixture', default_value='false',

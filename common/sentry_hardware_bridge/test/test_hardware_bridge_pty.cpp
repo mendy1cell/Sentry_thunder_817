@@ -197,7 +197,12 @@ TEST_F(HardwareBridgePty, TwistSpinCrossesPtyAndWatchdogStopsBothFrames) {
   const auto spin_frame = [](float speed) {
     return std::get<sentry_hardware_bridge::EncodedFrame>(
         sentry_hardware_bridge::encode(
-            sentry_hardware_bridge::RobotControl{false, {speed}, 1U},
+            sentry_hardware_bridge::RobotControl{
+                sentry_hardware_bridge::kGimbalModeAutoPatrol,
+                {speed},
+                sentry_hardware_bridge::kChassisSpinModeConstant,
+                {0.0F},
+                {0.0F}},
             sentry_hardware_bridge::kSupportedSchemaVersion)).bytes;
   };
   auto expected_start = spin_frame(0.0F);

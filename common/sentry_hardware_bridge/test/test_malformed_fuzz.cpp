@@ -81,6 +81,22 @@ struct ReencodeVisitor {
     return std::nullopt;
   }
   std::optional<std::vector<std::uint8_t>>
+  operator()(const sentry_hardware_bridge::ChassisOdom &) const {
+    return std::nullopt;
+  }
+  std::optional<std::vector<std::uint8_t>>
+  operator()(const sentry_hardware_bridge::RefereeSelfExt &) const {
+    return std::nullopt;
+  }
+  std::optional<std::vector<std::uint8_t>>
+  operator()(const sentry_hardware_bridge::AllyPosition &) const {
+    return std::nullopt;
+  }
+  std::optional<std::vector<std::uint8_t>>
+  operator()(const sentry_hardware_bridge::FieldEvent &) const {
+    return std::nullopt;
+  }
+  std::optional<std::vector<std::uint8_t>>
   operator()(const sentry_hardware_bridge::VisionTarget &value) const {
     return bytes(sentry_hardware_bridge::encode(
         value, sentry_hardware_bridge::kSupportedSchemaVersion));
@@ -152,14 +168,14 @@ TEST(Malformed, RejectsReservedBoolNanAndInfinityAfterValidCrc) {
   // bytes.
   const auto container = fixtures();
   std::vector<std::uint8_t> reserved(container.begin(), container.begin() + 28);
-  reserved[1] |= 0x08U;
+  reserved[1] |= 0x40U;
   finish_crc(reserved);
   std::vector<std::uint8_t> boolean(container.begin() + 93,
                                     container.begin() + 103);
   boolean[6] = 2U;
   finish_crc(boolean);
   auto nan = reserved;
-  nan[1] = 0x07U;
+  nan[1] = 0x3FU;
   write_bits(nan, 2U, 0x7FC00000U);
   finish_crc(nan);
   auto infinity = nan;
@@ -184,22 +200,74 @@ TEST(Malformed, RejectsReservedBoolNanAndInfinityAfterValidCrc) {
             sentry_hardware_bridge::ProtocolErrorCode::nonfinite_value);
 }
 
-TEST(Malformed, RejectsReservedFlagBitsInRobotControlAfterValidCrc) {
-  // Given: the golden robot_control frame with reserved flag bit 2 set and a
-  // repaired CRC.
+TEST(Malformed, RejectsReservedFlagBitsAndInvalidFieldsInV2PacketsAfterValidCrc) {
   const auto container = fixtures();
-  std::vector<std::uint8_t> control(container.begin() + 206,
-                                    container.begin() + 214);
-  control[1] |= 0x04U;
-  finish_crc(control);
 
-  // When: the structurally complete frame crosses the decoder boundary.
-  const auto bad_flags = rejected(control);
-
-  // Then: it is a typed reserved-bits error, not a silently accepted frame.
+  // 0xA3 robot_control: reserved bit 3 set, gimbal_mode == 3, sector_half_span > pi.
+  std::vector<std::uint8_t> control_reserved(container.begin() + 314,
+                                             container.begin() + 330);
+  control_reserved[1] |= 0x08U;
+  finish_crc(control_reserved);
+  const auto bad_flags = rejected(control_reserved);
   EXPECT_EQ(bad_flags.code,
             sentry_hardware_bridge::ProtocolErrorCode::reserved_bits_set);
   EXPECT_EQ(bad_flags.field, "flags");
+
+  std::vector<std::uint8_t> control_mode(container.begin() + 314,
+                                         container.begin() + 330);
+  control_mode[1] = (control_mode[1] & 0xFCU) | 0x03U;
+  finish_crc(control_mode);
+  const auto bad_mode = rejected(control_mode);
+  EXPECT_EQ(bad_mode.code,
+            sentry_hardware_bridge::ProtocolErrorCode::out_of_range);
+  EXPECT_EQ(bad_mode.field, "gimbal_mode");
+
+  std::vector<std::uint8_t> control_span(container.begin() + 314,
+                                         container.begin() + 330);
+  write_bits(control_span, 10U, 0x40800000U); // 4.0f > pi
+  finish_crc(control_span);
+  const auto bad_span = rejected(control_span);
+  EXPECT_EQ(bad_span.code,
+            sentry_hardware_bridge::ProtocolErrorCode::out_of_range);
+  EXPECT_EQ(bad_span.field, "sector_half_span");
+
+  // 0x5F chassis_odom: non-finite linear_x
+  std::vector<std::uint8_t> odom_nan(container.begin() + 103,
+                                     container.begin() + 122);
+  write_bits(odom_nan, 5U, 0x7FC00000U);
+  finish_crc(odom_nan);
+  EXPECT_EQ(rejected(odom_nan).code,
+            sentry_hardware_bridge::ProtocolErrorCode::nonfinite_value);
+
+  // 0x60 referee_self_ext: reserved bit 4 set
+  std::vector<std::uint8_t> ext_res(container.begin() + 122,
+                                    container.begin() + 147);
+  ext_res[1] |= 0x10U;
+  finish_crc(ext_res);
+  EXPECT_EQ(rejected(ext_res).code,
+            sentry_hardware_bridge::ProtocolErrorCode::reserved_bits_set);
+
+  // 0x61 ally_position: reserved bit 1 set and non-finite hero_x
+  std::vector<std::uint8_t> ally_res(container.begin() + 147,
+                                     container.begin() + 183);
+  ally_res[1] |= 0x02U;
+  finish_crc(ally_res);
+  EXPECT_EQ(rejected(ally_res).code,
+            sentry_hardware_bridge::ProtocolErrorCode::reserved_bits_set);
+  std::vector<std::uint8_t> ally_inf(container.begin() + 147,
+                                     container.begin() + 183);
+  write_bits(ally_inf, 2U, 0x7F800000U);
+  finish_crc(ally_inf);
+  EXPECT_EQ(rejected(ally_inf).code,
+            sentry_hardware_bridge::ProtocolErrorCode::nonfinite_value);
+
+  // 0x62 field_event: reserved bit 3 set
+  std::vector<std::uint8_t> evt_res(container.begin() + 183,
+                                    container.begin() + 211);
+  evt_res[1] |= 0x08U;
+  finish_crc(evt_res);
+  EXPECT_EQ(rejected(evt_res).code,
+            sentry_hardware_bridge::ProtocolErrorCode::reserved_bits_set);
 }
 
 TEST(Fuzz, DeterministicFramesNeverThrowAndAcceptedTxReencodeExactly) {

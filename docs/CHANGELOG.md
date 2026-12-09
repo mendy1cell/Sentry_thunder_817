@@ -5,10 +5,90 @@
 ## 待办（已记录，暂不实施）
 
 - ~~**LOST 下用大半径先验消除对称歧义**（2026-10-24 记录）~~ **已完成**（同日，见下面“LOST 先用最后可信位姿做限制搜索”一条）。实现时没有采用“全图搜索被判歧义后再重新验证”，而是反过来：`LOST` 先做以最后可信位姿为中心的限制搜索，限制搜索歧义就直接拒绝，不升级到全图搜索。UWB 的 `gate` 模式接入后仍可作为对称点的另一种消歧手段。
-- **LIO 重启时 map->base 有一个周期（<=50 ms）的瞬态错误**（2026-10-24 记录）
+- ~~**LIO 重启时 map->base 有一个周期（<=50 ms）的瞬态错误**（2026-10-24 记录）~~ **已修复**（2026-12-09，见下面第一条；只在合成场景验证过，没有实车验证）
   - 现象：LIO 重启时 `odom->base` 被重置，而 `map->odom` 仍是旧值，节点要到下一次 20 Hz 轮询才冻结输出；导航侧在该窗口内读 TF 会看到约 5 m 的瞬移，可视化报告里表现为一条直线和错位的 LIO RESTART/LOST 标记（真实 bag 证据：路径样本 t=97.99 s 的 map 位置 (0.01, 0.05) 夹在 (5.10, 0.62) 的样本之间）。
   - 方向：在 `publishTransform` 里发布前先检查本周期的 `odom->base` 是否是重启特征，或者让输出在同一次轮询里先判断再发布。需要改的是节点的发布路径，不是状态机。
   - 触发条件：导航侧或可视化报告被这个瞬移误导时再做。
+
+## 2026-12-09 兜底版对齐新下位机，并同步 1208 的重定位修复
+
+这个仓库只做保底，大改动在 `Sentry_thunder_1208`。本批是最小搬运：不引入协议 v2 共享内存、新话题族、底盘仲裁和双脑决策栈。
+
+- **下位机协议 v2（`sentry_hardware_bridge` 串口层，逐文件取自 1208）**
+  - `0xA3` 变为 16 字节：`gimbal_mode`（0 巡逻 / 1 扇区扫视 / 2 定向凝视）、`chassis_spin_mode` 移到 bit2，新增 `gaze_yaw_world`、`sector_half_span`。**旧的 8 字节 `0xA3` 新固件不认。**
+  - 上行新增 `0x5F`（轮速，19 B）、`0x60~0x62`（裁判扩展），`0x5A` 放开 bit3..5。固件开启 `0x5F` 后如果上位机不识别，会被当成未知字节丢弃，并干扰流同步。
+  - `RobotControl.msg` 取 1208 的版本：新增 `gimbal_mode`、`gaze_yaw_world`、`sector_half_span`；`stop_gimbal_scan` 保留但**已废弃、不再下发**（新固件没有"停止扫描"状态）。`decision/bt` 的 `tovision_adapter` 本来就只发 `false`，行为不变。
+  - schema 改为 `source-schema-thunder-v2`，`mcu_protocol.yaml`、`mcu-field-map.md`、golden 帧、协议校验脚本、`sentry27*.yaml` 的 `packet-schema` 同步。
+- **轮速开关**：`hardware_bridge` 新增参数 `publish_wheel_odom`（默认 `false`，launch 参数同名）。关闭时 `0x5F` 只解码丢弃，不发布；打开时发布 `/chassis/wheel_odom`（`TwistWithCovarianceStamped`，`base_link`，协方差随限功/制动/离线放大，`angular_z` 恒为 0）。是否使用由消费方自己决定（`small_point_lio` 的 `use_wheel_odom` 在本仓库没有，AutoAim 不读）。`0x60~0x62` 只做帧校验，不发布。
+- **重定位（`small_gicp_relocalization`，取自 1208，代码未改）**
+  - 订阅 `/localization/odometry`，LIO 重启时在回调里立即冻结 `map->odom`（原来最多晚 50 ms，约 5 m 瞬移）。
+  - 行驶中超过 0.25 m 的单步修正需连续两次一致才接受；大跳变发布 `RelocJumpEvent`（`/localization/reloc_jump`，没人订阅也无影响，`reloc_jump_topic` 置空可关闭）。
+  - 修复 LIO 故障时 `bumpLioEpoch()` 没清 `accumulated_cloud_` 的问题：故障前的旧点云会让"快速恢复"误判成功，节点回到 NORMAL、`pose_trusted` 为真，但 `map->base` 已偏几米。
+  - 为 `RelocJumpEvent` 新增只含这一个消息的 `common/thunder_interfaces`（包名与 1208 相同，合并时是子集）。
+- **验证**：`sentry_hardware_bridge` 与 `small_gicp_relocalization` 重新编译；重定位测试 346 个 0 失败（含节点测试 58 个）；桥接测试新增 2 个轮速开关用例（关：不发布且帧被解析；开：发布并随状态位放大协方差）。`validate_package_matrix`、`validate_mcu_protocol --check-doc`、`validate_relocalization_imports`、`validate_runtime_contracts` 通过。
+- **没有验证 / 没做**：没有接实车；新固件没有烧录测试；`gaze_yaw_world` / 扇区扫视只是协议层打通，本仓库没有任何节点会发非零 `gimbal_mode`；`/chassis/health`、`/referee/*` 扩展话题不在本仓库。
+
+## 2026-12-08 导航与控制 2.0 m/s 升级细则融入顶层架构（只写文档，没有改代码）
+
+- 新增 `docs/deployment/nav-control-upgrade-plan.md` 并同步更新 `docs/architecture/top-level-design.md`（§1.4、§2、§4.3、§5.2、§6），将「轨迹投影限滞采样 + 4 状态一阶惯性/延迟补偿平移 MPC + 限功/陀螺耦合预算 + 脱机机载点云动态障碍策略 + L4 轻量场地拓扑路网」正式纳入 P1/P2 升级路线。
+- 关键架构取舍：
+  - **否决独立“角速度 MPC”**：本车四舵轮近似正方形（外接圆 0.37 m）+ 独立双 Yaw 云台，`enable_yaw_tracking: false` 且 `forward_input_angular_z: False`，反向将现 6 状态 MPC 裁为纯 4 状态平移 MPC，旋转由 `chassis_arbiter`（含平动优先降陀螺速度预算协调）与固件 `0xA3` 三级仲裁负责。
+  - **控制升级 P1 核心**：先落空间局部投影限滞采样 + Frenet 切/法向误差解耦 + 跳变门控（零硬件依赖），待 `0x5F` 轮速 ESKF 闭环并实车辨识 $(\tau, t_d)$ 后升级一阶惯性 + 输入队列 Smith 延迟预测 + Jerk 护舵轮惩罚 + `power_scale` 防饱和，并评估旁路冗余的开环 `velocity_smoother`；可选在 `chassis_arbiter` 内加 50 Hz 机载点云 TTC/CBF 安全盾（默认带开关不保守）。
+  - **MINCO 动态障碍与拓扑路网边界**：明确局部动态避障**绝不依赖裁判系统 `0x61` 队友坐标**（赛场常缺测、~1 Hz 高延迟且不含敌车），按 2.0 m/s 实车录包数据决定是否启用基于先验静态 PCD 背景差分 + 机载 Mid-360 点云 2D 聚类短窗（0.5~1.0 s）跟踪的时空动态代价；保留 `SmacPlanner2D`（0.05 m）不硬换纯 JPS，将轻量 RMUC 场地拓扑路网与同伦滞回置于 P2 的 L4 决策协调层。
+  - **新一代命名统一（`hero` / `pb` → `thunder_*`）**：新增总纲 §5.5 与执行细则 §5（N0 原子批次），明确 P1 起始以零逻辑改动独立批次将 4 个主力导航包（`hero2025_nav_bringup`、`hero_mpc_controller`、`pb_minco_smoother`、`pb_nav2_plugins`）及插件/命名空间统一更名为 `thunder_*`（`hero_lidar_scan` 直接退役，`pb_rm_simulation` 保留原名），P2 新增包默认采用 `thunder_*` 前缀，并硬性规定保留原上游派生文件的 Copyright/License 声明与 `SOURCE.md`。
+- 没有做的：未修改任何业务代码、配置或固件。
+
+## 2026-12-07 整机顶层架构设计总纲冻结（只写文档，没有改代码）
+
+- 新增 `docs/architecture/top-level-design.md`：收敛近两个月分散在导航、重定位、轮速、自瞄、RL 决策大脑与最新 RM2027 固件上的全部设想，冻结为五层双总线「大脑（战略决策层）↔ 决策协调 ↔ 小脑（战术执行层）」顶层架构，作为后续所有子规划的唯一上位依据。
+- 已拍板的关键决策：
+  - **D1 跑打口径**：AutoAim 用 `0x5F` 剥离自车速度，`0xA5` 仅发纯对地绝对目标状态；MCU 500 Hz RK4 弹道本地叠加自车速度。
+  - **D2 云台仲裁**：升级固件 `0xA3` 实现「火控锁定 > 战术定向/扇区重搜 > 默认大 Yaw 巡逻」三级仲裁，并对大 Yaw 转向加角加速度限幅保护车顶 Mid-360 IMU。
+  - **D3 战略任务集**：能量机关（`ACTIVATE_RUNE` / `0xA6`）与前哨站、中心区、基地攻防共同作为一等公民任务纳入统一 `MissionTask` 协议。
+  - **D4 底层收口**：`small_point_lio` 确立为唯一主力 LIO，规划退役 `super_lio` 与停用死包；P0 一次性对齐 `0x5F`（100 Hz）、`0x5A` bit3..5 与 RM2027 裁判扩展包 `0x60~62`（同时记录 RM2027 `0x0003` 不再含敌方单车血量的重要约束）。
+  - **D5 决策树退化路径**：明确 `direct_bt`（应急单树）/ `bt_brain`（决策树大脑，RL 上线前主力 + 运行时热备）/ `rl_shadow`（影子验证）/ `rl_brain`（RL 主控 + `<100 ms` 自动热退化至 `bt_brain`）四级路径。
+- 没有做的：未修改任何业务代码、配置或固件。
+
+## 2026-12-07 自瞄追踪器进阶方向设想记录（只写文档，没有改代码）
+
+- 新增 `docs/deployment/autoaim-tracker-upgrade-vision.md`：核对现有自瞄（12 维 UKF 递推滤波 + 双板锁半径，无因子图、无变速周期 FFT/拟合），记录“UKF 前端关联/初值 + 原始 PnP 滑窗联合优化（可用现有 Ceres）+ 带残差门控的短窗变速周期预测”的设计方向与避坑约束。
+- 核心约束：严禁将 UKF 输出直接当观测喂给因子图（防信息重复计数）；短窗暴露下慎用长窗 FFT，优先残差门控的周期拟合，并留意 `0xA5` 当前只传常角速度 `v_yaw` 的协议边界。优先级次于跑打轮速补偿，建议先用 `estimator_record` MCAP 实测定位主误差。
+- 没有做的：未修改任何视觉或协议代码。
+
+## 2026-12-07 轮速里程计全链路打通与双消费端解耦规划（只写文档，没有改代码）
+
+- 新增 `docs/deployment/wheel-odom-integration-plan.md`：核实最新下位机（`/home/ben/VSG/reference/thunder_sentry_mcu`）、上位机 `sentry_hardware_bridge` 与 `small_point_lio` 现状，并记录上游参考项目（`hyheiyue/rose_navigation`、`Functionhx/Batch-LIO`、`hku-mars/DALIO`）及 RoboWalker RMUC2025 方案的借鉴边界。
+- 核心结论：底层 `0x5F` 采集与分发收口在 `sentry_hardware_bridge`（一源双发：ROS `/chassis/wheel_odom` 给 `small_point_lio` ESKF，SHM `/sentry_b2v` 环形缓冲给未来 AutoAim 跑打），上层导航与自瞄各自独立消费，自瞄不依赖 LIO。
+- 关键坑点与约束：`0x5F.angular_z` 是底盘小陀螺角速度、不是 `base_link` 角速度，只融 `(linear_x, linear_y)` 并用滤波器 `x.omg` 做杆臂补偿；`0x5F` 线速度在大 yaw 系，AutoAim 需用 `0x5E.big_yaw_abs` 旋转对齐；需同步处理大 yaw 离线清 `odom_valid` 以及新固件 `0x5A` bit3..5 选靶位与 bridge 的校验冲突。
+- 补充记录（DALIO 退化抑制与既有 Bug）：阶段 2 计划在 `small_point_lio` 中配合加入借鉴 DALIO 的**滑窗 3×3 分块可观测子空间退化抑制**（仅在退化时直接对已累加的 `HTRH`/`HTRz` 做块投影，不重扫点云，整套轮速+退化抑制增量约 +0.5%~1.5% 单核 CPU / <1 MB 内存），并一并修复 `eskf.h:364,373` 加速度计饱和检查误用 `satu_check[i]`（漏 `+ 3`）的既有 Bug。
+- 没有做的：未修改任何固件或上位机源码。
+
+## 2026-11-14 决策“大脑”设想记录（只写文档，没有改代码）
+
+- 新增 `docs/deployment/rl-decision-brain-vision.md`：记录用户的初步设想（目标赛事 RMUC；导航目标由模型自己决定；开火交给视觉；希望决策能指挥云台和发射方向；泛化成“大脑”；以后接雷达站全局视角）、已核实的现状、设计约束、初步架构和未决问题。
+- 要点：实车上 `bullet_17mm` 恒为 0（MCU 上行协议没有弹量、热量上限、队友位置）；固件云台扫描是编译期固定的，`stop_gimbal_scan` 固件没有读取，上位机现在没有指挥云台的路径；模型输出的 5 秒位移幅值（约 7 米）与实车 0.5 m/s 的速度上限不匹配，后处理只能取方向。
+- 没有做的：没有拼观测、没有推理、没有训练改动。未决问题见文档第 5 节。
+
+## 2026-11-14 RMUL 行为树、小陀螺节点、清理旧行为树 XML
+
+### 改动
+- **新增 `decision/bt/config/xml/RMUL_26_11_13.xml`**：RMUL 单独设计的树。非比赛阶段待命；`stage==4` 且 `stage_time>0` 才执行比赛逻辑；血量 <=230 回补给点、>300 退出（`DoubleCheckValue` 锁存）；否则去攻击点，到达后 `GuardWithAttack` 驻守追击。攻击点和补给点坐标沿用旧版 RMUL 树的数值，未在当前地图上核对。没有检查 `competition_type`（`decision_launch.py` 把它固定为 1）。
+- **新增 `decision/bt/include/spin_node.hpp`**：装饰器节点 `SpinWhile`，子节点运行期间往 `/control/spin_cmd`（`example_interfaces/Float32`）发转速，进入时发一次，之后每秒补发；子节点成功、失败或被打断时发 0。`fake_vel_transform` 会锁存转速，所以三条退出路径都必须发 0。RMUL 树里它包着 `GuardWithAttack`，转速 1.0。`refree_subscriber_node.cpp` 注册，`CMakeLists.txt` 和 `package.xml` 加 `example_interfaces`。
+- **清理 `decision/bt/config/xml/`**：49 个 XML 里只有 11 个能被 `decision_node` 加载（逐个实测），其余因 `AutoAimManager` 端口不符、用了未注册节点（`RefereeSubscriber`、`FeasibilityCalculate`、`NavPathFeasibility`、`RED_OffsetCalculator`）或根节点不对而在建树时就抛异常。只保留 `RMUC_26_5_29.xml`（launch 默认）、`RMUC_test3.xml`（源码默认值，硬件测试在用）、`RMUL_26_11_13.xml`；删除另外 45 个已跟踪文件，`git checkout -- decision/bt/config/xml` 可恢复。
+- 架构图标签 `decision/bt (RMUL.xml)` 改为 `RMUL_26_11_13.xml`（`nav_architecture_diagram.py` 和 `nav_architecture.svg`）。
+
+### 验证
+- `colcon build --packages-select bt` 通过，警告都是原有代码的。
+- `scripts.tests.test_decision_behavior_contract` 22 项通过；`test_bt_point_in_quadrilateral_contract` 5 项通过（1 项跳过，因为 RM_2.xml 已删）。
+- 模拟整场（假 Nav2、假裁判、假敌人和代价地图）：待命阶段不发导航目标；stage 切到 4 后去攻击点；敌人出现后追击点发到 (1.64, 0.15)，消失后回锚点；血量降到 100 回补给点，升到 260 继续等、350 才回攻击点；`/control/spin_cmd` 依次为 1.0、0.0、1.0、0.0。
+- **没有验证**：真实 Nav2、真实 `fake_vel_transform`、实车。
+
+### 已知问题（未改）
+- `GuardWithAttack` 在目标不动时仍每 `nav_update_interval`（2 s）取消并重发同一个目标，接真 Nav2 会反复重规划。
+- `decision_node` 被强杀时不会发 0，`fake_vel_transform` 会一直保持最后的转速。
+- 默认 launch 仍加载 RMUC 树；用 RMUL 树要传 `xml_config_path:=.../RMUL_26_11_13.xml`。
+- 实车上 `bullet_17mm` 恒为 0，`RMUC_26_5_29.xml` 的 `bullet_17mm > 20` 条件因此永远不满足，`HealthTactics` 进不去（读代码和协议映射推断，未实车验证）。
+- 小陀螺角速度被 `fake_vel_transform` 的 `max_angular`（实车 launch 里 1.0 rad/s）钳制。
 
 ## 2026-11-12 离线回放 nav_185258 + 修 SnapGoalOnce 收不到全局 costmap
 

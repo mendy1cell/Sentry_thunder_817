@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0.
+// Modified 2026 Thunder Team
 
 #include "small_gicp_relocalization/lio_health.hpp"
 
@@ -129,6 +130,16 @@ LioEvent LioHealth::addSample(double time_s, const Eigen::Isometry3d & odom_to_b
     return LioEvent::kVelocityFault;
   }
   return LioEvent::kNone;
+}
+
+LioEvent LioHealth::forceRestart(double time_s, const Eigen::Isometry3d & odom_to_base)
+{
+  if (!std::isfinite(time_s) || !odom_to_base.matrix().allFinite()) {
+    return LioEvent::kDivergence;
+  }
+  ++restart_count_;
+  restartHistory(time_s, odom_to_base);
+  return LioEvent::kRestart;
 }
 
 bool LioHealth::isStale(double now_s) const

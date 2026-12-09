@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "sentry_hardware_bridge/runtime_config.hpp"
 
@@ -25,7 +26,7 @@ constexpr double kHardwareMaximumLinear = 2.4;
 constexpr double kHardwareMaximumAngular = 8.0;  // was 2.8; MCU CHASSIS_HOST_WZ_MAX is 12
 constexpr double kHardwareMaximumWatchdogSeconds = 1.0;
 constexpr std::string_view kProfilePacketSchema =
-    "packet-schema-e53e9c4911a03324";
+    "packet-schema-thunder-v2";
 
 template <typename Value>
 std::optional<ConfigError>

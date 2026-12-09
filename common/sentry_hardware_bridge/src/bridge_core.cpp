@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "sentry_hardware_bridge/bridge_core.hpp"
 
@@ -59,8 +60,9 @@ bool BridgeCore::handle_command(const ChassisTwist &command,
   }
   // A4 must arrive first: the MCU accepts A3 only after a fresh A4.
   // For a stop, clear A3 first to avoid retaining rotation after an A4 zero.
-  const RobotControl spin{stop_gimbal_scan_, command.angular_z,
-                          kChassisSpinModeConstant};
+  const RobotControl spin{gimbal_mode_, command.angular_z,
+                          kChassisSpinModeConstant, {gaze_yaw_world_},
+                          {sector_half_span_}};
   if (twist_spin_control_ && command.angular_z.value == 0.0F &&
       !dispatch_encoded(encode(spin, config_.schema_version))) return false;
   if (!dispatch_encoded(encoded)) return false;
@@ -98,15 +100,27 @@ bool BridgeCore::handle_robot_control(const RobotControl &command,
     return false;
   }
   if (twist_spin_control_) {
-    // The Twist path owns A3 rotation. Cache only the independent scan flag.
-    // Reject nonzero external spin rather than letting two writers race.
+    // The Twist path owns A3 rotation. Cache only the independent gimbal
+    // arbitration fields. Reject nonzero external spin rather than letting two
+    // writers race.
     if (command.chassis_spin_velocity.value != 0.0F ||
         command.chassis_spin_mode > kChassisSpinModeConstant) {
       ++counters_.rejected_commands;
       safe_stop(StopReason::rejected_command, true);
       return false;
     }
-    stop_gimbal_scan_ = command.stop_gimbal_scan;
+    const RobotControl probe{command.gimbal_mode, {0.0F},
+                             kChassisSpinModeConstant, command.gaze_yaw_world,
+                             command.sector_half_span};
+    if (std::holds_alternative<ProtocolError>(
+            encode(probe, config_.schema_version))) {
+      ++counters_.rejected_commands;
+      safe_stop(StopReason::rejected_command, true);
+      return false;
+    }
+    gimbal_mode_ = command.gimbal_mode;
+    gaze_yaw_world_ = command.gaze_yaw_world.value;
+    sector_half_span_ = command.sector_half_span.value;
     return true;
   }
   return dispatch_encoded(encode(command, config_.schema_version));
@@ -194,9 +208,10 @@ void BridgeCore::safe_stop(const StopReason reason, const bool attempt_zero) {
 bool BridgeCore::send_motion_zero() {
   bool ok = true;
   if (twist_spin_control_) {
-    const auto encoded = encode(RobotControl{stop_gimbal_scan_, {0.0F},
-                                               kChassisSpinModeConstant},
-                                config_.schema_version);
+    const auto encoded = encode(
+        RobotControl{gimbal_mode_, {0.0F}, kChassisSpinModeConstant,
+                     {gaze_yaw_world_}, {sector_half_span_}},
+        config_.schema_version);
     if (std::holds_alternative<ProtocolError>(encoded) ||
         transport_->write_frame(std::get<EncodedFrame>(encoded).bytes, kWriteTimeout)) {
       ok = false;

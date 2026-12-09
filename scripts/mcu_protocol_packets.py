@@ -7,20 +7,93 @@ from typing import Final
 from scripts.mcu_protocol_models import Field, Packet, ProtocolValidationError, WireType
 from scripts.mcu_protocol_provenance import APPROVED_PATHS
 
+V2_PACKETS_PATH: Final = (
+    "common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp"
+)
 EXPECTED_PACKETS: Final = {
-    "vision_state": (0x5A, 28, "rm_serial_driver::ReceivePacketVision"),
-    "gimbal_state": (0x5E, 24, "rm_serial_driver::ReceivePacketGimbalState"),
-    "all_robot_hp": (0x5B, 35, "rm_serial_driver::ReceivePacketAllRobotHP"),
-    "game_status": (0x5C, 6, "rm_serial_driver::ReceivePacketGameStatus"),
-    "robot_status": (0x5D, 10, "rm_serial_driver::ReceivePacketRobotStatus"),
-    "vision_target": (0xA5, 52, "rm_serial_driver::SendPacketVision"),
-    "chassis_twist": (0xA4, 27, "rm_serial_driver::SendPacketTwist"),
-    "rune_command": (0xA6, 24, "rm_serial_driver::SendPacketRune"),
-    "robot_control": (0xA3, 8, "rm_serial_driver::SendPacketRobotControl"),
+    "vision_state": (
+        0x5A,
+        28,
+        "rm_serial_driver::ReceivePacketVision",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "gimbal_state": (
+        0x5E,
+        24,
+        "rm_serial_driver::ReceivePacketGimbalState",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "all_robot_hp": (
+        0x5B,
+        35,
+        "rm_serial_driver::ReceivePacketAllRobotHP",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "game_status": (
+        0x5C,
+        6,
+        "rm_serial_driver::ReceivePacketGameStatus",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "robot_status": (
+        0x5D,
+        10,
+        "rm_serial_driver::ReceivePacketRobotStatus",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "chassis_odom": (
+        0x5F,
+        19,
+        "sentry_hardware_bridge::ChassisOdom",
+        V2_PACKETS_PATH,
+    ),
+    "referee_self_ext": (
+        0x60,
+        25,
+        "sentry_hardware_bridge::RefereeSelfExt",
+        V2_PACKETS_PATH,
+    ),
+    "ally_position": (
+        0x61,
+        36,
+        "sentry_hardware_bridge::AllyPosition",
+        V2_PACKETS_PATH,
+    ),
+    "field_event": (
+        0x62,
+        28,
+        "sentry_hardware_bridge::FieldEvent",
+        V2_PACKETS_PATH,
+    ),
+    "vision_target": (
+        0xA5,
+        52,
+        "rm_serial_driver::SendPacketVision",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "chassis_twist": (
+        0xA4,
+        27,
+        "rm_serial_driver::SendPacketTwist",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "rune_command": (
+        0xA6,
+        24,
+        "rm_serial_driver::SendPacketRune",
+        APPROVED_PATHS["packet.hpp"],
+    ),
+    "robot_control": (
+        0xA3,
+        16,
+        "sentry_hardware_bridge::RobotControl",
+        V2_PACKETS_PATH,
+    ),
 }
 TYPE_RULES: Final = {
     WireType.UINT8: (1, False, "not_applicable"),
     WireType.UINT16: (2, False, "little"),
+    WireType.UINT32: (4, False, "little"),
     WireType.FLOAT32: (4, True, "little"),
     WireType.BOOL: (1, False, "not_applicable"),
     WireType.BITFIELD: (1, False, "not_applicable"),
@@ -35,6 +108,8 @@ ANGULAR: Final = {
     "small_yaw_abs",
     "big_yaw_abs",
     "small_yaw_rel",
+    "gaze_yaw_world",
+    "sector_half_span",
 }
 LINEAR: Final = {
     "aim_x",
@@ -48,6 +123,14 @@ LINEAR: Final = {
     "dz",
     "dz2",
     "distance",
+    "hero_x",
+    "hero_y",
+    "engineer_x",
+    "engineer_y",
+    "standard_3_x",
+    "standard_3_y",
+    "standard_4_x",
+    "standard_4_y",
 }
 VELOCITY: Final = {"linear_x", "linear_y", "linear_z", "vx", "vy", "vz"}
 ANGULAR_VELOCITY: Final = {
@@ -103,12 +186,17 @@ def _check_field(
             f"{location}.validity", "must define an explicit constraint"
         )
     expected_symbol = f"{packet.source_symbol}.{field.name}"
-    if (
-        field.source.symbol != expected_symbol
-        or field.source.path != APPROVED_PATHS["packet.hpp"]
-    ):
+    valid_source = (
+        field.source.symbol == expected_symbol and field.source.path == packet.source_path
+    ) or (
+        packet.name == "vision_state"
+        and field.name in {"select_relock", "select_left", "select_right", "reserved"}
+        and field.source.symbol == f"sentry_hardware_bridge::VisionState.{field.name}"
+        and field.source.path == V2_PACKETS_PATH
+    )
+    if not valid_source:
         raise ProtocolValidationError(
-            f"{location}.source", "must cite the exact packet.hpp member"
+            f"{location}.source", "must cite the exact protocol struct member"
         )
     bits = range(8)
     if field.wire_type is WireType.BITFIELD:
@@ -148,19 +236,16 @@ def _check_packet(packet: Packet) -> None:
     expected = EXPECTED_PACKETS.get(packet.name)
     if expected is None:
         raise ProtocolValidationError(f"{packet.name}.name", "unknown packet")
-    header, length, symbol = expected
+    header, length, symbol, source_path = expected
     if packet.header != header:
         raise ProtocolValidationError(
             f"{packet.name}.header", f"must equal {header:#04x}"
         )
     if packet.length != length:
         raise ProtocolValidationError(f"{packet.name}.length", f"must equal {length}")
-    if (
-        packet.source_symbol != symbol
-        or packet.source_path != APPROVED_PATHS["packet.hpp"]
-    ):
+    if packet.source_symbol != symbol or packet.source_path != source_path:
         raise ProtocolValidationError(
-            f"{packet.name}.source_symbol", "must cite the exact packet.hpp struct"
+            f"{packet.name}.source_symbol", "must cite the exact protocol struct"
         )
     occupied: dict[tuple[int, int], str] = {}
     names: set[str] = set()
@@ -187,6 +272,6 @@ def validate_packets(packet_records: tuple[Packet, ...]) -> dict[str, Packet]:
         packets[packet.name] = packet
     if set(packets) != set(EXPECTED_PACKETS):
         raise ProtocolValidationError(
-            "packets", "must define exactly the nine deployed packet types"
+            "packets", "must define exactly the thirteen protocol v2 packet types"
         )
     return packets

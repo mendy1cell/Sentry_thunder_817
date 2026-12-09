@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "sentry_hardware_bridge/decoder.hpp"
 
@@ -71,6 +72,10 @@ DecodeResult decode(const ByteView frame,
   case PacketKind::all_robot_hp:
   case PacketKind::game_status:
   case PacketKind::robot_status:
+  case PacketKind::chassis_odom:
+  case PacketKind::referee_self_ext:
+  case PacketKind::ally_position:
+  case PacketKind::field_event:
     return detail::decode_rx(frame, kind);
   case PacketKind::vision_target:
   case PacketKind::chassis_twist:

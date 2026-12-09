@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "sentry_hardware_bridge/packets.hpp"
 
@@ -17,6 +18,14 @@ PacketKind packet_kind(const std::uint8_t header) noexcept {
     return PacketKind::game_status;
   case 0x5DU:
     return PacketKind::robot_status;
+  case 0x5FU:
+    return PacketKind::chassis_odom;
+  case 0x60U:
+    return PacketKind::referee_self_ext;
+  case 0x61U:
+    return PacketKind::ally_position;
+  case 0x62U:
+    return PacketKind::field_event;
   case 0xA5U:
     return PacketKind::vision_target;
   case 0xA4U:
@@ -42,6 +51,14 @@ std::size_t packet_length(const PacketKind kind) noexcept {
     return 6U;
   case PacketKind::robot_status:
     return 10U;
+  case PacketKind::chassis_odom:
+    return 19U;
+  case PacketKind::referee_self_ext:
+    return 25U;
+  case PacketKind::ally_position:
+    return 36U;
+  case PacketKind::field_event:
+    return 28U;
   case PacketKind::vision_target:
     return 52U;
   case PacketKind::chassis_twist:
@@ -49,7 +66,7 @@ std::size_t packet_length(const PacketKind kind) noexcept {
   case PacketKind::rune_command:
     return 24U;
   case PacketKind::robot_control:
-    return 8U;
+    return 16U;
   case PacketKind::unknown:
     return 0U;
   }
@@ -68,6 +85,14 @@ std::uint8_t packet_header(const PacketKind kind) noexcept {
     return 0x5CU;
   case PacketKind::robot_status:
     return 0x5DU;
+  case PacketKind::chassis_odom:
+    return 0x5FU;
+  case PacketKind::referee_self_ext:
+    return 0x60U;
+  case PacketKind::ally_position:
+    return 0x61U;
+  case PacketKind::field_event:
+    return 0x62U;
   case PacketKind::vision_target:
     return 0xA5U;
   case PacketKind::chassis_twist:

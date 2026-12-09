@@ -13,7 +13,7 @@ from scripts.mcu_protocol_provenance import validate_provenance
 from scripts.mcu_protocol_sections import parse_protocol
 from scripts.mcu_protocol_yaml import YamlValue
 
-EXPECTED_VERSION: Final = "source-schema-e53e9c4911a03324"
+EXPECTED_VERSION: Final = "source-schema-thunder-v2"
 
 
 def _check_metadata(schema: ProtocolSchema) -> None:

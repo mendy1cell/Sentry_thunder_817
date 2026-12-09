@@ -27,7 +27,7 @@ firmware:
     # Source-schema identity derived from the C-board serial packet wire format
     # (packet.hpp), NOT a firmware binary version. The binary firmware version
     # stays unresolved; this tags the on-the-wire protocol the driver speaks.
-    value: "packet-schema-e53e9c4911a03324"
+    value: "packet-schema-thunder-v2"
     source: protocol_specification
     evidence: &manifest_static
       path: "../../../../docs/hardware/actual-robot-source-manifest.json"

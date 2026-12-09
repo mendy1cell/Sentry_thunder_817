@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "decode_internal.hpp"
 
@@ -79,18 +80,35 @@ DecodeResult decode_rune(const ByteView frame) noexcept {
 
 DecodeResult decode_control(const ByteView frame) noexcept {
   const std::uint8_t flags = frame.data[1];
-  if ((flags & 0xFCU) != 0U) {
+  if ((flags & 0xF8U) != 0U) {
     return ProtocolError{ProtocolErrorCode::reserved_bits_set,
                          PacketKind::robot_control, frame.data[0], "flags",
                          "reserved flag bits must be zero"};
   }
+  const auto gimbal_mode = static_cast<std::uint8_t>(flags & 0x03U);
+  if (gimbal_mode > kGimbalModeLockBearing) {
+    return ProtocolError{ProtocolErrorCode::out_of_range,
+                         PacketKind::robot_control, frame.data[0],
+                         "gimbal_mode", "gimbal_mode must be 0, 1, or 2"};
+  }
   if (const auto invalid = validate_finite(frame, PacketKind::robot_control,
-                                           {{2U, "chassis_spin_vel"}})) {
+                                           {{2U, "chassis_spin_vel"},
+                                            {6U, "gaze_yaw_world"},
+                                            {10U, "sector_half_span"}})) {
     return *invalid;
   }
-  return Packet{RobotControl{(flags & 0x01U) != 0U,
+  const float sector_half_span = wire::read_f32(frame, 10U);
+  if (sector_half_span < 0.0F || sector_half_span > kMaxSectorHalfSpanRad) {
+    return ProtocolError{ProtocolErrorCode::out_of_range,
+                         PacketKind::robot_control, frame.data[0],
+                         "sector_half_span",
+                         "sector_half_span must be in [0, pi]"};
+  }
+  return Packet{RobotControl{gimbal_mode,
                              RadiansPerSecond{wire::read_f32(frame, 2U)},
-                             static_cast<std::uint8_t>((flags >> 1U) & 0x01U)}};
+                             static_cast<std::uint8_t>((flags >> 2U) & 0x01U),
+                             Radians{wire::read_f32(frame, 6U)},
+                             Radians{sector_half_span}}};
 }
 
 } // namespace
@@ -110,6 +128,10 @@ DecodeResult decode_tx(const ByteView frame, const PacketKind kind) noexcept {
   case PacketKind::all_robot_hp:
   case PacketKind::game_status:
   case PacketKind::robot_status:
+  case PacketKind::chassis_odom:
+  case PacketKind::referee_self_ext:
+  case PacketKind::ally_position:
+  case PacketKind::field_event:
   case PacketKind::unknown:
     return ProtocolError{ProtocolErrorCode::unknown_header, kind, frame.data[0],
                          "header", "not a TX packet"};

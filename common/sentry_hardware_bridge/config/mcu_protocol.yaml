@@ -1,5 +1,5 @@
 schema: sentry-hardware-adaptation-lio-integration/mcu-protocol
-schema_version: source-schema-e53e9c4911a03324
+schema_version: source-schema-thunder-v2
 contract_kind: owner_approved_deployed_source_schema
 not_firmware_binary_version: true
 not_physical_serial_capture: true
@@ -8,8 +8,8 @@ authority:
   manifest: docs/hardware/actual-robot-source-manifest.json
   manifest_task: 22
   authoritative_commit: f7997ba6f686869810d1fec0e13cf92ede226f88
-  owner_assertion: "sentry_526night (\u526F\u672C) (archived) is the actual deployed car implementation\
-    \ and is equivalent to the authoritative Git tree at f7997ba"
+  owner_assertion: "sentry_526night (\u526F\u672C) (archived) is the actual deployed\
+    \ car implementation and is equivalent to the authoritative Git tree at f7997ba"
   source_files:
     packet.hpp:
       path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
@@ -120,6 +120,57 @@ packets:
       path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
     bit_offset: 2
     bit_width: 1
+  - name: select_relock
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: boolean
+    validity:
+      allowed:
+      - 0
+      - 1
+    source:
+      symbol: sentry_hardware_bridge::VisionState.select_relock
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 3
+    bit_width: 1
+  - name: select_left
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: boolean
+    validity:
+      allowed:
+      - 0
+      - 1
+    source:
+      symbol: sentry_hardware_bridge::VisionState.select_left
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 4
+    bit_width: 1
+  - name: select_right
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: boolean
+    validity:
+      allowed:
+      - 0
+      - 1
+    source:
+      symbol: sentry_hardware_bridge::VisionState.select_right
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 5
+    bit_width: 1
   - name: reserved
     offset: 1
     width: 1
@@ -132,10 +183,10 @@ packets:
       allowed:
       - 0
     source:
-      symbol: rm_serial_driver::ReceivePacketVision.reserved
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
-    bit_offset: 3
-    bit_width: 5
+      symbol: sentry_hardware_bridge::VisionState.reserved
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 6
+    bit_width: 2
   - name: roll
     offset: 2
     width: 4
@@ -790,6 +841,754 @@ packets:
     source:
       symbol: rm_serial_driver::ReceivePacketRobotStatus.checksum
       path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+- name: chassis_odom
+  direction: rx
+  header: 95
+  length: 19
+  source_symbol: sentry_hardware_bridge::ChassisOdom
+  source_path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  fields:
+  - name: header
+    offset: 0
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 95
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.header
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: status_flags
+    offset: 1
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.status_flags
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: motor_offline_mask
+    offset: 2
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.motor_offline_mask
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: power_scale_u8
+    offset: 3
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.power_scale_u8
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: power_pred_w
+    offset: 4
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: W
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.power_pred_w
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: linear_x
+    offset: 5
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m/s
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.linear_x
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: linear_y
+    offset: 9
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m/s
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.linear_y
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: angular_z
+    offset: 13
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: rad/s
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.angular_z
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: checksum
+    offset: 17
+    width: 2
+    type: crc16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: crc16
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::ChassisOdom.checksum
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+- name: referee_self_ext
+  direction: rx
+  header: 96
+  length: 25
+  source_symbol: sentry_hardware_bridge::RefereeSelfExt
+  source_path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  fields:
+  - name: header
+    offset: 0
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 96
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.header
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: valid_flags
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 15
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.valid_flags
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 0
+    bit_width: 4
+  - name: reserved
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 0
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.reserved
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 4
+    bit_width: 4
+  - name: bullet_17mm
+    offset: 2
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.bullet_17mm
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: remaining_gold_coin
+    offset: 4
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: coin
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.remaining_gold_coin
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: heat_limit
+    offset: 6
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: heat_unit
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.heat_limit
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: cooling_rate
+    offset: 8
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: heat_unit/s
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.cooling_rate
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: maximum_hp
+    offset: 10
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: hp
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.maximum_hp
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: rfid_status
+    offset: 12
+    width: 4
+    type: uint32
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 4294967295
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.rfid_status
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: rfid_status_2
+    offset: 16
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.rfid_status_2
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: hurt_armor_id
+    offset: 18
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: id
+    validity:
+      min: 0
+      max: 15
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.hurt_armor_id
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 0
+    bit_width: 4
+  - name: hurt_type
+    offset: 18
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: enum
+    validity:
+      min: 0
+      max: 15
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.hurt_type
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 4
+    bit_width: 4
+  - name: hit_sequence
+    offset: 19
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.hit_sequence
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: chassis_power_limit
+    offset: 21
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: W
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.chassis_power_limit
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: checksum
+    offset: 23
+    width: 2
+    type: crc16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: crc16
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::RefereeSelfExt.checksum
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+- name: ally_position
+  direction: rx
+  header: 97
+  length: 36
+  source_symbol: sentry_hardware_bridge::AllyPosition
+  source_path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  fields:
+  - name: header
+    offset: 0
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 97
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.header
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: valid_flags
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: boolean
+    validity:
+      allowed:
+      - 0
+      - 1
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.valid_flags
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 0
+    bit_width: 1
+  - name: reserved
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 0
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.reserved
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 1
+    bit_width: 7
+  - name: hero_x
+    offset: 2
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.hero_x
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: hero_y
+    offset: 6
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.hero_y
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: engineer_x
+    offset: 10
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.engineer_x
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: engineer_y
+    offset: 14
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.engineer_y
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: standard_3_x
+    offset: 18
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.standard_3_x
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: standard_3_y
+    offset: 22
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.standard_3_y
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: standard_4_x
+    offset: 26
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.standard_4_x
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: standard_4_y
+    offset: 30
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: m
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.standard_4_y
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: checksum
+    offset: 34
+    width: 2
+    type: crc16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: crc16
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::AllyPosition.checksum
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+- name: field_event
+  direction: rx
+  header: 98
+  length: 28
+  source_symbol: sentry_hardware_bridge::FieldEvent
+  source_path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  fields:
+  - name: header
+    offset: 0
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 98
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.header
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: valid_flags
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 7
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.valid_flags
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 0
+    bit_width: 3
+  - name: reserved
+    offset: 1
+    width: 1
+    type: bitfield
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      allowed:
+      - 0
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.reserved
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 3
+    bit_width: 5
+  - name: event_data
+    offset: 2
+    width: 4
+    type: uint32
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 4294967295
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.event_data
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: event_data_2
+    offset: 6
+    width: 4
+    type: uint32
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 4294967295
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.event_data_2
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: sentry_info
+    offset: 10
+    width: 4
+    type: uint32
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 4294967295
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.sentry_info
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: sentry_info_2
+    offset: 14
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: bitmask
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.sentry_info_2
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_cmd_id
+    offset: 16
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: id
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_cmd_id
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_sender_id
+    offset: 18
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: id
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_sender_id
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_seq
+    offset: 20
+    width: 2
+    type: uint16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_seq
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_summary_0
+    offset: 22
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_summary_0
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_summary_1
+    offset: 23
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_summary_1
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_summary_2
+    offset: 24
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_summary_2
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: interaction_summary_3
+    offset: 25
+    width: 1
+    type: uint8
+    signed: false
+    endian: not_applicable
+    scale: 1.0
+    unit: '1'
+    validity:
+      min: 0
+      max: 255
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.interaction_summary_3
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: checksum
+    offset: 26
+    width: 2
+    type: crc16
+    signed: false
+    endian: little
+    scale: 1.0
+    unit: crc16
+    validity:
+      min: 0
+      max: 65535
+    source:
+      symbol: sentry_hardware_bridge::FieldEvent.checksum
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
 - name: vision_target
   direction: tx
   header: 165
@@ -1278,9 +2077,9 @@ packets:
 - name: robot_control
   direction: tx
   header: 163
-  length: 8
-  source_symbol: rm_serial_driver::SendPacketRobotControl
-  source_path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+  length: 16
+  source_symbol: sentry_hardware_bridge::RobotControl
+  source_path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
   fields:
   - name: header
     offset: 0
@@ -1294,25 +2093,26 @@ packets:
       allowed:
       - 163
     source:
-      symbol: rm_serial_driver::SendPacketRobotControl.header
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
-  - name: stop_gimbal_scan
+      symbol: sentry_hardware_bridge::RobotControl.header
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: gimbal_mode
     offset: 1
     width: 1
     type: bitfield
     signed: false
     endian: not_applicable
     scale: 1.0
-    unit: boolean
+    unit: enum
     validity:
       allowed:
       - 0
       - 1
+      - 2
     source:
-      symbol: rm_serial_driver::SendPacketRobotControl.stop_gimbal_scan
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+      symbol: sentry_hardware_bridge::RobotControl.gimbal_mode
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
     bit_offset: 0
-    bit_width: 1
+    bit_width: 2
   - name: chassis_spin_mode
     offset: 1
     width: 1
@@ -1326,9 +2126,9 @@ packets:
       - 0
       - 1
     source:
-      symbol: rm_serial_driver::SendPacketRobotControl.chassis_spin_mode
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
-    bit_offset: 1
+      symbol: sentry_hardware_bridge::RobotControl.chassis_spin_mode
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 2
     bit_width: 1
   - name: reserved
     offset: 1
@@ -1342,10 +2142,10 @@ packets:
       allowed:
       - 0
     source:
-      symbol: rm_serial_driver::SendPacketRobotControl.reserved
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
-    bit_offset: 2
-    bit_width: 6
+      symbol: sentry_hardware_bridge::RobotControl.reserved
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+    bit_offset: 3
+    bit_width: 5
   - name: chassis_spin_vel
     offset: 2
     width: 4
@@ -1357,10 +2157,38 @@ packets:
     validity:
       finite: true
     source:
-      symbol: rm_serial_driver::SendPacketRobotControl.chassis_spin_vel
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
-  - name: checksum
+      symbol: sentry_hardware_bridge::RobotControl.chassis_spin_vel
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: gaze_yaw_world
     offset: 6
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: rad
+    validity:
+      finite: true
+    source:
+      symbol: sentry_hardware_bridge::RobotControl.gaze_yaw_world
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: sector_half_span
+    offset: 10
+    width: 4
+    type: float32
+    signed: true
+    endian: little
+    scale: 1.0
+    unit: rad
+    validity:
+      finite: true
+      min: 0.0
+      max: 3.1415927410125732
+    source:
+      symbol: sentry_hardware_bridge::RobotControl.sector_half_span
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
+  - name: checksum
+    offset: 14
     width: 2
     type: crc16
     signed: false
@@ -1371,23 +2199,26 @@ packets:
       min: 0
       max: 65535
     source:
-      symbol: rm_serial_driver::SendPacketRobotControl.checksum
-      path: rm_vision_526/rm_serial_driver/include/rm_serial_driver/packet.hpp
+      symbol: sentry_hardware_bridge::RobotControl.checksum
+      path: common/sentry_hardware_bridge/include/sentry_hardware_bridge/packets.hpp
 fixtures:
   container: common/sentry_hardware_bridge/test/fixtures/mcu_golden_frames.bin
-  container_sha256: c7cdfe7bf85a103c9e0368dfebf59eba78bb6b01cfdd9ff43d2328a7f40f60a6
+  container_sha256: 8199b28c2bd360b959fcefa95bc62c9a3cbfdb4c10af8ef4e02ea285d878b12e
   index:
   - name: vision_state_nonzero
     packet: vision_state
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
+    schema_version: source-schema-thunder-v2
     offset: 0
     length: 28
-    sha256: 9bb1deb492534c0cfb4adae1f8bb681639bc6da9383b0bb9ed3f9816d9fa6411
+    sha256: 80795bd938913002f459bddecd01149d4c9d1c7d3a242f9f2666aaa9d93d3cfb
     expected:
       detect_color: 1
       reset_tracker: 1
       rune_enable: 1
+      select_relock: 1
+      select_left: 0
+      select_right: 1
       roll: 1.25
       pitch: -2.5
       yaw: 3.75
@@ -1397,7 +2228,7 @@ fixtures:
   - name: gimbal_state_nonzero
     packet: gimbal_state
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
+    schema_version: source-schema-thunder-v2
     offset: 28
     length: 24
     sha256: ab54c65db304f52c7e2e64e175792620b2bf45f35b735b4b9ab184f45a3e3e09
@@ -1411,7 +2242,7 @@ fixtures:
   - name: all_robot_hp_nonzero
     packet: all_robot_hp
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
+    schema_version: source-schema-thunder-v2
     offset: 52
     length: 35
     sha256: 4827932df5757c07b9ce4f7b02226cd6de72a679afea400d84a03c6a5948ede2
@@ -1435,7 +2266,7 @@ fixtures:
   - name: game_status_nonzero
     packet: game_status
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
+    schema_version: source-schema-thunder-v2
     offset: 87
     length: 6
     sha256: dbb24cfdea855efc6f3141a0ebfb1d843ebd8671f6c16d3c7730f59176294ead
@@ -1445,7 +2276,7 @@ fixtures:
   - name: robot_status_nonzero
     packet: robot_status
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
+    schema_version: source-schema-thunder-v2
     offset: 93
     length: 10
     sha256: f0ec150401fd32ef3a6a660a450f7b6f56faade8132ff232778502f67abcf2f7
@@ -1455,11 +2286,83 @@ fixtures:
       shooter_heat: 89
       team_color: 1
       is_attacked: 0
+  - name: chassis_odom_nonzero
+    packet: chassis_odom
+    role: nonzero
+    schema_version: source-schema-thunder-v2
+    offset: 103
+    length: 19
+    sha256: f652810f2899432b69f6b873bef22c49b70e319eb65248469938d184c95935c6
+    expected:
+      status_flags: 141
+      motor_offline_mask: 18
+      power_scale_u8: 204
+      power_pred_w: 85
+      linear_x: 1.25
+      linear_y: -0.5
+      angular_z: 3.5
+  - name: referee_self_ext_nonzero
+    packet: referee_self_ext
+    role: nonzero
+    schema_version: source-schema-thunder-v2
+    offset: 122
+    length: 25
+    sha256: e734bd8706829a3fbe3ff4ce28fde3443af26f9ceacf02937945fd40720672f6
+    expected:
+      valid_flags: 15
+      bullet_17mm: 250
+      remaining_gold_coin: 320
+      heat_limit: 400
+      cooling_rate: 40
+      maximum_hp: 600
+      rfid_status: 66051
+      rfid_status_2: 1029
+      hurt_armor_id: 2
+      hurt_type: 1
+      hit_sequence: 7
+      chassis_power_limit: 100
+  - name: ally_position_nonzero
+    packet: ally_position
+    role: nonzero
+    schema_version: source-schema-thunder-v2
+    offset: 147
+    length: 36
+    sha256: e1b7c3dce844bf2a59df48d7d55675d05f223e9607eaf6d8140d2c3eca1f3e62
+    expected:
+      valid_flags: 1
+      hero_x: 1.5
+      hero_y: 2.5
+      engineer_x: 3.5
+      engineer_y: 4.5
+      standard_3_x: -1.5
+      standard_3_y: -2.5
+      standard_4_x: 5.5
+      standard_4_y: -6.5
+  - name: field_event_nonzero
+    packet: field_event
+    role: nonzero
+    schema_version: source-schema-thunder-v2
+    offset: 183
+    length: 28
+    sha256: 50eb21e6b0cf1dd4d54814b604ca6954d7ec70a65a3eceed246c27d085833867
+    expected:
+      valid_flags: 7
+      event_data: 287454020
+      event_data_2: 1432778632
+      sentry_info: 2578103244
+      sentry_info_2: 4660
+      interaction_cmd_id: 513
+      interaction_sender_id: 7
+      interaction_seq: 42
+      interaction_summary_0: 10
+      interaction_summary_1: 20
+      interaction_summary_2: 30
+      interaction_summary_3: 40
   - name: vision_target_nonzero
     packet: vision_target
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
-    offset: 103
+    schema_version: source-schema-thunder-v2
+    offset: 211
     length: 52
     sha256: 887df9a0b787f1209964bbbfeb3a932bfb81917dba08797f2eff8df01ce34f4b
     expected:
@@ -1482,8 +2385,8 @@ fixtures:
   - name: chassis_twist_nonzero
     packet: chassis_twist
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
-    offset: 155
+    schema_version: source-schema-thunder-v2
+    offset: 263
     length: 27
     sha256: 6a394e51af58aa516bce2bf3cd302f16089977f4480d2f7c0640e09a0c00f03e
     expected:
@@ -1496,8 +2399,8 @@ fixtures:
   - name: rune_command_nonzero
     packet: rune_command
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
-    offset: 182
+    schema_version: source-schema-thunder-v2
+    offset: 290
     length: 24
     sha256: b155ac7c0270cd820bfa4ed4e8f596cf66c4ad488796b9ed7258e7d5af8cd71b
     expected:
@@ -1510,19 +2413,21 @@ fixtures:
   - name: robot_control_nonzero
     packet: robot_control
     role: nonzero
-    schema_version: source-schema-e53e9c4911a03324
-    offset: 206
-    length: 8
-    sha256: be86112d795930bc167b25f7e632a812a4770feab05d69090b06a96eb9afea50
+    schema_version: source-schema-thunder-v2
+    offset: 314
+    length: 16
+    sha256: f903795a514ef58fce526542c8789e0f6fdbcffadd06fcea675bee0923252f32
     expected:
-      stop_gimbal_scan: 1
-      chassis_spin_mode: 0
+      gimbal_mode: 1
+      chassis_spin_mode: 1
       chassis_spin_vel: 2.5
+      gaze_yaw_world: -1.25
+      sector_half_span: 0.75
   - name: chassis_twist_watchdog
     packet: chassis_twist
     role: watchdog_zero
-    schema_version: source-schema-e53e9c4911a03324
-    offset: 214
+    schema_version: source-schema-thunder-v2
+    offset: 330
     length: 27
     sha256: 8f9f4be5bb7f5bb4c4246c02361737d77e6501d66ca0b92e8254afabdee390d5
     expected:

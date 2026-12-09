@@ -24,7 +24,7 @@ TEST(Crc16, ComputesFrozenVisionStateChecksum) {
   const auto actual = sentry_hardware_bridge::crc16({container.data(), 26U});
 
   // Then: the independently hardcoded checksum bytes are reproduced.
-  EXPECT_EQ(actual, 0x18FFU);
+  EXPECT_EQ(actual, 0xB447U);
 }
 
 } // namespace

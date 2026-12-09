@@ -44,7 +44,12 @@ TEST(Encode, MatchesAllFrozenTransmitFixturesAndRoundTrips) {
                                                    {-4.0F}, {5.0F},  {-6.0F}};
   const sentry_hardware_bridge::RuneCommand rune{{1.25F}, {-2.5F}, {3.75F},
                                                  {-4.5F}, {5.5F},  true};
-  const sentry_hardware_bridge::RobotControl control{true, {2.5F}, 0U};
+  const sentry_hardware_bridge::RobotControl control{
+      sentry_hardware_bridge::kGimbalModeSectorScan,
+      {2.5F},
+      sentry_hardware_bridge::kChassisSpinModeConstant,
+      {-1.25F},
+      {0.75F}};
   const auto frozen = fixtures();
 
   // When: each command and the watchdog are encoded with the explicit schema
@@ -60,18 +65,18 @@ TEST(Encode, MatchesAllFrozenTransmitFixturesAndRoundTrips) {
   const auto watchdog = encoded(sentry_hardware_bridge::encode_watchdog_zero(
       sentry_hardware_bridge::kSupportedSchemaVersion));
 
-  // Then: bytes match Task 6 exactly and every encoded frame decodes
-  // successfully. (RobotControl mode 0 keeps the frozen fixture bytes.)
-  EXPECT_EQ(vision_bytes, std::vector<std::uint8_t>(frozen.begin() + 103,
-                                                    frozen.begin() + 155));
-  EXPECT_EQ(twist_bytes, std::vector<std::uint8_t>(frozen.begin() + 155,
-                                                   frozen.begin() + 182));
-  EXPECT_EQ(rune_bytes, std::vector<std::uint8_t>(frozen.begin() + 182,
-                                                  frozen.begin() + 206));
-  EXPECT_EQ(control_bytes, std::vector<std::uint8_t>(frozen.begin() + 206,
-                                                     frozen.begin() + 214));
+  // Then: bytes match v2 fixtures exactly and every encoded frame decodes
+  // successfully.
+  EXPECT_EQ(vision_bytes, std::vector<std::uint8_t>(frozen.begin() + 211,
+                                                    frozen.begin() + 263));
+  EXPECT_EQ(twist_bytes, std::vector<std::uint8_t>(frozen.begin() + 263,
+                                                   frozen.begin() + 290));
+  EXPECT_EQ(rune_bytes, std::vector<std::uint8_t>(frozen.begin() + 290,
+                                                  frozen.begin() + 314));
+  EXPECT_EQ(control_bytes, std::vector<std::uint8_t>(frozen.begin() + 314,
+                                                     frozen.begin() + 330));
   EXPECT_EQ(watchdog,
-            std::vector<std::uint8_t>(frozen.begin() + 214, frozen.end()));
+            std::vector<std::uint8_t>(frozen.begin() + 330, frozen.end()));
   for (const auto &bytes :
        {vision_bytes, twist_bytes, rune_bytes, control_bytes, watchdog}) {
     EXPECT_TRUE(std::holds_alternative<sentry_hardware_bridge::Packet>(
@@ -81,41 +86,74 @@ TEST(Encode, MatchesAllFrozenTransmitFixturesAndRoundTrips) {
   }
 }
 
-TEST(Encode, RobotControlCarriesSpinModeInBitOneAndRejectsUnknownModes) {
-  // Given: constant-speed spin with and without stop_gimbal_scan, plus an
-  // unknown mode value.
-  const sentry_hardware_bridge::RobotControl constant_only{
-      false, {3.0F}, sentry_hardware_bridge::kChassisSpinModeConstant};
-  const sentry_hardware_bridge::RobotControl constant_and_stop{
-      true, {3.0F}, sentry_hardware_bridge::kChassisSpinModeConstant};
-  const sentry_hardware_bridge::RobotControl unknown_mode{false, {3.0F}, 2U};
+TEST(Encode, RobotControlEncodesFlagsFloatsAndRejectsInvalidModesOrSpan) {
+  const sentry_hardware_bridge::RobotControl constant_patrol{
+      sentry_hardware_bridge::kGimbalModeAutoPatrol,
+      {3.0F},
+      sentry_hardware_bridge::kChassisSpinModeConstant,
+      {0.0F},
+      {0.0F}};
+  const sentry_hardware_bridge::RobotControl lock_sine{
+      sentry_hardware_bridge::kGimbalModeLockBearing,
+      {3.0F},
+      sentry_hardware_bridge::kChassisSpinModeSine,
+      {1.5F},
+      {0.25F}};
+  const sentry_hardware_bridge::RobotControl bad_spin_mode{
+      sentry_hardware_bridge::kGimbalModeAutoPatrol, {3.0F}, 2U, {0.0F}, {0.0F}};
+  const sentry_hardware_bridge::RobotControl bad_gimbal_mode{
+      3U, {3.0F}, sentry_hardware_bridge::kChassisSpinModeSine, {0.0F}, {0.0F}};
+  const sentry_hardware_bridge::RobotControl bad_span_neg{
+      sentry_hardware_bridge::kGimbalModeSectorScan,
+      {0.0F},
+      sentry_hardware_bridge::kChassisSpinModeSine,
+      {0.0F},
+      {-0.01F}};
+  const sentry_hardware_bridge::RobotControl bad_span_over{
+      sentry_hardware_bridge::kGimbalModeSectorScan,
+      {0.0F},
+      sentry_hardware_bridge::kChassisSpinModeSine,
+      {0.0F},
+      {3.2F}};
 
-  // When: each is encoded and the valid ones are decoded back.
-  const auto only_bytes = encoded(sentry_hardware_bridge::encode(
-      constant_only, sentry_hardware_bridge::kSupportedSchemaVersion));
-  const auto both_bytes = encoded(sentry_hardware_bridge::encode(
-      constant_and_stop, sentry_hardware_bridge::kSupportedSchemaVersion));
-  const auto rejected = sentry_hardware_bridge::encode(
-      unknown_mode, sentry_hardware_bridge::kSupportedSchemaVersion);
+  const auto patrol_bytes = encoded(sentry_hardware_bridge::encode(
+      constant_patrol, sentry_hardware_bridge::kSupportedSchemaVersion));
+  const auto lock_bytes = encoded(sentry_hardware_bridge::encode(
+      lock_sine, sentry_hardware_bridge::kSupportedSchemaVersion));
+  const auto rej_spin = sentry_hardware_bridge::encode(
+      bad_spin_mode, sentry_hardware_bridge::kSupportedSchemaVersion);
+  const auto rej_gimbal = sentry_hardware_bridge::encode(
+      bad_gimbal_mode, sentry_hardware_bridge::kSupportedSchemaVersion);
+  const auto rej_neg = sentry_hardware_bridge::encode(
+      bad_span_neg, sentry_hardware_bridge::kSupportedSchemaVersion);
+  const auto rej_over = sentry_hardware_bridge::encode(
+      bad_span_over, sentry_hardware_bridge::kSupportedSchemaVersion);
+
+  EXPECT_EQ(patrol_bytes.size(), 16U);
+  EXPECT_EQ(patrol_bytes[1], 0x04U);
+  EXPECT_EQ(lock_bytes[1], 0x02U);
+  ASSERT_TRUE(std::holds_alternative<ProtocolError>(rej_spin));
+  EXPECT_EQ(std::get<ProtocolError>(rej_spin).field, "chassis_spin_mode");
+  ASSERT_TRUE(std::holds_alternative<ProtocolError>(rej_gimbal));
+  EXPECT_EQ(std::get<ProtocolError>(rej_gimbal).field, "gimbal_mode");
+  ASSERT_TRUE(std::holds_alternative<ProtocolError>(rej_neg));
+  EXPECT_EQ(std::get<ProtocolError>(rej_neg).field, "sector_half_span");
+  ASSERT_TRUE(std::holds_alternative<ProtocolError>(rej_over));
+  EXPECT_EQ(std::get<ProtocolError>(rej_over).field, "sector_half_span");
+
   const auto decoded = sentry_hardware_bridge::decode(
-      sentry_hardware_bridge::view_of(both_bytes),
+      sentry_hardware_bridge::view_of(lock_bytes),
       sentry_hardware_bridge::kSupportedSchemaVersion);
-
-  // Then: bit0 is stop_gimbal_scan, bit1 is the mode, and bad modes are typed
-  // errors with no bytes.
-  EXPECT_EQ(only_bytes[1], 0x02U);
-  EXPECT_EQ(both_bytes[1], 0x03U);
-  ASSERT_TRUE(std::holds_alternative<ProtocolError>(rejected));
-  EXPECT_EQ(std::get<ProtocolError>(rejected).code,
-            sentry_hardware_bridge::ProtocolErrorCode::out_of_range);
-  EXPECT_EQ(std::get<ProtocolError>(rejected).field, "chassis_spin_mode");
   ASSERT_TRUE(std::holds_alternative<sentry_hardware_bridge::Packet>(decoded));
   const auto control = std::get<sentry_hardware_bridge::RobotControl>(
       std::get<sentry_hardware_bridge::Packet>(decoded));
-  EXPECT_TRUE(control.stop_gimbal_scan);
+  EXPECT_EQ(control.gimbal_mode,
+            sentry_hardware_bridge::kGimbalModeLockBearing);
   EXPECT_EQ(control.chassis_spin_mode,
-            sentry_hardware_bridge::kChassisSpinModeConstant);
+            sentry_hardware_bridge::kChassisSpinModeSine);
   EXPECT_FLOAT_EQ(control.chassis_spin_velocity.value, 3.0F);
+  EXPECT_FLOAT_EQ(control.gaze_yaw_world.value, 1.5F);
+  EXPECT_FLOAT_EQ(control.sector_half_span.value, 0.25F);
 }
 
 // ---------------------------------------------------------------------------

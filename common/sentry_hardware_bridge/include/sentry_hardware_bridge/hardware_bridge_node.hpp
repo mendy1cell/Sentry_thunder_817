@@ -13,6 +13,7 @@
 #include <auto_aim_interfaces/msg/vision_state.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/twist.hpp>
+#include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rm_decision_interfaces/msg/all_robot_hp.hpp>
 #include <rm_decision_interfaces/msg/game_status.hpp>
@@ -47,6 +48,7 @@ private:
   void publish_diagnostics(const BridgeSnapshot &snapshot);
   void log_stop_transition(const BridgeSnapshot &snapshot);
 
+  using WheelOdomMsg = geometry_msgs::msg::TwistWithCovarianceStamped;
   std::unique_ptr<BridgeCore> core_;
   // Optional shared-memory link to the AutoAim vision process (null = off).
   std::unique_ptr<ShmVisionLink> shm_link_;
@@ -72,6 +74,8 @@ private:
       robot_status_publisher_;
   rclcpp::Publisher<rm_decision_interfaces::msg::GameStatus>::SharedPtr
       game_status_publisher_;
+  // Null when the publish_wheel_odom parameter is false (default).
+  rclcpp::Publisher<WheelOdomMsg>::SharedPtr wheel_odom_publisher_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr
       aiming_point_publisher_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;

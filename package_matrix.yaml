@@ -110,6 +110,17 @@ packages:
       Frozen MCU packet messages (9 packet layouts, protocol freeze in plan
       guardrails).
 
+  - name: thunder_interfaces
+    source_path: common/thunder_interfaces
+    build_tool: ament_cmake
+    modes: [integrated, sim]
+    status: required
+    owner: decision-and-referee
+    build_probe: {result: success, wall_time_seconds: 5.0}
+    notes: >-
+      Trimmed copy: only RelocJumpEvent (published by small_gicp_relocalization).
+      The full contract set lives in Sentry_thunder_1208.
+
   - name: sentry_hardware_bridge
     source_path: common/sentry_hardware_bridge
     build_tool: ament_cmake

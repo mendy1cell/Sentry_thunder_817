@@ -245,6 +245,13 @@ HardwareBridgeNode::HardwareBridgeNode(const rclcpp::NodeOptions &options)
   game_status_publisher_ =
       create_publisher<rm_decision_interfaces::msg::GameStatus>(
           "/game_status", rclcpp::QoS(1));
+  // 0x5F wheel-odometry switch. Off by default: nothing is published and the
+  // frame is decoded and dropped. Consumers (small_point_lio use_wheel_odom,
+  // AutoAim) decide separately whether to use it.
+  if (declare_parameter<bool>("publish_wheel_odom", false)) {
+    wheel_odom_publisher_ = create_publisher<WheelOdomMsg>(
+        "/chassis/wheel_odom", rclcpp::QoS(10).reliable());
+  }
   aiming_point_publisher_ =
       create_publisher<visualization_msgs::msg::Marker>("/aiming_point",
                                                         rclcpp::QoS(10));
@@ -358,15 +365,20 @@ void HardwareBridgeNode::rune_command_callback(
 void HardwareBridgeNode::robot_control_callback(
     const rm_decision_interfaces::msg::RobotControl &message) {
   const auto spin = detail::checked_float(message.chassis_spin_vel);
-  if (spin) {
+  const auto gaze_yaw = detail::checked_float(message.gaze_yaw_world);
+  const auto sector_span = detail::checked_float(message.sector_half_span);
+  if (spin && gaze_yaw && sector_span) {
+    // stop_gimbal_scan is deprecated: the v2 firmware has no "stop scan"
+    // state, so only gimbal_mode (default 0 = auto patrol) is forwarded.
     core_->handle_robot_control(
-        RobotControl{message.stop_gimbal_scan, {*spin},
-                     message.chassis_spin_mode},
+        RobotControl{message.gimbal_mode, {*spin}, message.chassis_spin_mode,
+                     {*gaze_yaw}, {*sector_span}},
         std::chrono::steady_clock::now());
   } else {
     const auto invalid = std::numeric_limits<float>::quiet_NaN();
-    core_->handle_robot_control(RobotControl{false, {invalid}, 0U},
-                                std::chrono::steady_clock::now());
+    core_->handle_robot_control(
+        RobotControl{0U, {invalid}, 0U, {0.0F}, {0.0F}},
+        std::chrono::steady_clock::now());
   }
   log_stop_transition(core_->snapshot());
 }
@@ -468,7 +480,37 @@ void HardwareBridgeNode::publish_uplink(const Packet &packet) {
     message.team_color = robot->team_color == TeamColor::blue;
     message.is_attacked = robot->is_attacked;
     robot_status_publisher_->publish(message);
+    return;
   }
+  if (const auto *odom = std::get_if<ChassisOdom>(&packet)) {
+    if (!wheel_odom_publisher_) {
+      return;  // switch off: 0x5F decoded and dropped
+    }
+    constexpr std::uint8_t kPowerLimit = 1U << 0U;
+    constexpr std::uint8_t kBrake = 1U << 1U;
+    constexpr std::uint8_t kOdomValid = 1U << 3U;
+    constexpr std::uint8_t kUplinkOnline = 1U << 7U;
+    double linear_cov = 0.0025;
+    if ((odom->status_flags & kOdomValid) == 0U ||
+        (odom->status_flags & kUplinkOnline) == 0U) {
+      linear_cov = 1e6;
+    } else if ((odom->status_flags & (kPowerLimit | kBrake)) != 0U) {
+      linear_cov = 0.04;
+    }
+    WheelOdomMsg wheel_odom;
+    wheel_odom.header.stamp = stamp;
+    wheel_odom.header.frame_id = "base_link";
+    wheel_odom.twist.twist.linear.x = odom->linear_x.value;
+    wheel_odom.twist.twist.linear.y = odom->linear_y.value;
+    // angular_z is the chassis spin rate, not a base_link yaw rate: never fused.
+    wheel_odom.twist.twist.angular.z = 0.0;
+    wheel_odom.twist.covariance[0] = linear_cov;
+    wheel_odom.twist.covariance[7] = linear_cov;
+    wheel_odom.twist.covariance[35] = 1e6;
+    wheel_odom_publisher_->publish(wheel_odom);
+  }
+  // RefereeSelfExt / AllyPosition / FieldEvent (0x60..0x62) are decoded for
+  // framing and CRC only; this fallback stack does not publish them.
 }
 
 void HardwareBridgeNode::timer_callback() {

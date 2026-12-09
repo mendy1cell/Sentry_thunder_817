@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0
+// Modified 2026 Thunder Team
 
 #include "sentry_hardware_bridge/stream_parser.hpp"
 
@@ -22,6 +23,10 @@ bool rx_kind(const PacketKind kind) {
   case PacketKind::all_robot_hp:
   case PacketKind::game_status:
   case PacketKind::robot_status:
+  case PacketKind::chassis_odom:
+  case PacketKind::referee_self_ext:
+  case PacketKind::ally_position:
+  case PacketKind::field_event:
     return true;
   case PacketKind::vision_target:
   case PacketKind::chassis_twist:
@@ -45,6 +50,10 @@ bool tx_kind(const PacketKind kind) {
   case PacketKind::all_robot_hp:
   case PacketKind::game_status:
   case PacketKind::robot_status:
+  case PacketKind::chassis_odom:
+  case PacketKind::referee_self_ext:
+  case PacketKind::ally_position:
+  case PacketKind::field_event:
   case PacketKind::unknown:
     return false;
   }

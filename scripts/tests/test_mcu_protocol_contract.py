@@ -236,6 +236,38 @@ class McuProtocolMutationTests(unittest.TestCase):
     def test_watchdog_infinity_fails(self) -> None:
         self._mutate_watchdog(math.inf, "linear_x")
 
+    def test_robot_control_invalid_gimbal_mode_fails(self) -> None:
+        def mutate(schema: YamlMap, container: bytearray) -> None:
+            item = named(
+                mapping(schema["fixtures"])["index"], "name", "robot_control_nonzero"
+            )
+            start, length = integer(item, "offset"), integer(item, "length")
+            container[start + 1] = (container[start + 1] & 0xFC) | 0x03
+            frame = container[start : start + length]
+            frame[-2:] = independent_crc16(frame[:-2]).to_bytes(2, "little")
+            container[start : start + length] = frame
+            mapping(item["expected"])["gimbal_mode"] = 3
+            refresh_fixture_hashes(schema, container, item)
+
+        self._assert_fixture_mutation("fixture.robot_control_nonzero.gimbal_mode", mutate)
+
+    def test_robot_control_sector_half_span_over_pi_fails(self) -> None:
+        def mutate(schema: YamlMap, container: bytearray) -> None:
+            item = named(
+                mapping(schema["fixtures"])["index"], "name", "robot_control_nonzero"
+            )
+            start, length = integer(item, "offset"), integer(item, "length")
+            struct.pack_into("<f", container, start + 10, 3.25)
+            frame = container[start : start + length]
+            frame[-2:] = independent_crc16(frame[:-2]).to_bytes(2, "little")
+            container[start : start + length] = frame
+            mapping(item["expected"])["sector_half_span"] = 3.25
+            refresh_fixture_hashes(schema, container, item)
+
+        self._assert_fixture_mutation(
+            "fixture.robot_control_nonzero.sector_half_span", mutate
+        )
+
 
 if __name__ == "__main__":
     _ = unittest.main()

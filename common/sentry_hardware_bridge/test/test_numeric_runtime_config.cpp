@@ -41,7 +41,7 @@ std::string complete_profile() {
 profile_version: "1.1.0"
 configured: true
 firmware:
-  protocol_version: {value: "packet-schema-e53e9c4911a03324"}
+  protocol_version: {value: "packet-schema-thunder-v2"}
 serial:
   stable_symlink: {value: "/dev/serial/by-id/usb-Synthetic_MCU_TEST001-if00"}
   vid: {value: "0483"}

@@ -1,5 +1,6 @@
 // Copyright 2026 HERO Sentry maintainers
 // Licensed under the Apache License, Version 2.0.
+// Modified 2026 Thunder Team
 
 #ifndef SMALL_GICP_RELOCALIZATION__MAP_ODOM_ESTIMATOR_HPP_
 #define SMALL_GICP_RELOCALIZATION__MAP_ODOM_ESTIMATOR_HPP_
@@ -41,6 +42,22 @@ struct MapOdomEstimatorParams
   // the estimate to move by, before the Kalman gain).
   double max_correction_translation_m = 1.5;
   double max_correction_yaw_rad = 0.2617993877991494;  // 15 deg
+
+  // Strict per-update slew-rate / single-step jump gate during TRACKING mode.
+  // Any update exceeding these limits requires consecutive agreeing scans
+  // before being applied.
+  double max_tracking_step_translation_m = 0.25;
+  double max_tracking_step_yaw_rad = 0.20;
+  int tracking_jump_confirm_count = 2;
+};
+
+struct TrackingStepResult
+{
+  bool allowed = false;
+  bool jump_pending = false;
+  int confirmations = 0;
+  double step_translation_m = 0.0;
+  double step_yaw_rad = 0.0;
 };
 
 struct Innovation
@@ -103,12 +120,26 @@ public:
   // not apply the gate; call evaluate() first.
   bool update(const Pose2 & z, const Eigen::Matrix3d & R, const Eigen::MatrixXd & basis);
 
+  // Resets consecutive tracking-jump confirmation state.
+  void resetTrackingJumpGate();
+
+  // Slew-rate / single-step jump gate for TRACKING mode. Rejects a single
+  // large jump until `tracking_jump_confirm_count` consecutive scans agree.
+  TrackingStepResult checkTrackingStep(
+    const Pose2 & z, const Eigen::Matrix3d & R, const Eigen::MatrixXd & basis,
+    const Innovation & innovation);
+
+  int pendingTrackingJumpConfirmations() const {return tracking_jump_confirmations_;}
+
 private:
   MapOdomEstimatorParams params_;
   double chi2_threshold_[3];  // dof 1..3
   bool initialized_ = false;
   Pose2 x_;
   Eigen::Matrix3d P_ = Eigen::Matrix3d::Identity();
+  bool has_pending_tracking_jump_ = false;
+  Pose2 pending_tracking_jump_pose_;
+  int tracking_jump_confirmations_ = 0;
 };
 
 }  // namespace small_gicp_relocalization
